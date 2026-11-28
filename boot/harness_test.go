@@ -46,9 +46,12 @@ func (r *rawRoot) edit(request string) {
 }
 
 // mkdirParent makes p's parent. mkdir fails on a directory that is there, which is not a failure
-// here; what is made in it is what is checked.
+// here; what is made in it is what is checked. It is not asked for /: debugfs's `mkdir /` exits 0
+// and adds a directory with no name to /, which a guest then refuses to read (#808).
 func (r *rawRoot) mkdirParent(p string) {
-	_ = exec.Command(r.debugfs, "-w", "-R", "mkdir "+filepath.Dir(p), r.path).Run()
+	if d := filepath.Dir(p); d != "/" {
+		_ = exec.Command(r.debugfs, "-w", "-R", "mkdir "+d, r.path).Run()
+	}
 }
 
 // fsck fails the test unless the release's e2fsck finds the root whole. debugfs exits 0 on an edit

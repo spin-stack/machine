@@ -9,8 +9,6 @@
 # initrd, checked. What it makes is left in /work on that disk.
 set -eu
 trap 'echo SHIRUDO_OPERATOR_FAILED' EXIT
-# Under /run, not a new directory in /: a guest's mkdir in a directory rawRoot's debugfs edited
-# found its entry corrupt (#808).
 op=/run/op
 mkdir -p "$op"
 mount /dev/disk/by-id/virtio-op "$op"
