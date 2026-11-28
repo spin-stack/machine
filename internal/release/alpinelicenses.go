@@ -25,9 +25,20 @@ import (
 // carries the .a, with musl's libc and gcc's libgcc, in the apk database its build wrote: what
 // the SBOM names as shipped and what alpine-licenses.txt carries the texts of. The rest of each
 // database built them and is formulation.
-var apkLinked = []struct{ name, db, pin, only string }{
+var apkLinked = []apkLinkedDB{
 	{"qemu-libraries", "qemu.apk", "qemu", "glib-static,pcre2-static,libffi-dev,pixman-static,zlib-static,libseccomp-static,libcap-ng-static,liburing-dev,libaio-dev,gettext-static,openssl-libs-static,jemalloc-static,musl-dev,gcc"},
 	{"e2fsprogs-libraries", "e2fsprogs.apk", "e2fsprogs", "libarchive-static,acl-static,zlib-static,xz-static,zstd-static,bzip2-static,lz4-static,expat-static,openssl-libs-static,musl-dev,gcc"},
+}
+
+type apkLinkedDB struct{ name, db, pin, only string }
+
+// AlpineDatabases are the apk databases, under Out/sbom, whose packages the static binaries link.
+func AlpineDatabases() []string {
+	dbs := make([]string, len(apkLinked))
+	for i, a := range apkLinked {
+		dbs[i] = a.db
+	}
+	return dbs
 }
 
 // noNotice are the aports whose licence asks nothing of a binary that links them, each with why:
@@ -101,8 +112,10 @@ func apkPackages(raw []byte, only []string) ([]apkPackage, error) {
 // against that APKBUILD's sha512sums before a byte of it is read, and the licence files at the
 // top of it. The pins are the aports commit, which names the APKBUILD's content, and the sha512
 // that APKBUILD gives the tarball, so nothing of this is in versions.yaml. A package with no text fails it, unless
-// noNotice says why its licence asks for none.
-func AlpineLicenses(ctx context.Context, o Options) (string, error) {
+// noNotice says why its licence asks for none. It reads the databases named in dbs: a release
+// reads every one (AlpineDatabases), and a part's build its own, so a builder whose source
+// yields no text fails in the pull request that changed it and not at the next release (#835).
+func AlpineLicenses(ctx context.Context, o Options, dbs []string) (string, error) {
 	src := o.Alpine
 	if src.Aports == "" {
 		src.Aports = "https://git.alpinelinux.org/aports/plain"
@@ -125,7 +138,12 @@ func AlpineLicenses(ctx context.Context, o Options) (string, error) {
 	}
 	byOrigin := map[string]*aport{}
 	var aports []*aport
-	for _, a := range apkLinked {
+	for _, db := range dbs {
+		i := slices.IndexFunc(apkLinked, func(a apkLinkedDB) bool { return a.db == db })
+		if i < 0 {
+			return "", fmt.Errorf("%s is not an apk database a static binary links from (%s)", db, strings.Join(AlpineDatabases(), ", "))
+		}
+		a := apkLinked[i]
 		raw, err := os.ReadFile(filepath.Join(o.Out, "sbom", a.db))
 		if err != nil {
 			return "", fmt.Errorf("missing the apk database %s (spin-machine-dev build makes it): %w", a.db, err)

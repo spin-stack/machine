@@ -72,7 +72,7 @@ else. So every file is required, and a patch directory ships whole, never as a l
 	}
 	f.register(c)
 	c.Flags().StringVar(&version, "version", "", "the release's version (default: git describe --tags --always --dirty)")
-	c.AddCommand(releasePackCmd(), releaseVersionCmd(), releaseNotesCmd(), releaseProvenanceCmd(), releaseSignCmd(), releaseTagCmd(), releaseTraceableKernelCmd(), releaseUploadCmd())
+	c.AddCommand(releasePackCmd(), releaseAlpineLicensesCmd(), releaseVersionCmd(), releaseNotesCmd(), releaseProvenanceCmd(), releaseSignCmd(), releaseTagCmd(), releaseTraceableKernelCmd(), releaseUploadCmd())
 	return c
 }
 
@@ -102,6 +102,36 @@ by other means, or packed again. Refuses a tree with anything missing, as releas
 	return c
 }
 
+func releaseAlpineLicensesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "alpine-licenses DB...",
+		Short:  "Find the licence text of each Alpine package the named apk databases link, as release does",
+		Hidden: true,
+		Long: `Read each named apk database under _output/sbom (qemu.apk, e2fsprogs.apk) and find the licence
+text of every Alpine package a static binary links from it, as release does for alpine-licenses.txt,
+writing nothing. Each part's build in parts.yml runs it on its own database, so a builder whose
+source yields no text fails in the pull request that changed it, not at the next release (#835).`,
+		Args:      cobra.MinimumNArgs(1),
+		ValidArgs: release.AlpineDatabases(),
+		RunE: func(c *cobra.Command, dbs []string) error {
+			w, err := open()
+			if err != nil {
+				return err
+			}
+			if _, err := release.AlpineLicenses(c.Context(), release.Options{Out: w.out, Pins: w.pins, Alpine: alpineSources(w)}, dbs); err != nil {
+				return exitError{code: 1, err: err}
+			}
+			say(c, "✓ alpine licences: %s", strings.Join(dbs, ", "))
+			return nil
+		},
+	}
+}
+
+// alpineSources keeps the Alpine sources in the checkout's cache, between packs.
+func alpineSources(w workspace) release.AlpineSources {
+	return release.AlpineSources{Cache: filepath.Join(w.root, ".cache", "alpine-sources")}
+}
+
 // pack packs what _output holds as the release version.
 func pack(ctx context.Context, c *cobra.Command, w workspace, version string) (release.Packed, error) {
 	if version == "" {
@@ -120,7 +150,7 @@ func pack(ctx context.Context, c *cobra.Command, w workspace, version string) (r
 	}
 	return release.Pack(ctx, release.Options{
 		Root: w.root, Out: w.out, Version: version, Pins: w.pins, Commit: commit, Epoch: epoch, Now: time.Now(),
-		Alpine: release.AlpineSources{Cache: filepath.Join(w.root, ".cache", "alpine-sources")},
+		Alpine: alpineSources(w),
 		Stderr: c.ErrOrStderr(),
 	})
 }
