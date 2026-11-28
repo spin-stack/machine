@@ -51,6 +51,17 @@ func (r *rawRoot) mkdirParent(p string) {
 	_ = exec.Command(r.debugfs, "-w", "-R", "mkdir "+filepath.Dir(p), r.path).Run()
 }
 
+// fsck fails the test unless the release's e2fsck finds the root whole. debugfs exits 0 on an edit
+// that leaves the root broken, and a guest that reads the broken entry fails for that rather than
+// for what it checks (#808).
+func (r *rawRoot) fsck() {
+	r.t.Helper()
+	e2fsck := filepath.Join(filepath.Dir(r.debugfs), "e2fsck")
+	if out, err := exec.Command(e2fsck, "-fn", r.path).CombinedOutput(); err != nil {
+		r.t.Fatalf("the guest's root is not whole after its edits: %v\n%s", err, out)
+	}
+}
+
 func (r *rawRoot) stat(p string) string {
 	out, _ := exec.Command(r.debugfs, "-R", "stat "+p, r.path).CombinedOutput()
 	return string(out)

@@ -33,6 +33,7 @@ func checkGuest(t *testing.T, rel *machine.Release, root *rawRoot, ok, failed st
 // beside root, each at its serial.
 func checkGuestFor(t *testing.T, limit time.Duration, rel *machine.Release, root *rawRoot, ok, failed string, shape func(*machine.Spec), said func(m *machine.QEMU, console string), more ...machine.DiskPath) string {
 	t.Helper()
+	root.fsck()
 	accel := "kvm"
 	if _, err := os.Stat("/dev/kvm"); err != nil {
 		accel = "tcg"
