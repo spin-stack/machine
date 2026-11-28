@@ -71,6 +71,7 @@ spin-machine-dev outdated             which pins are behind their upstream (exit
 spin-machine-dev bump <entry> [ver]   move one pin; a QEMU bump prints what newer machine types change
 spin-machine-dev osv [--issues]       OSV against the newest release's SBOM; an issue per package with findings
 spin-machine-dev cves [--local]       the kernel CNA's CVEs against the newest release's kernel, or _output's
+spin-machine-dev qemu-cves [--local]  the CVEs QEMU's commits name against the newest release's QEMU, or _output's
 ```
 
 `outdated`, `bump` and `refresh` run go-tools' `versions`, which every spin-stack repository
@@ -166,7 +167,7 @@ withdraw.yml task bin ; spin-machine-dev releases withdraw|restore TAG ; task gi
              spin-machine-dev releases propose --branch --title
 module-certificate.yml  task bin ; spin-machine-dev certificate ; task git:app ;
              spin-machine-dev certificate propose
-osv.yml      spin-machine-dev osv --issues ; spin-machine-dev cves
+osv.yml      spin-machine-dev osv --issues ; spin-machine-dev cves ; spin-machine-dev qemu-cves
 lab.yml      task vsock ; task lab:ci
 pages.yml    task bin ; spin-machine-dev releases site --out _site ; spin-machine-dev docs site --out _site
 ```

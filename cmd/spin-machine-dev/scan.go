@@ -235,3 +235,104 @@ func records(ctx context.Context, c *cobra.Command, dir string) error {
 	}
 	return run("-C", dir, "reset", "-q", "--hard", "FETCH_HEAD")
 }
+
+// qemuSince is how far back qemu-cves reads QEMU's commits: the three years the question was first
+// asked over (2026-11-28), and the depth of the clone it reads them from.
+const qemuSince = "2023-01-01"
+
+func qemuCVEsCmd() *cobra.Command {
+	var local bool
+	c := &cobra.Command{
+		Use:   "qemu-cves",
+		Short: "Say what the CVEs QEMU's commits name mean for the newest release's QEMU",
+		Long: `Say what the CVEs QEMU's commits have named since ` + qemuSince + ` mean for the newest release's
+QEMU - --local: the QEMU in _output, which is how a bump or a change to devices.mak or the configure
+flags is judged before it is released - each fixed only in code this QEMU does not link, fixed in its
+version, applying and where its fix is, or fixed with no change to a C source. "Does not link" is
+read off the build (qemu/sources, every source and header of the objects linked into
+qemu-system-x86_64 and qemu-img), not the configuration.
+
+QEMU has no CNA: a CVE is what an upstream commit's message names, and one no commit names is not
+counted. QEMU's history since ` + qemuSince + ` is cloned without file contents into _output/qemu-cves/qemu,
+or brought to today's; a release's sources list comes out of its tarball once the tarball is its
+published sha256 and signed by the release. The summary is in _output/qemu-cves/summary.md and on
+the run's summary. Needs git and the network; gh for a release.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			w, err := open()
+			if err != nil {
+				return err
+			}
+			dir := filepath.Join(w.out, "qemu-cves")
+			repo := filepath.Join(dir, "qemu")
+			if err := qemuHistory(c.Context(), c, repo); err != nil {
+				return couldNot(err)
+			}
+			var version, sources string
+			if local {
+				e, err := w.pins.Get("qemu")
+				if err != nil {
+					return couldNot(err)
+				}
+				version, sources = e.Version, filepath.Join(w.out, "qemu", "sources")
+			} else {
+				tag, err := newestRelease(c.Context())
+				if err != nil {
+					return couldNot(err)
+				}
+				if version, sources, err = release.QEMU(c.Context(), w.pins, tag, filepath.Join(dir, "release")); err != nil {
+					return couldNot(err)
+				}
+			}
+			grep := []string{"log", "--no-merges", "--since=" + qemuSince, "-i", "-E", `--grep=CVE-[0-9]{4}-[0-9]{4,}`}
+			log, err := gitOutput(c.Context(), repo, append(grep, "--format="+scan.QEMULogFormat, "--name-only", "origin/master")...)
+			if err != nil {
+				return couldNot(err)
+			}
+			have, err := gitOutput(c.Context(), repo, append(grep, "--format=%H", "v"+version)...)
+			if err != nil {
+				return couldNot(err)
+			}
+			out, err := scan.QEMUCVEs(log, have, version, qemuSince, sources)
+			if err != nil {
+				return exitError{code: 1, err: err}
+			}
+			if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte(out), 0o644); err != nil { //nolint:gosec // a summary, for a person
+				return couldNot(fmt.Errorf("writing the summary: %w", err))
+			}
+			if err := summary(out); err != nil {
+				return couldNot(err)
+			}
+			for line := range strings.Lines(out) {
+				if strings.HasPrefix(line, "|") {
+					_, _ = fmt.Fprint(c.OutOrStdout(), line)
+				}
+			}
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&local, "local", false, "judge the QEMU in _output instead of the newest release's")
+	return c
+}
+
+// qemuHistory is QEMU's upstream history since qemuSince in dir, as it is today, with its tags:
+// commits and the names of the files each changed, not their contents, which qemu-cves never
+// reads. Data, read the way records reads the kernel CNA's, so not a pin in versions.yaml.
+func qemuHistory(ctx context.Context, c *cobra.Command, dir string) error {
+	run := func(args ...string) error { return command(ctx, c, "", "git", args...) }
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return run("clone", "-q", "--filter=blob:none", "--no-checkout", "--shallow-since="+qemuSince, "https://gitlab.com/qemu-project/qemu.git", dir)
+	}
+	return run("-C", dir, "fetch", "-q", "--tags", "origin")
+}
+
+// gitOutput is what git prints in repo, with its own words on stderr for the job's log.
+func gitOutput(ctx context.Context, repo string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+	cmd.Stderr = os.Stderr // mutate-exempt: git's own words go to the job's log for a person; only its output is read
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), repo, err)
+	}
+	return string(out), nil
+}

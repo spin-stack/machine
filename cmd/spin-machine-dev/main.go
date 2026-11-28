@@ -93,7 +93,7 @@ func root() *cobra.Command {
 		outdatedCmd(), bumpCmd(), refreshCmd(),
 		releaseCmd(), certificateCmd(),
 		releasesCommand(), docsCommand(),
-		osvCmd(), cvesCmd(),
+		osvCmd(), cvesCmd(), qemuCVEsCmd(),
 		patchedCmd(),
 		failedCmd(),
 	)

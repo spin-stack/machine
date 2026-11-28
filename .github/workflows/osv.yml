@@ -5,6 +5,7 @@ name: OSV
 # published after the commit: nothing in a build can find it, only asking again later can.
 #
 # And the same question of the guest kernel, against the kernel CNA's own records (the kernel job).
+# And of QEMU, against the CVEs its own commits name (the qemu job).
 
 on:
   schedule:
@@ -81,3 +82,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: spin-machine-dev cves
+
+  # QEMU has no CNA and NVD no longer ties its CVEs to it, so what names a QEMU CVE's files is the
+  # upstream commit that fixed it. spin-machine-dev qemu-cves judges those against the newest
+  # release's qemu/sources, what its qemu-system-x86_64 and qemu-img linked: how many were fixed
+  # only in code it does not link, how many its version has the fix of, and which apply - fixed
+  # upstream after its version, which a QEMU bump takes. On the run's summary.
+  qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
+      # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
+      # it 1): the verbs below are the ones a person types (docs/cli.md).
+      - name: spin-machine-dev
+        run: task bin
+
+      - name: Judge the newest release's QEMU against the CVEs QEMU's commits name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: spin-machine-dev qemu-cves
