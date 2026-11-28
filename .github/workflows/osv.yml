@@ -33,10 +33,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # And the issues brought to the findings: one a package, which a release closes once it has
       # no finding in it (internal/scan's SyncIssues says why a package and not a finding).
@@ -66,10 +69,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Judge the newest release's kernel against the kernel CNA's CVEs
         env:

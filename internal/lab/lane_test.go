@@ -159,7 +159,7 @@ func TestTheLabTalksToGitHub(t *testing.T) {
 			t.Fatalf("Wait(%d) = %+v, %v", n, r, err)
 		}
 		log, err := gh.JobLog(n)
-		if err != nil || !strings.Contains(StepTail(log, "go tool task lab:ci", 1<<20), "##[group]Run go tool task lab:ci") {
+		if err != nil || !strings.Contains(StepTail(log, "task lab:ci", 1<<20), "##[group]Run task lab:ci") {
 			t.Fatalf("JobLog(%d) has no lab:ci step: %v\n%s", n, err, StepTail(log, "", 20))
 		}
 		dir := t.TempDir()

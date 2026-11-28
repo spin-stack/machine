@@ -58,19 +58,22 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # `task lint` and `task test`, and not a list of steps: a second definition of what
       # the gate is, maintained in a workflow file, goes out of step with the first exactly
       # when a check is added.
       - name: Lint
-        run: go tool task lint
+        run: task lint
 
       - name: Test the machine definition
-        run: go tool task test
+        run: task test
 
       # always(): a failed suite is when the per-function numbers are wanted.
       - name: Coverage summary
         if: always()
-        run: go tool task coverage
+        run: task coverage
 
       - name: Upload Go coverage HTML
         if: always()
@@ -86,12 +89,12 @@ jobs:
       - name: What this change broke, and whether a test noticed
         env:
           BEFORE: ${{ github.event.before }}
-        run: go tool task mutate
+        run: task mutate
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1); the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # The steps below run spin-machine, so it has to exist. `task test` exercises the
       # machine package; only a build catches what the command around it does with it.

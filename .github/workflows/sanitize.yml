@@ -57,8 +57,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # A scheduled or dispatched run has no base, and builds.
       - name: Does the change reach the sanitized QEMU
@@ -91,6 +94,9 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: Log in to GitHub Packages
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -99,13 +105,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Load vhost_vsock
         run: spin-machine-dev vsock
 
       - name: What building QEMU here needs
-        run: go tool task sanitize-deps
+        run: task sanitize-deps
 
       # The firmware the sanitized QEMU boots with: the release's, so a machine's record is the
       # one the release's QEMU gives and a release's checkpoint resumes. Main publishes a QEMU only
@@ -120,16 +126,16 @@ jobs:
         run: spin-machine-dev build qemu --cache-registry --cache-export=false
 
       - name: Build the patched QEMU under ASan and UBSan
-        run: go tool task sanitized
+        run: task sanitized
 
       - name: The newest release, with the sanitized QEMU
-        run: go tool task boot:here QEMU="$SPIN_SANITIZED"
+        run: task boot:here QEMU="$SPIN_SANITIZED"
 
       - name: The machine's record, its checkpoints and its resumes
-        run: go tool task boot:record
+        run: task boot:record
 
       - name: What a guest sees of each QEMU patch
-        run: go tool task boot:patches
+        run: task boot:patches
 
       # Here it is the saves the sanitizers watch. The guest on a host short of memory is left out:
       # the sanitized QEMU's own heap is what would decide it, and with 4 GiB left the OOM killer
@@ -137,7 +143,7 @@ jobs:
       - name: Checkpoints of a busy guest
         env:
           SPIN_PAUSE_SAVES: "3"
-        run: go tool task boot:checkpoint-pause SKIP=/short_of_memory$
+        run: task boot:checkpoint-pause SKIP=/short_of_memory$
 
       - name: A checkpoint of every release whose machine is this one resumes here
         run: spin-machine-dev lab compat --here "$SPIN_MACHINE_OUTPUT"
@@ -182,16 +188,19 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: What building QEMU here needs
-        run: go tool task sanitize-deps
+        run: task sanitize-deps
 
       - name: generic-fuzz over virtio-scsi with max_target
         env:
           FUZZTIME: ${{ github.event_name == 'schedule' && '1800' || '300' }}
-        run: go tool task qemu-fuzz
+        run: task qemu-fuzz
 
       - name: Fail on a sanitizer report, naming the patch it stopped in
         if: ${{ !cancelled() }}

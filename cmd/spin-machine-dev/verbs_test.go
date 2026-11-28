@@ -1023,22 +1023,27 @@ esac`
 
 func TestOutdatedAndBumpAreGoToolsVersions(t *testing.T) {
 	checkout(t)
-	calls := fakes(t, map[string]string{"go": `[ "$3" = check ] && exit 1; exit 0`})
+	calls := fakes(t, map[string]string{"versions": `[ "$1" = check ] && exit 1; exit 0`})
 	if _, _, status := verb(t, "outdated"); status != 1 {
 		t.Errorf("a pin behind exited %d", status)
 	}
 	if _, _, status := verb(t, "bump", "kernel", "7.3.9"); status != 0 {
 		t.Errorf("a bump exited %d", status)
 	}
-	if got := read(t, calls); got != "go tool versions check\ngo tool versions bump -by "+bumpedBy+" kernel 7.3.9\n" {
-		t.Errorf("go ran %q", got)
+	if got := read(t, calls); got != "versions check\nversions bump -by "+bumpedBy+" kernel 7.3.9\n" {
+		t.Errorf("versions ran %q", got)
 	}
 	if _, _, status := verb(t, "bump"); status == 0 {
 		t.Error("a bump of nothing ran")
 	}
-	fakes(t, map[string]string{"go": "exit 1"})
+	fakes(t, map[string]string{"versions": "exit 1"})
 	if _, _, status := verb(t, "bump", "kernel"); status != 1 {
 		t.Errorf("a bump that failed exited %d", status)
+	}
+	// Outside Task, where go-tools' commands are not on PATH, the verb names the task that has them.
+	t.Setenv("PATH", t.TempDir())
+	if _, stderr, status := verb(t, "bump", "kernel"); status != 2 || !strings.Contains(stderr, "run task dev -- bump") {
+		t.Errorf("no versions on PATH: exit %d, %q", status, stderr)
 	}
 }
 
@@ -1053,7 +1058,7 @@ func TestAQEMUBumpSaysWhatNewerTypesChange(t *testing.T) {
 	if out, err := exec.Command("tar", "-cJf", tarball, "-C", src, "qemu-"+q.Version).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	fakes(t, map[string]string{"go": "", "curl": "cp " + tarball + " \"$4\""})
+	fakes(t, map[string]string{"versions": "", "curl": "cp " + tarball + " \"$4\""})
 	// The pin is the real QEMU's, so this tarball does not have its sha256: refused.
 	if _, stderr, status := verb(t, "bump", "qemu"); status != 2 || !strings.Contains(stderr, "sha256") {
 		t.Errorf("a source not the pin's: exit %d, %q", status, stderr)
@@ -1064,7 +1069,7 @@ func TestAQEMUBumpSaysWhatNewerTypesChange(t *testing.T) {
 	if stdout, stderr, status := verb(t, "bump", "qemu"); status != 0 || !strings.Contains(stdout, "is the newest type in this QEMU") {
 		t.Errorf("a QEMU with nothing newer: exit %d, %q %s", status, stdout, stderr)
 	}
-	fakes(t, map[string]string{"go": "", "curl": "exit 22"})
+	fakes(t, map[string]string{"versions": "", "curl": "exit 22"})
 	if _, _, status := verb(t, "bump", "qemu"); status != 2 {
 		t.Errorf("a source that could not be fetched exited %d", status)
 	}
@@ -1100,7 +1105,7 @@ func TestAShirudoBumpComparesTheCarriedPatches(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "url."+upstream+".insteadOf")
 	t.Setenv("GIT_CONFIG_VALUE_0", e.Source)
-	fakes(t, map[string]string{"go": ""})
+	fakes(t, map[string]string{"versions": ""})
 	carried := filepath.Join(dir, "kernel/patches/0027-a.patch")
 	note := "[ spin-stack/machine: from shirudo's testing/kernel/patches. ]\n"
 	put(t, carried, patch("x;", note), 0o644)
@@ -1115,14 +1120,14 @@ func TestAShirudoBumpComparesTheCarriedPatches(t *testing.T) {
 
 func TestRefreshProposesThroughVersionsOrTheBuilders(t *testing.T) {
 	checkout(t)
-	calls := fakes(t, map[string]string{"go": ""})
+	calls := fakes(t, map[string]string{"versions": ""})
 	for _, what := range []string{"kernel", "systemd", "openssh"} {
 		if _, _, status := verb(t, "refresh", what); status != 0 {
 			t.Errorf("refresh %s exited %d", what, status)
 		}
 	}
-	if got := read(t, calls); got != "go tool versions refresh -propose -label kernel kernel\ngo tool versions refresh -propose -label systemd systemd-source\ngo tool versions refresh -propose -label openssh openssh-source\n" {
-		t.Errorf("go ran %q", got)
+	if got := read(t, calls); got != "versions refresh -propose -label kernel kernel\nversions refresh -propose -label systemd systemd-source\nversions refresh -propose -label openssh openssh-source\n" {
+		t.Errorf("versions ran %q", got)
 	}
 	if _, _, status := verb(t, "refresh", "nope"); status == 0 {
 		t.Error("refresh took what it does not refresh")
@@ -1375,7 +1380,7 @@ func TestTheEntriesABumpChecksNameIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		if e.Bump != bumpedBy {
-			t.Errorf("%s's bump: is %q, not %q: go tool task bump NAME=%s moves it unchecked", name, e.Bump, bumpedBy, name)
+			t.Errorf("%s's bump: is %q, not %q: task bump NAME=%s moves it unchecked", name, e.Bump, bumpedBy, name)
 		}
 	}
 }

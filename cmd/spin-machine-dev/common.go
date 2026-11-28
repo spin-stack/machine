@@ -159,7 +159,11 @@ func status(err error, name string) error {
 	return couldNot(fmt.Errorf("%s: %w", name, err))
 }
 
-// versionsTool runs go-tools' versions command, at the version go.mod pins (its tool directive).
+// versionsTool runs go-tools' versions command, which no go.mod pins: it is on Task's PATH, so a
+// verb that runs it runs under Task (task dev -- <verb>).
 func versionsTool(ctx context.Context, c *cobra.Command, root string, args ...string) error {
-	return command(ctx, c, root, "go", append([]string{"tool", "versions"}, args...)...)
+	if _, err := exec.LookPath("versions"); err != nil {
+		return couldNot(fmt.Errorf("go-tools' versions is on Task's PATH, not this one: run task dev -- %s", strings.TrimPrefix(c.CommandPath(), c.Root().Name()+" ")))
+	}
+	return command(ctx, c, root, "versions", args...)
 }

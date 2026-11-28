@@ -297,13 +297,15 @@ the number of blanks generous rather than tuning it. A blank costs only a prompt
 
 `spin-machine-dev` (`cmd/spin-machine-dev`, `docs/cli.md`) is what a person types to build,
 verify, boot, release and keep the pins. A verb is a goal, its state is files under `_output`,
-and a workflow is the same verbs, a step each. `go tool task bin` builds it into `_output/bin`.
+and a workflow is the same verbs, a step each. `task bin` builds it into `_output/bin`; `task` is
+go-tools' task command (`go install github.com/spin-stack/go-tools/cmd/task@latest` once), so a
+go-tools command in the Taskfile is its bare name, and a verb that runs one is `task dev -- <verb>`.
 The Taskfile holds go-tools' gates (`test`, `lint`, `mutate`, `coverage`), CI's plumbing, and
 the probes' targets in `boot/`. CI calls what a developer calls. A second definition of what
 the gate is, kept in a workflow file, goes out of step with the first exactly when a check
 is added.
 
-Before pushing, run `go tool task lint test mutate` after `git fetch origin`. It gives CI's
+Before pushing, run `task lint test mutate` after `git fetch origin`. It gives CI's
 verdict whatever the checkout has built. `test` and `mutate` hide the release tree, as CI has
 none when they run. A test keeps its state in a directory of its own, never in the checkout's
 `_output`. `task mutate` links that directory into every copy it runs tests in at once, so two
@@ -332,7 +334,7 @@ they are answered.
 An input downloaded from outside is pinned by hash and checked on every build, not only
 after a download, because the caches outlive the builds that filled them. The pin is written
 once, in `versions.yaml`, and handed to the Dockerfile as a build argument with no default. A
-test in `gates/` fails on a digest or a commit written anywhere else. `spin-machine-dev bump <entry>` moves
+test in `gates/` fails on a digest or a commit written anywhere else. `task dev -- bump <entry>` moves
 one entry, and the entry's note says what the bump is checked with.
 
 ## Versions

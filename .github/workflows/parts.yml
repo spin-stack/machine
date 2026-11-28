@@ -72,10 +72,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Does the change reach QEMU
         id: qemu
@@ -114,10 +117,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # A builder of its own (the docker-container driver): Docker's default one cannot export its
       # cache. What it reads and writes is the cache image in GitHub's registry that the build
@@ -213,8 +219,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # As the qemu job's: a builder that can export its cache, and the login that reads it.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -282,8 +291,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # As the qemu job's: a builder that can export its cache, and the login that reads it.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -324,8 +336,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # As the qemu job's: a builder that can export its cache, and the login that reads it.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -410,8 +425,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: A BuildKit that reads the lanes' cache
-        run: go tool task boot:buildkit
+        run: task boot:buildkit
 
       - name: Log in to GitHub Packages
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -421,7 +439,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Load vhost_vsock
         run: spin-machine-dev vsock
@@ -458,10 +476,10 @@ jobs:
         run: spin-machine-dev build shirudo --cache-registry --cache-export=false
 
       - name: The machine before, and this one
-        run: go tool task boot:here
+        run: task boot:here
 
       - name: shirudo runs on this change's image
-        run: go tool task boot:shirudo-here
+        run: task boot:shirudo-here
 
   # The shirudo a release ships (guest/shirudo), from the commit the kernel's hooks come from and
   # against that kernel's BTF: so after the kernel job, taking what it built as the image job
@@ -482,8 +500,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # As the qemu job's: a builder that can export its cache, and the login that reads it.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -535,8 +556,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Every part the change reaches passed
         env:
