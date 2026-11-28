@@ -243,6 +243,9 @@ func shipped(o Options, top, share string) ([]file, error) {
 		// What the kernel compiled, one source or header a line: what `cves` judges a release's
 		// kernel against the kernel CNA's CVEs with.
 		file{fromOut("kernel/sources"), at("kernel/sources"), "the kernel's sources list", 0o644},
+		// What QEMU linked, one source or header a line: what qemu-cves judges a release's QEMU
+		// against the CVEs QEMU's commits name with.
+		file{fromOut("qemu/sources"), at("qemu/sources"), "QEMU's sources list", 0o644},
 		file{fromOut("image/rootfs.qcow2"), at("image/rootfs.qcow2"), "the base image", 0o444},
 		file{fromOut("packages.txt"), at("packages.txt"), "the image's package list", 0o644},
 		file{fromOut("licenses.txt"), at("licenses.txt"), "the image's licence texts", 0o644},

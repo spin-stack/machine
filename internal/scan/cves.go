@@ -35,7 +35,7 @@ import (
 // The record's semver ranges are read and its git ranges are not: the kernel is built from a
 // release tarball, so its version is all there is to compare.
 func KernelCVEs(published string, v KernelVersion, sources string) (string, error) {
-	built, err := readSources(sources)
+	built, err := readSources(sources, "kernel")
 	if err != nil {
 		return "", err
 	}
@@ -48,14 +48,15 @@ func KernelCVEs(published string, v KernelVersion, sources string) (string, erro
 	return b.String(), nil
 }
 
-// readSources reads kernel/sources, each path cleaned: the build records a header included by a
-// relative path as it was written (net/ipv4/../core/devmem.h), and a CVE names it as
-// net/core/devmem.h - 125 of 7.3.1's lines. An empty list is refused: it is a build that recorded
-// nothing, and against it every CVE would read as not built.
-func readSources(file string) (map[string]bool, error) {
+// readSources reads a part's sources list (kernel/sources, qemu/sources), each path cleaned: the
+// kernel's build records a header included by a relative path as it was written
+// (net/ipv4/../core/devmem.h), and a CVE names it as net/core/devmem.h - 125 of 7.3.1's lines. An
+// empty list is refused: it is a build that recorded nothing, and against it every CVE would read
+// as not built.
+func readSources(file, part string) (map[string]bool, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, fmt.Errorf("reading the kernel's sources: %w", err)
+		return nil, fmt.Errorf("reading the %s's sources: %w", part, err)
 	}
 	defer f.Close()
 	sources := map[string]bool{}
@@ -66,10 +67,10 @@ func readSources(file string) (map[string]bool, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("reading the kernel's sources %s: %w", file, err)
+		return nil, fmt.Errorf("reading the %s's sources %s: %w", part, file, err)
 	}
 	if len(sources) == 0 {
-		return nil, fmt.Errorf("the kernel's sources %s name no file", file)
+		return nil, fmt.Errorf("the %s's sources %s name no file", part, file)
 	}
 	return sources, nil
 }

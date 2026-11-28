@@ -109,6 +109,7 @@ WORKDIR /build
 # patches this QEMU carries are applied there; each says what it changes and what it was
 # measured to be worth, and the release ships them beside the binary (spin-machine-dev release).
 COPY qemu/source.sh /build/qemu-source.sh
+COPY qemu/sources.sh /build/qemu-sources.sh
 COPY qemu/patches/ /build/qemu-patches/
 RUN --mount=type=cache,sharing=locked,id=qemu-src-${QEMU_VERSION},target=/var/cache/qemu \
     sh /build/qemu-source.sh
@@ -309,7 +310,19 @@ RUN --mount=type=cache,sharing=locked,id=qemu-src-${QEMU_VERSION},target=/var/ca
     fi && \
     make -j"$(nproc)" && \
     make install && \
-    cp compile_commands.json /build/compile_commands-kvm.json
+    cp compile_commands.json /build/compile_commands-kvm.json && \
+    sh /build/qemu-sources.sh "$tree" > /build/qemu-sources
+
+# The sources list says what was linked, or the build stops here (qemu/sources.sh says how it is
+# read): virtio-blk and the header every QEMU file includes are in it, and the USB 3 controller,
+# which this build compiles and links into neither binary, is not. A list that fails either reads
+# the build wrongly, and every QEMU CVE judged against it would be judged wrongly too.
+RUN n=$(wc -l < /build/qemu-sources) && echo "qemu sources: $n files" && \
+    [ "$n" -gt 1000 ] || { echo "ERROR: the QEMU sources list has ${n:-no} entries"; exit 1; } && \
+    for f in hw/block/virtio-blk.c include/qemu/osdep.h; do \
+        grep -qx "$f" /build/qemu-sources || { echo "ERROR: the QEMU sources list lacks $f, which is linked"; exit 1; }; \
+    done && \
+    ! grep -qx hw/usb/hcd-xhci.c /build/qemu-sources || { echo "ERROR: the QEMU sources list names hw/usb/hcd-xhci.c, which is compiled and not linked"; exit 1; }
 
 RUN --mount=type=cache,sharing=locked,id=qemu-src-${QEMU_VERSION},target=/var/cache/qemu \
     --mount=type=cache,sharing=locked,id=qemu-build-tcg-${QEMU_VERSION}-${QEMU_CONFIG_REV},target=/build/qemu-build-tcg \
@@ -763,6 +776,7 @@ COPY --from=swtpm /opt/swtpm/bin/swtpm /bin/swtpm
 COPY --from=passt /opt/passt/bin/passt /bin/passt
 COPY --from=builder /build/pc-bios/ /qemu/
 COPY --from=qboot /build/qboot.bin /qemu/qboot.bin
+COPY --from=builder /build/qemu-sources /qemu/sources
 # The packages the builder installed, as apk recorded them: the static libraries the binaries
 # link are among them, by the version that was linked, and the release's SBOM (internal/release) reads them here.
 # A copy out of the finished builder, so nothing the compile depends on changes.

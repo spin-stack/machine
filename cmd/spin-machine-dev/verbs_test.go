@@ -578,7 +578,7 @@ func packed(t *testing.T, dir string) string {
 	for _, f := range build.Firmware {
 		put(t, filepath.Join(out, "qemu", f), f, 0o644)
 	}
-	for _, f := range []string{"e2fsprogs/mke2fs.conf", "kernel/vmlinux", "kernel/kernel-config", "kernel/sources",
+	for _, f := range []string{"e2fsprogs/mke2fs.conf", "kernel/vmlinux", "kernel/kernel-config", "kernel/sources", "qemu/sources",
 		"kernel/patches/0001-k.patch", "image/rootfs.qcow2", "licenses.txt"} {
 		put(t, filepath.Join(out, f), f, 0o644)
 	}
@@ -963,6 +963,85 @@ func TestCVEsJudgeAKernelByWhatItCompiled(t *testing.T) {
 		if _, _, status := verb(t, "cves", "--local"); status == 0 {
 			t.Errorf("a git %s that failed passed", step)
 		}
+	}
+}
+
+// qemuGit is git as qemu-cves runs it: a clone that makes the repository, and a log of upstream's
+// branch with one fix naming a CVE in virtio-blk, which no version's tag contains.
+const qemuGit = `case "$*" in
+clone*) mkdir -p "$7/.git";;
+*origin/master) printf '\000aaaa\001virtio-blk: fix (CVE-2026-1001)\n\001\n\nhw/block/virtio-blk.c\n';;
+esac`
+
+func TestQEMUCVEsJudgeAQEMUByWhatItLinked(t *testing.T) {
+	dir := checkout(t)
+	put(t, filepath.Join(dir, "_output/qemu/sources"), "hw/block/virtio-blk.c\n", 0o644)
+	calls := fakes(t, map[string]string{"git": qemuGit})
+	stdout, stderr, status := verb(t, "qemu-cves", "--local")
+	if status != 0 || !strings.Contains(stdout, "| Apply: in code it links, fixed upstream after 11.2.0-rc1 | 1 |") {
+		t.Fatalf("exit %d: %q %s", status, stdout, stderr)
+	}
+	if !strings.Contains(read(t, filepath.Join(dir, "_output/qemu-cves/summary.md")), "CVE-2026-1001") || !strings.Contains(read(t, os.Getenv("GITHUB_STEP_SUMMARY")), "CVE-2026-1001") {
+		t.Error("the summary was not kept")
+	}
+	got := read(t, calls)
+	for _, want := range []string{
+		"git clone -q --filter=blob:none --no-checkout --shallow-since=2023-01-01 https://gitlab.com/qemu-project/qemu.git",
+		"log --no-merges --since=2023-01-01 -i -E --grep=CVE-[0-9]{4}-[0-9]{4,} --format=%x00%H%x01%B%x01 --name-only origin/master",
+		"--format=%H v11.2.0-rc1",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("git ran %q, without %q", got, want)
+		}
+	}
+	_, _, _ = verb(t, "qemu-cves", "--local")
+	if got := read(t, calls); strings.Count(got, "git clone") != 1 || !strings.Contains(got, "fetch -q --tags origin") {
+		t.Errorf("a history already there was not fetched again: %q", got)
+	}
+	_ = os.Remove(filepath.Join(dir, "_output/qemu/sources"))
+	if _, _, status := verb(t, "qemu-cves", "--local"); status != 1 {
+		t.Errorf("no sources list exited %d", status)
+	}
+	put(t, filepath.Join(dir, "_output/qemu/sources"), "hw/block/virtio-blk.c\n", 0o644)
+	for _, step := range []string{"clone", "fetch", "origin/master", "v11.2.0-rc1"} {
+		_ = os.RemoveAll(filepath.Join(dir, "_output/qemu-cves"))
+		if step != "clone" {
+			put(t, filepath.Join(dir, "_output/qemu-cves/qemu/.git/HEAD"), "", 0o644)
+		}
+		fakes(t, map[string]string{"git": `for a; do [ "$a" = ` + step + ` ] && exit 1; done; ` + qemuGit})
+		if _, _, status := verb(t, "qemu-cves", "--local"); status != 2 {
+			t.Errorf("a git %s that failed exited %d", step, status)
+		}
+	}
+}
+
+func TestQEMUCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
+	checkout(t)
+	tar := t.TempDir()
+	share := filepath.Join(tar, "spin-machine-v20261119.01-linux-x86_64/usr/share/spin-stack")
+	put(t, filepath.Join(share, "machine.env"), "qemu_version=11.1.0\n", 0o644)
+	put(t, filepath.Join(share, "qemu/sources"), "hw/block/virtio-blk.c\n", 0o644)
+	tarball := filepath.Join(t.TempDir(), "spin-machine-v20261119.01-linux-x86_64.tar.gz")
+	if out, err := exec.Command("tar", "-czf", tarball, "-C", tar, "spin-machine-v20261119.01-linux-x86_64").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	sum, _ := build.FileSHA256(tarball)
+	gh := `case "$1 $2" in
+"release view") echo v20261119.01;;
+"release download") d=""; while [ $# -gt 0 ]; do [ "$1" = -D ] && d=$2; shift; done; mkdir -p "$d"
+  cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256";;
+esac`
+	calls := fakes(t, map[string]string{"gh": strings.Replace(gh, "SUM", sum, 1), "go": "", "git": qemuGit})
+	stdout, stderr, status := verb(t, "qemu-cves")
+	if status != 0 || !strings.Contains(stdout, "after 11.1.0 | 1 |") {
+		t.Fatalf("exit %d: %q %s", status, stdout, stderr)
+	}
+	if !strings.Contains(read(t, calls), "--format=%H v11.1.0") {
+		t.Error("the release's QEMU version was not the one judged")
+	}
+	fakes(t, map[string]string{"gh": "exit 1", "git": qemuGit})
+	if _, _, status := verb(t, "qemu-cves"); status != 2 {
+		t.Errorf("no release exited %d", status)
 	}
 }
 
