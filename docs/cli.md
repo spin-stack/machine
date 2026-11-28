@@ -116,6 +116,9 @@ read. The tarballs are kept in `.cache/alpine-sources` and checked again on ever
 - `sign`: cosign over every file, each bundle checked, then attestgate.
 - `tag`: through the API, because GITHUB_TOKEN cannot push a ref over a workflow change.
 - `pack`: pack what `_output` holds, building nothing.
+- `alpine-licenses DB...`: what `pack` reads for `alpine-licenses.txt`, from the named apk
+  databases alone. parts.yml's QEMU and image lanes run it on their own, so a builder whose source
+  yields no licence text fails in the pull request that changed it (#835).
 
 The other hidden verbs are `publish qemu` (main's parts.yml), `changed` (whether a change can reach
 a part), `needs` (whether every job a summary job needs passed) and `refresh` (refresh.yml's

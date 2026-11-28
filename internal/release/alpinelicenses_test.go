@@ -168,7 +168,7 @@ func TestTheAlpineLicencesAreEachLinkedSourcesOwn(t *testing.T) {
 	o := options(t, root, out)
 	f := newFakeAlpine(t)
 	o.Alpine = f.sources(t)
-	text, err := AlpineLicenses(context.Background(), o)
+	text, err := AlpineLicenses(context.Background(), o, AlpineDatabases())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestTheAlpineLicencesAreEachLinkedSourcesOwn(t *testing.T) {
 
 	// Kept, they are read again with nothing to download, and the file is the same.
 	f.down = true
-	if again, err := AlpineLicenses(context.Background(), o); err != nil || again != text {
+	if again, err := AlpineLicenses(context.Background(), o, AlpineDatabases()); err != nil || again != text {
 		t.Errorf("from the cache: %v, the same text %v", err, again == text)
 	}
 	// One kept that no longer checks is downloaded again.
@@ -207,13 +207,34 @@ func TestTheAlpineLicencesAreEachLinkedSourcesOwn(t *testing.T) {
 		t.Fatalf("jemalloc's source kept as %v", kept)
 	}
 	put(t, kept[0], "changed", 0o644)
-	if _, err := AlpineLicenses(context.Background(), o); err == nil || !strings.Contains(err.Error(), "jemalloc") {
+	if _, err := AlpineLicenses(context.Background(), o, AlpineDatabases()); err == nil || !strings.Contains(err.Error(), "jemalloc") {
 		t.Errorf("a kept source that does not check, with nowhere to download it again: %v", err)
 	}
 	f.down = false
 	before := f.downloads
-	if again, err := AlpineLicenses(context.Background(), o); err != nil || again != text || f.downloads != before+1 {
+	if again, err := AlpineLicenses(context.Background(), o, AlpineDatabases()); err != nil || again != text || f.downloads != before+1 {
 		t.Errorf("a kept source that does not check: %v, the same text %v, %d downloads", err, again == text, f.downloads-before)
+	}
+}
+
+// A part's build reads its own database, with the other part's not built: QEMU's lane has no
+// e2fsprogs.apk.
+func TestAPartsAlpineLicencesNeedOnlyItsOwnDatabase(t *testing.T) {
+	root, out := tree(t)
+	o := options(t, root, out)
+	o.Alpine = newFakeAlpine(t).sources(t)
+	if err := os.Remove(filepath.Join(out, "sbom/e2fsprogs.apk")); err != nil {
+		t.Fatal(err)
+	}
+	text, err := AlpineLicenses(context.Background(), o, []string{"qemu.apk"})
+	if err != nil || !strings.Contains(text, "==> jemalloc 1.0-r0 (") || strings.Contains(text, "==> libarchive ") {
+		t.Errorf("AlpineLicenses of qemu.apk = %v:\n%s", err, text)
+	}
+	if _, err := AlpineLicenses(context.Background(), o, AlpineDatabases()); err == nil || !strings.Contains(err.Error(), "e2fsprogs.apk") {
+		t.Errorf("a release without e2fsprogs.apk: %v", err)
+	}
+	if _, err := AlpineLicenses(context.Background(), o, []string{"kernel.apk"}); err == nil || !strings.Contains(err.Error(), "kernel.apk is not") {
+		t.Errorf("a database no binary links from: %v", err)
 	}
 }
 
@@ -223,7 +244,7 @@ func TestAnAportsPackagesShareItsSection(t *testing.T) {
 	o := options(t, root, out)
 	db := filepath.Join(out, "sbom/e2fsprogs.apk")
 	put(t, db, strings.Replace(read(t, db), "o:xz\n", "o:zstd\n", 1), 0o644)
-	text, err := AlpineLicenses(context.Background(), o)
+	text, err := AlpineLicenses(context.Background(), o, AlpineDatabases())
 	if err != nil || !strings.Contains(text, "==> zstd 1.0-r0 (xz-static, zstd-static)\n") || strings.Contains(text, "==> xz ") {
 		t.Errorf("AlpineLicenses = %v:\n%s", err, text)
 	}
@@ -235,7 +256,7 @@ func TestAnUpstreamThatServesOtherBytesIsReadFromAlpinesCopy(t *testing.T) {
 	f := newFakeAlpine(t)
 	f.upstream["jemalloc"] = []byte("not jemalloc")
 	o.Alpine = f.sources(t)
-	text, err := AlpineLicenses(context.Background(), o)
+	text, err := AlpineLicenses(context.Background(), o, AlpineDatabases())
 	if err != nil || !strings.Contains(text, "the licence of jemalloc\n") {
 		t.Errorf("AlpineLicenses = %v, with jemalloc's text %v", err, strings.Contains(text, "the licence of jemalloc"))
 	}
@@ -305,7 +326,7 @@ func TestTheAlpineLicencesRefuseWhatTheyCannotVouchFor(t *testing.T) {
 			f := newFakeAlpine(t)
 			o.Alpine = f.sources(t)
 			tc.spoil(t, f, &o)
-			if _, err := AlpineLicenses(context.Background(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := AlpineLicenses(context.Background(), o, AlpineDatabases()); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("AlpineLicenses = %v, want it to say %q", err, tc.want)
 			}
 		})

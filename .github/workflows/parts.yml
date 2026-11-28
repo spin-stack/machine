@@ -150,6 +150,12 @@ jobs:
           CACHE_EXPORT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: spin-machine-dev build qemu --cache-registry --cache-export="$CACHE_EXPORT"
 
+      # What release.yml packs into alpine-licenses.txt, from the builder this build ran in: a
+      # builder refresh whose package source yields no licence text fails here, in its own pull
+      # request, and not at the next release (#835). 20-45 s cold, for both builders.
+      - name: Find the licence text of each Alpine library QEMU links
+        run: spin-machine-dev release alpine-licenses qemu.apk
+
       # vhost-vsock is a kernel module, and the machine's vsock device cannot be created
       # without /dev/vhost-vsock. The runner has the node and gives the user no access to
       # it, which is why the chmod is not decoration: without it QEMU says "Could not open
@@ -373,6 +379,10 @@ jobs:
           # main's lanes write the cache back; everything else only reads it.
           CACHE_EXPORT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: spin-machine-dev build e2fsprogs --cache-registry --cache-export="$CACHE_EXPORT"
+
+      # As QEMU's lane does for qemu.apk (#835).
+      - name: Find the licence text of each Alpine library e2fsprogs links
+        run: spin-machine-dev release alpine-licenses e2fsprogs.apk
 
       # image/build.sh asserts what came out on the finished filesystem rather than
       # trusting the build that made it: that there is an /sbin/init and a /bin/sh, that

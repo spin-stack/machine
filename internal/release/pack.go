@@ -123,7 +123,7 @@ func Pack(ctx context.Context, o Options) (Packed, error) {
 	if err := os.WriteFile(filepath.Join(share, "go-licenses.txt"), []byte(licenses), 0o644); err != nil { //nolint:gosec // shipped, read by everyone
 		return Packed{}, fmt.Errorf("writing go-licenses.txt: %w", err)
 	}
-	alpine, err := AlpineLicenses(ctx, o)
+	alpine, err := AlpineLicenses(ctx, o, AlpineDatabases())
 	if err != nil {
 		return Packed{}, err
 	}
