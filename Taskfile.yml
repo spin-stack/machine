@@ -3,13 +3,14 @@
 #
 # The command is spin-machine-dev (cmd/spin-machine-dev; spin-machine-dev --help): a person builds,
 # verifies, boots, releases and keeps the pins with its verbs, and a workflow composes the same
-# verbs, a step each (docs/cli.md). `go tool task bin` puts it in _output/bin.
+# verbs, a step each (docs/cli.md). `task bin` puts it in _output/bin.
 #
 # This file is go-tools' gates and CI's plumbing: test, lint, mutate and coverage; the tasks
 # go-tools writes once for every repository (the common include below); bin, the release app's
 # git (git:app), and the probes' (boot/ and the lab's targets), which boot what the verbs built.
-# `go tool task <name>` is the Task CI runs: go-tools' task command, which runs the Task
-# versions.yaml pins with go-tools' commands on its PATH.
+# `task <name>` is go-tools' task command, installed outside go.mod (`go install
+# github.com/spin-stack/go-tools/cmd/task@latest` once; spin-stack/go-tools' action in CI): the
+# Task versions.yaml pins, with the latest go-tools release's commands on its PATH.
 #
 # What is deliberately NOT here: the software that runs inside a guest. This repository
 # builds a machine and knows nothing about what boots on it, and there is no exception to
@@ -24,7 +25,7 @@ output: prefixed
 
 includes:
   # versions, bump, release, lint:workflows and consumers, as every spin-stack repository has
-  # them: go-tools' own file, which go tool task names. RELEASE says how this repository is
+  # them: go-tools' own file, which its task command names. RELEASE says how this repository is
   # released, and release refuses with it: release.yml builds, signs and tags with
   # spin-machine-dev release, and the common task would publish a tag with no tarball.
   common:
@@ -53,8 +54,6 @@ vars:
   OUTPUT_ABS:
     sh: realpath -m "{{.OUTPUT_DIR}}"
   SPIN_MACHINE_DEV: '{{.ROOT_DIR}}/_output/bin/spin-machine-dev'
-  # go-tools' command, on Task's PATH (go tool task).
-  VERSIONS: versions
 
 tasks:
 
@@ -74,6 +73,12 @@ tasks:
       # status to 1, and a step branches on 0, 1 and 2 (docs/cli.md).
       - if [ -n "${GITHUB_PATH:-}" ]; then dirname {{.SPIN_MACHINE_DEV}} >> "$GITHUB_PATH"; fi
 
+  dev:
+    desc: spin-machine-dev with go-tools' commands on its PATH, which outdated, bump and refresh run versions from (task dev -- bump qemu).
+    deps: [bin]
+    cmds:
+      - '{{.SPIN_MACHINE_DEV}} {{.CLI_ARGS}}'
+
   # The probes' (boot/) spin-machine, which every one of them boots with: the verb, under the
   # name their targets depend on.
   tools:
@@ -85,7 +90,7 @@ tasks:
   trace:
     desc: Where a workflow run's time went - the Job Summary, trace.html and trace.json in _output/ghatrace (go-tools' ghatrace, release.yml's last job).
     cmds:
-      - go tool ghatrace run -out {{.OUTPUT_ABS}}/ghatrace
+      - ghatrace run -out {{.OUTPUT_ABS}}/ghatrace
 
   # spin-stack/ship-it reads the releases here and dispatches what follows one (spin's machine
   # proposal). GitHub's schedule does not wake it (its */5 ran 3 of 576 in 48 h), so the run that
@@ -238,7 +243,7 @@ tasks:
           bash -n "$f" || { echo "$f does not parse" >&2; exit 1; }
         done
         echo "OK: the shell scripts parse"
-      # go-tools' gates, at the version go.mod pins: every goroutine held to a context, no test
+      # go-tools' gates, of its latest release: every goroutine held to a context, no test
       # that cannot fail, every path and task AGENTS.md and CLAUDE.md name resolves, every
       # mutate-exempt reason covers an edit mutate makes, every workflow step is one task or one
       # invocation of spin-machine-dev - the verbs a person types, on a job's PATH by the bin task

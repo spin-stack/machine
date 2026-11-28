@@ -94,10 +94,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # The machine's definition, what builds and boots it here, the checks below, and QEMU's and
       # the kernel's own inputs: everything the two steps after it name, and more. Not image/: every
@@ -138,10 +141,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # A builder that can read a cache Docker's own cannot.
       - name: A BuildKit that reads the lanes' cache
         if: needs.changed.outputs.qemu == 'true' || needs.changed.outputs.kernel == 'true'
-        run: go tool task boot:buildkit
+        run: task boot:buildkit
 
       # The cache and the published QEMU are this repository's packages, and reading either takes
       # a login: without one BuildKit carries on without the cache and compiles QEMU and the kernel
@@ -156,7 +162,7 @@ jobs:
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # The guests' vsock transport, loaded and made this user's: a module on the fleet's kernel
       # that nothing loads before the first QEMU opens /dev/vhost-vsock.
@@ -186,29 +192,29 @@ jobs:
       # this change's machine is the same tree with the QEMU above and the kernel built, if any,
       # in place of its own. The steps after boot that tree: it is their SPIN_MACHINE_OUTPUT.
       - name: The machine before, and this one
-        run: go tool task boot:here
+        run: task boot:here
 
       - name: The machine's record refuses what QEMU loads silently, and not its own checkpoint
-        run: go tool task boot:record
+        run: task boot:record
 
       # spin's setup: QEMU run as nobody, /dev/userfaultfd open to root alone and
       # vm.unprivileged_userfaultfd 0. A state loads fast with the device Resume hands QEMU, and
       # QEMU holds it only while Resume runs (#789). As root through sudo, as boot:passt-apparmor.
       - name: A fast load needs no userfaultfd grant, and QEMU holds the device only during Resume
-        run: go tool task boot:fastload
+        run: task boot:fastload
 
       # qemu/patches/0011 (spin-stack/spin#1747). Without it, each of three runs stopped at its
       # first load (labs 46015140066, 46016828489, 46016833115), so five loads see it.
       - name: A guest reading a cold disk keeps running through fast loads
         env:
           SPIN_FASTLOAD_READS_ROUNDS: "5"
-        run: go tool task boot:fastload-reads
+        run: task boot:fastload-reads
 
       # A machine that asks for a TPM gets one its guest uses as shirudo does, its boot measured
       # into it by qboot (#742), and a checkpoint carries it (#719). A tree whose kernel has no tpm_crb driver, a release's from before #733,
       # skips, saying so.
       - name: A machine with a TPM uses it across a checkpoint
-        run: go tool task boot:tpm
+        run: task boot:tpm
 
       # A machine given a NIC on passt reaches the internet with nothing on the host but the user
       # running it, and its guest is configured by its command line alone (#751). The runners'
@@ -216,20 +222,20 @@ jobs:
       # needs one: it gets it from its own profile, installed as a reader installs it, with the
       # restriction left on (#755).
       - name: passt's AppArmor profile
-        run: go tool task boot:passt-apparmor
+        run: task boot:passt-apparmor
 
       - name: A guest on passt reaches the internet
-        run: go tool task boot:net
+        run: task boot:net
 
       # A patch dropped at a bump, or rebased into doing nothing, still builds and boots; this is
       # where it fails (qemu/README.md, "The patches").
       - name: Each QEMU and qboot patch does what it is carried for, seen from a guest
-        run: go tool task boot:patches
+        run: task boot:patches
 
       # A QEMU or a kernel that lost a hotplug after a migration would leave a workspace
       # checkpointed with memory at the size it was (#433).
       - name: A workspace checkpointed and continued still grows
-        run: go tool task boot:cpu-plug
+        run: task boot:cpu-plug
 
       # Every release until one whose machine is not this one, not only the one before: a host may
       # skip releases, and its checkpoints still resume.
@@ -243,7 +249,7 @@ jobs:
       # enters it. A change that does not reach the kernel boots the release's, checked when it
       # was built.
       - name: The kernel is locked down
-        run: go tool task boot:lockdown
+        run: task boot:lockdown
 
       # The same kernel across ten boots: its virtual base, its physical base and the regions
       # RANDOMIZE_MEMORY moves each take more than one value and never the unrandomized one. One
@@ -251,7 +257,7 @@ jobs:
       # through PVH is randomized by kernel/patches/0014-0020 and qemu/patches/0008, none of which
       # anything else here would miss (#645).
       - name: The kernel is somewhere else every boot
-        run: go tool task boot:kaslr
+        run: task boot:kaslr
 
   # The shirudo this change builds (guest/shirudo, from versions.yaml's shirudo pin and against the
   # kernel built here), deployed and run on this change's machine as release.yml's shirudo job runs
@@ -278,8 +284,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: A BuildKit that reads the lanes' cache
-        run: go tool task boot:buildkit
+        run: task boot:buildkit
 
       - name: Log in to GitHub Packages
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -289,7 +298,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Load vhost_vsock
         run: spin-machine-dev vsock
@@ -306,10 +315,10 @@ jobs:
         run: spin-machine-dev build shirudo --cache-registry --cache-export=false
 
       - name: The machine before, and this one
-        run: go tool task boot:here
+        run: task boot:here
 
       - name: This change's shirudo runs on this change's machine
-        run: go tool task boot:shirudo-here
+        run: task boot:shirudo-here
 
   # The run passed, or the change does not reach the machine: the one check of this workflow a
   # ruleset can require. A `resume` that failed or was cancelled, or a `changed` that could not
@@ -331,8 +340,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: The change resumes every release's checkpoint, or does not reach the machine
         env:

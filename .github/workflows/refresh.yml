@@ -60,16 +60,19 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: Commit as the app
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        run: go tool task git:app
+        run: task git:app
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Propose the kernel's newest release
         env:
@@ -78,7 +81,7 @@ jobs:
           # as GH_TOKEN.
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: spin-machine-dev refresh kernel
+        run: task dev -- refresh kernel
 
   # A job of its own for each source, as apk's: the refresh leaves the checkout on the branch it
   # proposed. Ubuntu's archive serves only the source resolute publishes now, so image/systemd and
@@ -114,16 +117,19 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: Commit as the app
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        run: go tool task git:app
+        run: task git:app
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Propose the ${{ matrix.source }} resolute publishes now
         env:
@@ -133,7 +139,7 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SOURCE: ${{ matrix.source }}
-        run: spin-machine-dev refresh "$SOURCE"
+        run: task dev -- refresh "$SOURCE"
 
   # Its own job: each refresh above leaves the checkout on the branch it proposed. Weekly, and not
   # daily as the apk locks it replaced were: a pinned builder keeps its packages after the mirror
@@ -170,6 +176,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Packages
@@ -183,12 +192,12 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        run: go tool task git:app
+        run: task git:app
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Make the builders and propose the ones whose packages moved
         env:

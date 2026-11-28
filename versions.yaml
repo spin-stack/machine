@@ -422,7 +422,8 @@
   track: github-release https://github.com/go-task/task
   note: >-
     The Task in the base image's /usr/local/bin, for whoever works inside a guest: image/Dockerfile
-    hands it to install-dev-tools.sh. `go tool task` runs the Task go-tools pins, not this one.
+    hands it to install-dev-tools.sh. go-tools' task command runs this one here too: a
+    repository's `task` entry is the Task it runs.
     The pin can be checked against task_checksums.txt beside the tarballs. After the bump:
     `spin-machine-dev build image`.
 

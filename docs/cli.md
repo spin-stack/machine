@@ -2,8 +2,9 @@
 
 `spin-machine-dev` is what a person types to work on this machine, and GitHub Actions runs the same
 verbs. Each verb's `--help` says what it needs, does, leaves and exits with. This page says how the
-verbs fit together. `spin-machine-dev --help` lists them, and `go tool task bin` builds the command
-into `_output/bin`.
+verbs fit together. `spin-machine-dev --help` lists them, and `task bin` builds the command
+into `_output/bin`. `task` is go-tools' task command: `go install
+github.com/spin-stack/go-tools/cmd/task@latest` once.
 
 It is not `spin-machine`. `cmd/spin-machine` is the machine's own tool: it boots a machine,
 attaches a disk, saves and restores. The tarball ships it as `bin/spin-machine`, for a person who
@@ -72,15 +73,15 @@ spin-machine-dev osv [--issues]       OSV against the newest release's SBOM; an 
 spin-machine-dev cves [--local]       the kernel CNA's CVEs against the newest release's kernel, or _output's
 ```
 
-`outdated` and `bump` run go-tools' `versions` (go.mod's tool directive), which every spin-stack
-repository shares. `spin-machine-dev` adds what belongs to this repository: the QEMU machine types,
-the builder images, OSV and the kernel's CVEs.
+`outdated`, `bump` and `refresh` run go-tools' `versions`, which every spin-stack repository
+shares. No go.mod pins it: it is on Task's PATH, so these verbs run under Task, `task dev --
+bump qemu`, and refuse outside it. `spin-machine-dev` adds what belongs to this repository: the
+QEMU machine types, the builder images, OSV and the kernel's CVEs.
 
-`go tool task versions` and `go tool task bump NAME=<entry> [TO=<ver>]` are the names every
-spin-stack repository has for the same two (go-tools' common tasks, below). They run the
-`versions` of go-tools' latest release, not go.mod's. The entries `spin-machine-dev bump` checks
-past the pin, qemu and shirudo, say `bump: spin-machine-dev bump`, so the common `bump` refuses
-them and names this command.
+`task versions` and `task bump NAME=<entry> [TO=<ver>]` are the names every spin-stack
+repository has for the same two (go-tools' common tasks, below). The entries `spin-machine-dev
+bump` checks past the pin, qemu and shirudo, say `bump: spin-machine-dev bump`, so the common
+`bump` refuses them and names this command.
 
 ## Releasing
 
@@ -121,9 +122,11 @@ proposals).
 
 ## How GitHub Actions composes it
 
-A workflow is the verbs in order, a step each. A job that runs spin-machine-dev runs
-`go tool task bin` first, which builds `_output/bin/spin-machine-dev` and puts it on the job's
-PATH. Under `go run`, a step would exit 1 whatever the verb's status. taskgate
+A workflow is the verbs in order, a step each. Every job that runs `task` uses spin-stack/go-tools'
+action first, which puts go-tools' task command on PATH. A job that runs spin-machine-dev runs
+`task bin` first, which builds `_output/bin/spin-machine-dev` and puts it on the job's
+PATH. Under `go run`, a step would exit 1 whatever the verb's status. A verb that runs `versions`
+(refresh.yml's) is `task dev -- <verb>`. taskgate
 (`-command spin-machine-dev`, in `task lint`) checks that each step is one invocation or one task.
 
 ```
@@ -153,7 +156,7 @@ release.yml  compat.yml ; spin-machine-dev release version ; release ; release n
              report.yml ; pause: spin-machine-dev lab check checkpoint-pause|logind|modules|workspace ;
                     on a failure, spin-machine-dev releases failed TAG ;
              task trace ; task ship-it:wake
-refresh.yml  task git:app ; spin-machine-dev refresh kernel|systemd|openssh|builders
+refresh.yml  task git:app ; task dev -- refresh kernel|systemd|openssh ; spin-machine-dev refresh builders
 report.yml   task bin ; task vsock ; spin-machine-dev releases measure TAG... ; then in main's
              checkout: task bin ; spin-machine-dev releases record LADDER_JSON... ;
              spin-machine-dev releases flag LADDER_JSON... ;
@@ -197,13 +200,13 @@ parse, as `gates/docs_test.go` does.
 
 What a person types is spin-machine-dev. The Taskfile is go-tools' gates, the same in every
 spin-stack repository (`test`, `lint`, `mutate`, `coverage`), and CI's plumbing:
-`bin`, `git:app` (git as the release app), `trace` and `ship-it:wake`. `fuzz` runs each Go fuzz target
+`bin`, `dev` (spin-machine-dev with go-tools' commands on its PATH), `git:app` (git as the release app), `trace` and `ship-it:wake`. `fuzz` runs each Go fuzz target
 (`func FuzzX`: a checkpoint's record and QMP's replies) for `FUZZTIME` each, as ci.yml's `fuzz`
 job does; an input one fails on is committed under the package's `testdata/fuzz` with the fix. The probes' targets
 (`boot:*`), `lab`, `lab:ci` and `vsock` run what the verbs built.
 
 `versions`, `bump`, `release`, `lint:workflows` and `consumers` are not written here: the
-Taskfile includes go-tools' own file of them (`GO_TOOLS_TASKS`, which only `go tool task` sets),
+Taskfile includes go-tools' own file of them (`GO_TOOLS_TASKS`, which only go-tools' task command sets),
 so each means what it means in every repository. `lint` runs `lint:workflows`. `release` and
 `consumers` are listed and refuse: the include states `RELEASE: {elsewhere: release.yml}`,
 because a release is release.yml's (Releasing, above), and no value on a command line or in the

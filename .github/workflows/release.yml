@@ -76,10 +76,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       # What main's lanes already compiled is read, not compiled again: the BuildKit caches are the
       # lanes' (--cache-registry); a cold release compiles QEMU and the kernel, each tens of
@@ -182,8 +185,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Load vhost_vsock
         run: spin-machine-dev vsock
@@ -195,7 +201,7 @@ jobs:
           path: _output/candidate
 
       - name: The release's shirudo runs on a machine of the release
-        run: go tool task boot:shirudo-packed TARBALL="_output/candidate/spin-machine-$VERSION-linux-x86_64.tar.gz"
+        run: task boot:shirudo-packed TARBALL="_output/candidate/spin-machine-$VERSION-linux-x86_64.tar.gz"
 
   # Signed, attested, tagged and published only once the release's own checks pass: compat before
   # it was built, and shirudo's on what it packed.
@@ -219,8 +225,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Take the release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -294,8 +303,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -378,11 +390,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: spin-machine-dev
-        run: go tool task bin
+        run: task bin
 
       - name: Load vhost_vsock
-        run: go tool task vsock
+        run: task vsock
 
       - name: A checkpoint stops the guest briefly
         run: spin-machine-dev lab check checkpoint-pause --tree "release=--from release:$VERSION"
@@ -438,10 +453,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       - name: Where the time went
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go tool task trace
+        run: task trace
 
       - name: Keep the trace
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -473,6 +491,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Task
+        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+
       # A wake that fails is a hint lost, not a release lost: it never fails the run.
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         if: always()
@@ -491,4 +512,4 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.wake.outputs.token }}
           CONCLUSION: ${{ needs.publish.result == 'skipped' && 'failure' || needs.publish.result }}
-        run: go tool task ship-it:wake
+        run: task ship-it:wake

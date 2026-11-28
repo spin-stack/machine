@@ -110,20 +110,22 @@ and `svm` from the CPU it shows, and the kernel has no KVM, so nothing inside a 
 ## Build, test and release
 
 ```
-go tool task bin                      # spin-machine-dev, into _output/bin/
+task bin                              # spin-machine-dev, into _output/bin/
 spin-machine-dev build                # everything that is missing or stale, into _output/
 spin-machine-dev shell                # boot the machine and look around inside it
-go tool task lint                     # gofmt, vet, and go-tools' gates
-go tool task test                     # the machine definition and the verbs
+task lint                             # gofmt, vet, and go-tools' gates
+task test                             # the machine definition and the verbs
 spin-machine-dev release              # one tarball, one version
 ```
+
+`task` is go-tools' task command: `go install github.com/spin-stack/go-tools/cmd/task@latest` once.
 
 `spin-machine-dev` builds, verifies, measures and releases the machine (`docs/cli.md`). Each
 part's build is its directory's Dockerfile, so building needs a container engine. Booting needs
 only read-write access to `/dev/kvm`. Without it, `--accel tcg` reaches the first login about 17 times
 slower (7.6 s against 455 ms, lab 44848049631, 2026-11-21), and nothing chooses TCG silently. Every version, digest and commit taken from outside is pinned in
-`versions.yaml`. `spin-machine-dev outdated` says what is behind, and `spin-machine-dev bump
-<entry>` moves one entry.
+`versions.yaml`. `task versions` says what is behind, and `task dev -- bump <entry>` moves one
+entry.
 
 ## Where to read next
 

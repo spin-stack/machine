@@ -559,7 +559,7 @@ log and exits 1 when the run did not succeed.`,
 }
 
 // labStep is the run of lab.yml's step that makes the trees and runs the probe or the check.
-const labStep = "go tool task lab:ci"
+const labStep = "task lab:ci"
 
 // checkOutcome prints the tail of a lab.yml check's step from its run's log, then fails unless the
 // run succeeded.
@@ -606,7 +606,7 @@ scratch, where a target writes a disk (pressure's io.max). Exits with the target
 			if err != nil {
 				return couldNot(err)
 			}
-			cmd := exec.CommandContext(c.Context(), "go", "tool", "task", "boot:"+args[0], "OUTPUT_DIR="+out, "SCRATCH="+scratch)
+			cmd := exec.CommandContext(c.Context(), "task", "boot:"+args[0], "OUTPUT_DIR="+out, "SCRATCH="+scratch)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = root, c.OutOrStdout(), c.ErrOrStderr()
 			cmd.Env = append(os.Environ(), "SPIN_MACHINE_OUTPUT="+out)
 			if len(ts) > 1 {
