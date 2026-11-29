@@ -101,8 +101,11 @@ func Check(ctx context.Context, rel *machine.Release, root *Root, ok, failed str
 		case <-ctx.Done():
 		}
 		text := console.String()
-		if strings.Contains(text, failed) || ctx.Err() != nil {
-			return "", fmt.Errorf("guest check failed: %v\n%s\nQEMU %s", ctx.Err(), text, p.Kill())
+		if strings.Contains(text, failed) {
+			return "", fmt.Errorf("guest check failed: the guest said %s\n%s\nQEMU %s", failed, text, p.Kill())
+		}
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("guest check failed: %w\n%s\nQEMU %s", ctx.Err(), text, p.Kill())
 		}
 		// Before the end is seen, so what the guest printed with its last line is still answered
 		// by a machine that runs.
