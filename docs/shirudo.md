@@ -49,10 +49,10 @@ shirudo build ...; shirudo bpm build ...
 shirudo-gen-initrd --kver "$(uname -r)" --no-kernel --binary /mnt/spin-stack/guest/shirudo ...
 ```
 
-`boot/testdata/shirudo-operator.sh` is the whole flow as `boot:shirudo` runs it, every argument
-included. It follows shirudo's boot integration guide, and `boot/shirudo_test.go` then boots the
-shirudo machine from what it made. A lab probe that boots a shirudo machine takes the same path,
-with no person involved (#810).
+`internal/shirudo/shirudo-operator.sh` is the whole flow, every argument included. It follows
+shirudo's boot integration guide. `internal/shirudo` runs it in a guest of the release and puts
+what it made in a machine's root, with no person involved (#810), and `boot/shirudo_test.go`
+(`boot:shirudo`) boots the shirudo machine from that.
 
 ## Size
 

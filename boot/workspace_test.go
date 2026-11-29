@@ -30,7 +30,7 @@ func TestAWorkspaceHasWhatItExpects(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := newRawRoot(t, out, base)
-	oneshotAtBoot(t, root, "workspace-check", "workspace-check.sh", "")
+	oneshotAtBoot(t, root, "workspace-check", "")
 	empty := filepath.Join(t.TempDir(), "ws.raw")
 	if err := os.WriteFile(empty, nil, 0o600); err != nil {
 		t.Fatal(err)

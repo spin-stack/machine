@@ -46,9 +46,9 @@ func TestTheGuestKernelIsLockedDown(t *testing.T) {
 	for _, l := range []machine.Lockdown{machine.LockdownConfidentiality, machine.LockdownShirudo, machine.LockdownKernel} {
 		t.Run(l.String(), func(t *testing.T) {
 			root := newRawRoot(t, out, base)
-			root.write("/keyring-probe", string(probed))
-			root.edit("sif /keyring-probe mode 0100755")
-			oneshotAtBoot(t, root, "lockdown-check", "lockdown-check.sh", "Environment=LOCKDOWN="+l.String())
+			must(t, root.Write("/keyring-probe", probed))
+			must(t, root.Edit("sif /keyring-probe mode 0100755"))
+			oneshotAtBoot(t, root, "lockdown-check", "Environment=LOCKDOWN="+l.String())
 			t.Log(checkGuest(t, rel, root, "LOCKDOWN_CHECK_OK", "LOCKDOWN_CHECK_FAILED",
 				func(s *machine.Spec) { s.Cmdline.Lockdown = l }, func(*machine.QEMU, string) {}))
 		})

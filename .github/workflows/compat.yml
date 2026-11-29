@@ -107,7 +107,7 @@ jobs:
       # run boots the release's base image, so a change to it reaches nothing this checks.
       - name: Does the change reach the machine
         id: machine
-        run: spin-machine-dev changed --base "$BASE" --part qemu --part kernel machine cmd/spin-machine cmd/spin-machine-dev internal/build internal/lab/compat.go internal/lab/tree.go internal/lab/sources.go boot/harness_test.go boot/record_test.go boot/patches_test.go boot/events_test.go boot/verbs_test.go boot/cpuplug_test.go boot/lockdown_test.go boot/testdata/lockdown-check.sh boot/testdata/keyring-probe boot/Taskfile.yml go.mod .github/workflows/compat.yml
+        run: spin-machine-dev changed --base "$BASE" --part qemu --part kernel machine cmd/spin-machine cmd/spin-machine-dev internal/build internal/lab/compat.go internal/lab/tree.go internal/lab/sources.go boot/harness_test.go internal/rawroot boot/record_test.go boot/patches_test.go boot/events_test.go boot/verbs_test.go boot/cpuplug_test.go boot/lockdown_test.go boot/testdata/lockdown-check.sh boot/testdata/keyring-probe boot/Taskfile.yml go.mod .github/workflows/compat.yml
 
       - name: Does the change reach QEMU
         id: qemu
@@ -121,7 +121,7 @@ jobs:
       # boot are built there), the machine and the check itself.
       - name: Does the change reach shirudo
         id: shirudo
-        run: spin-machine-dev changed --base "$BASE" --part shirudo --part kernel --part qemu machine cmd/spin-machine-dev internal/build boot/shirudo_test.go boot/testdata/shirudo-check.sh boot/testdata/shirudo-operator.sh boot/harness_test.go boot/console_test.go boot/Taskfile.yml go.mod .github/workflows/compat.yml
+        run: spin-machine-dev changed --base "$BASE" --part shirudo --part kernel --part qemu machine cmd/spin-machine-dev internal/build boot/shirudo_test.go boot/testdata/shirudo-check.sh internal/shirudo internal/rawroot boot/harness_test.go boot/console_test.go boot/Taskfile.yml go.mod .github/workflows/compat.yml
 
   resume:
     needs: changed

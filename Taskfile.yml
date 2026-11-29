@@ -239,7 +239,7 @@ tasks:
       - |
         set -euo pipefail
         for f in image/build.sh image/mkosi.postinst.chroot \
-                 image/mkosi.extra/usr/local/lib/spin-base/*.sh boot/testdata/*.sh; do
+                 image/mkosi.extra/usr/local/lib/spin-base/*.sh boot/testdata/*.sh internal/shirudo/*.sh; do
           bash -n "$f" || { echo "$f does not parse" >&2; exit 1; }
         done
         echo "OK: the shell scripts parse"

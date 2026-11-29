@@ -109,11 +109,11 @@ func newRollback(t *testing.T) *rollback {
 	// A private raw copy under every overlay here: the base is never opened for writing, and
 	// debugfs edits a raw image only.
 	root := newRawRoot(t, x.r.out, base)
-	root.write("/root/.ssh/authorized_keys", string(xssh.MarshalAuthorizedKey(x.signer.PublicKey())))
-	root.edit("sif /root/.ssh/authorized_keys uid 0")
-	root.edit("sif /root/.ssh/authorized_keys gid 0")
-	root.write("/usr/local/lib/rollback-ticker.pl", string(ticker))
-	x.raw = root.path
+	must(t, root.Write("/root/.ssh/authorized_keys", xssh.MarshalAuthorizedKey(x.signer.PublicKey())))
+	must(t, root.Edit("sif /root/.ssh/authorized_keys uid 0"))
+	must(t, root.Edit("sif /root/.ssh/authorized_keys gid 0"))
+	must(t, root.Write("/usr/local/lib/rollback-ticker.pl", ticker))
+	x.raw = root.Path
 	x.frozen = x.overlay("frozen.qcow2", x.raw, "raw")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)

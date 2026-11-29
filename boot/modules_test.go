@@ -35,11 +35,17 @@ func TestOnlyModulesSpinStackSignedLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := newRawRoot(t, out, base)
-	releases := probe.names("/usr/lib/modules")
+	releases, err := probe.Names("/usr/lib/modules")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(releases) != 1 {
 		t.Fatalf("the image's /usr/lib/modules holds %v, not one kernel's modules", releases)
 	}
-	signed := probe.read(path.Join("/usr/lib/modules", releases[0], "kernel/fs/squashfs/squashfs.ko"))
+	signed, err := probe.Read(path.Join("/usr/lib/modules", releases[0], "kernel/fs/squashfs/squashfs.ko"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	unsigned, _, ok := modsign.Split(signed)
 	if !ok {
 		t.Fatal("the image's squashfs.ko is unsigned: this image was not built by a release")
@@ -63,9 +69,9 @@ func TestOnlyModulesSpinStackSignedLoad(t *testing.T) {
 	for _, l := range []machine.Lockdown{machine.LockdownConfidentiality, machine.LockdownShirudo} {
 		t.Run(l.String(), func(t *testing.T) {
 			root := newRawRoot(t, out, base)
-			root.write("/unsigned.ko", string(unsigned))
-			root.write("/foreign.ko", string(foreign))
-			oneshotAtBoot(t, root, "modules-check", "modules-check.sh", "")
+			must(t, root.Write("/unsigned.ko", unsigned))
+			must(t, root.Write("/foreign.ko", foreign))
+			oneshotAtBoot(t, root, "modules-check", "")
 			t.Log(checkGuest(t, rel, root, "MODULES_CHECK_OK", "MODULES_CHECK_FAILED",
 				func(s *machine.Spec) { s.Cmdline.Lockdown = l }, func(*machine.QEMU, string) {}))
 		})
