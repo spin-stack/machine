@@ -279,6 +279,65 @@ scalability before speed (#864). zstd's level was not measured: its decompressio
 all settings" (zstd's README), so a level trades only the archive's size, and dracut's -15 is near
 the top.
 
+### shirudo's init in the initrd
+
+*The budget entry, written before the levers' runs (#809).* On today's machine (v20261127.03's
+parts, main's kernel with 0033, QEMU with 0012, shirudo 8f770c0b), spin's shape at 512 MiB,
+shirudo's init is the longest phase of the shirudo machine's first login: 429 ms from its exec to
+its exit at the median, of a first login at 1023 ms. Its ceiling is that phase less what has to
+stay: the TPM's own commands and the verifier's work on programs init must load. The rule is the
+goal's: ssh-first 20 a side against the pin, restore-first no worse, `check:shirudo` passing.
+
+Where the 429 ms go, from a profiling build of the pin (spin-stack/shirudo `exp/809-profile`): a
+mark at each step of init into the trace and the journal with the process's CPU time and every TPM
+command's time, BPF_LOG_STATS on every program, and a 2.5-10 kHz perf sampler of init itself,
+kernel callchains and user stacks, resolved against the kernel's kallsyms and an unstripped build
+of the same commit. Ledger, 5 boots, p50 (labs 46298750972, 46299644799, 46300837768):
+
+| Step | ms | What it is | Source |
+|---|---|---|---|
+| exec to `main`, hardening | 4.4 | page-in of the 14.3 MB binary, `mlockall` | measured |
+| pre-flight | 12.7 | user CPU: vmlinux BTF parsed, the LSM hooks of both objects read | measured |
+| the boot keys | 45.0 | 25 of it disk: the runtime image and config read through dm-verity; the bpf keyring's ML-DSA enrolment; the TPM session's start | measured |
+| the boot keys released | 19.6 | 16 of it disk: unmounts and dm-verity removes | measured |
+| bpf2 loaded | 64.4 | the verifier 38.2 (BPF_LOG_STATS, 29 programs, 20,375 instructions), of it 21 in `bpf_compute_live_registers`; libbpf's CO-RE candidate search 14 of user CPU | measured |
+| seal loaded | 41.7 | the verifier 26.8 (31 programs, 11,137 instructions); the candidate search 10 | measured |
+| 60 LSM links attached | 64.4 | all kernel: every attach updates the trampolines' direct ftrace ops, and `__ftrace_hash_update_ipmodify` walks all 43,197 records, 36 of the 64 | measured |
+| the identity, the P-256 writer | 7.2 | | measured |
+| the runtime mounted | 25.3 | 12 of it disk; vmlinux BTF parsed again | measured |
+| the boot settings | 39.0 | 11 of TPM over 8 commands; 16 of user CPU, TPM2-TSS's OpenSSL backend | measured |
+| the register bound | 84.2 | 48 of TPM over 31 commands; 36 of user CPU, the same backend | measured |
+| completed, the rest | 19.7 | the authenticated boot completed (12.0, 3 TPM commands), the bpffs, the state bind, the eventlog | measured |
+| **init** | **428** | CPU 262 (user 111, system 151), runnable 29, disk 102, asleep 36; TPM 76 over 49 commands | measured |
+
+63 ms of the user CPU is TPM2-TSS 4.2.0 making a new OpenSSL library context for every hash,
+HMAC, nonce, RSA encryption and ECDH: `evp_generic_fetch` is on the stack of nearly every sample of
+the three TPM steps. Prior art: upstream moved each of those operations to a context of its own
+so that a TPM2 provider in the global one is never called back (tpm2-tss c423d4fe, 91a2676e,
+d32903d1 and 65ffe67c, 2026), RHEL 9 carries the same as a patch, and nobody measured what a context
+per operation costs. Upstream's Jiri Olsa made the trampolines share one direct ops ("ftrace,bpf:
+Use single direct ops for bpf trampolines", 2025-2026, LKML) and later made its temporary ops
+filter on the passed hash because the full one was slower; nothing found addresses the walk itself
+(searched: LKML, the bpf and trace trees).
+
+*Measured* (bench, spin's shape at 512 MiB, today's machine as above):
+
+- **TPM2-TSS's backend keeps one context for the process** (spin-stack/shirudo#3). The first login
+  −67.8 [−81.0, −56.8], p50/p95 1023/1060 to 955/978 (lab 46301603024); restored no worse (lab
+  46301602996). In the ledger init's CPU 263 to 201 ms and its window 429 to 372 (lab
+  46302189818). Carried.
+- **libbpf's CO-RE candidate search by name** (spin-stack/shirudo#4). The first login −23.1
+  [−30.7, −1.8] (lab 46302148236); stacked on #3, −88.2 [−99.0, −65.3] against #3's −67.8 alone
+  (lab 46303644385); restored no worse (labs 46302774309, 46303644353). The ledger saw init's CPU
+  fall 14 ms and its window within noise (5 a side), so the gain is the ssh-first runs'. Carried.
+- **Kernel 0034, a direct ops' IPMODIFY check by lookup.** Against main's kernel, the first login
+  −38.0 [−50.7, −29.8], 1025/1058 to 987/1015 (lab 46302514288); restored no worse (lab
+  46302514364). Carried.
+
+What is left: the verifier (65 ms, its liveness pass a third of it), the rest of each attach
+(ftrace's other two walks, ~28 ms), the TPM's commands (76 ms, which shirudo's upstream is
+batching), the disk under the image steps (~55 ms), and pre-flight and the runtime's BTF parses.
+
 ### A machine with a TPM
 
 spin gives a workspace that runs shirudo a TPM (`machine.Spec.TPM`, #719): swtpm beside QEMU,

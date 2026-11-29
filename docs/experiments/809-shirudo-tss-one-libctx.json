@@ -1,0 +1,18 @@
+{
+  "decision": "carried",
+  "order": 586,
+  "change": "shirudo builds tpm2-tss with a patch that keeps the OpenSSL backend's own library context for the process, where 4.2.0 makes and frees one for every hash, HMAC, nonce, RSA encryption and ECDH (spin-stack/shirudo#3, #809)",
+  "where": "versions.yaml (shirudo)",
+  "result": "the shirudo machine's first login −67.8 [−81.0, −56.8], p50/p95 1023/1060 to 955/978 (lab 46301603024); restored −0.4 [−3.8, +5.6] evicted, +2.6 [−7.8, +23.1] cached (lab 46301602996). In the ledger init's CPU 263 to 201 ms and its window 429 to 372 (lab 46302189818, 5 a side); `check:shirudo` passed (lab 46301602892)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46301603024, 46301602996, 46302189818, 46301602892",
+  "issues": [
+    809
+  ],
+  "runs": [
+    46301602892,
+    46301602996,
+    46301603024,
+    46302189818
+  ]
+}
