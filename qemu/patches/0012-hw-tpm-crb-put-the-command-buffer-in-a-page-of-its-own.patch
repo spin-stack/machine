@@ -1,0 +1,111 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Sun, 29 Nov 2026 15:00:00 -0300
+Subject: [PATCH] hw/tpm/tpm_crb: put the command buffer in a page of its own
+
+tpm-crb's command buffer is RAM at 0x80 into the page of its registers,
+0xFED40080 to 0xFED40FFF.  KVM maps guest memory in whole pages
+(kvm_align_section()), so the buffer has no memory slot and every guest
+access to it exits to QEMU, which completes it against the RAM.  A Linux
+guest copies a command in with memcpy_toio(), a rep movs of 4-byte
+stores, and KVM re-enters the guest after each store, so every 4 bytes
+of a command is a full exit.  A boot that sent 551 commands stored into
+the buffer 22,143 times, and memcpy_toio() made 23,194 of the boot's
+34,823 EPT_MISCONFIG exits.  In a nested guest a command cost 4.1 us a
+byte beyond the TPM's own time.
+
+Put the buffer in the page after the registers, at 0xFED41000, a page
+of RAM that KVM maps, and give the device a second memory resource in
+the DSDT for it.  The control area's address registers name it, which
+is where the guest's driver and firmware look.  Its size stays 0xF80,
+which the guest reads from CMD_SIZE and RSP_SIZE and the chunking code
+uses.  The page is locality 1's in the PTP's fixed map, and this device
+reports locality 0 alone and maps nothing else there.
+
+The RAM block is renamed from "tpm-crb-cmd" to "tpm-crb-buffer".  Its
+size does not change, as the old block was already a whole page, so
+under the old name a migration from a QEMU of the old layout would load
+into this one and resume a guest that writes its commands to an address
+where nothing is now.  Renamed, a migration between the two layouts is
+refused, in both directions, for a block the destination does not have.
+
+MEASURED
+
+Local patch for this machine.  Not upstream.  UPSTREAM
+
+Assisted-by: LLM
+---
+ hw/i386/acpi-build.c  |  3 +++
+ hw/tpm/tpm_crb.c      | 17 +++++++++++++----
+ include/hw/acpi/tpm.h |  2 ++
+ 3 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/hw/i386/acpi-build.c b/hw/i386/acpi-build.c
+index 985515434..1e4af3f7f 100644
+--- a/hw/i386/acpi-build.c
++++ b/hw/i386/acpi-build.c
+@@ -1223,6 +1223,9 @@ build_dsdt(GArray *table_data, BIOSLinker *linker,
+         crs = aml_resource_template();
+         aml_append(crs, aml_memory32_fixed(TPM_CRB_ADDR_BASE,
+                                            TPM_CRB_ADDR_SIZE, AML_READ_WRITE));
++        aml_append(crs, aml_memory32_fixed(TPM_CRB_CMD_ADDR_BASE,
++                                           TPM_CRB_CMD_ADDR_SIZE,
++                                           AML_READ_WRITE));
+         aml_append(dev, aml_name_decl("_CRS", crs));
+ 
+         aml_append(dev, aml_name_decl("_STA", aml_int(0xf)));
+diff --git a/hw/tpm/tpm_crb.c b/hw/tpm/tpm_crb.c
+index ab6121ed9..2c41c267b 100644
+--- a/hw/tpm/tpm_crb.c
++++ b/hw/tpm/tpm_crb.c
+@@ -463,9 +463,9 @@ static void tpm_crb_reset(void *dev)
+                      VID, PCI_VENDOR_ID_IBM);
+ 
+     s->regs[R_CRB_CTRL_CMD_SIZE] = CRB_CTRL_CMD_SIZE;
+-    s->regs[R_CRB_CTRL_CMD_LADDR] = TPM_CRB_ADDR_BASE + A_CRB_DATA_BUFFER;
++    s->regs[R_CRB_CTRL_CMD_LADDR] = TPM_CRB_CMD_ADDR_BASE;
+     s->regs[R_CRB_CTRL_RSP_SIZE] = CRB_CTRL_CMD_SIZE;
+-    s->regs[R_CRB_CTRL_RSP_ADDR] = TPM_CRB_ADDR_BASE + A_CRB_DATA_BUFFER;
++    s->regs[R_CRB_CTRL_RSP_ADDR] = TPM_CRB_CMD_ADDR_BASE;
+ 
+     s->be_buffer_size = tpm_backend_get_buffer_size(s->tpmbe);
+ 
+@@ -497,15 +497,24 @@ static void tpm_crb_realize(DeviceState *dev, Error **errp)
+         }
+     }
+ 
++    /*
++     * The command buffer is a page of its own, after the registers' page,
++     * so that KVM maps it.  At 0x80 into the registers' page it had no
++     * memory slot, and every access to it was an exit.  The RAM block has
++     * a new name: a guest of the old layout writes its commands into the
++     * registers' page, so a migration between the two layouts is refused
++     * for a block it does not know instead of loading into a buffer the
++     * guest does not use.
++     */
+     memory_region_init_io(&s->mmio, OBJECT(s), &tpm_crb_memory_ops, s,
+         "tpm-crb-mmio", sizeof(s->regs));
+     memory_region_init_ram(&s->cmdmem, OBJECT(s),
+-        "tpm-crb-cmd", CRB_CTRL_CMD_SIZE, errp);
++        "tpm-crb-buffer", TPM_CRB_CMD_ADDR_SIZE, errp);
+ 
+     memory_region_add_subregion(get_system_memory(),
+         TPM_CRB_ADDR_BASE, &s->mmio);
+     memory_region_add_subregion(get_system_memory(),
+-        TPM_CRB_ADDR_BASE + sizeof(s->regs), &s->cmdmem);
++        TPM_CRB_CMD_ADDR_BASE, &s->cmdmem);
+ 
+     s->command_buffer = g_byte_array_new();
+     s->response_buffer = g_byte_array_new();
+diff --git a/include/hw/acpi/tpm.h b/include/hw/acpi/tpm.h
+index 782dc8212..63416ffc3 100644
+--- a/include/hw/acpi/tpm.h
++++ b/include/hw/acpi/tpm.h
+@@ -184,6 +184,8 @@ REG32(CRB_DATA_BUFFER, 0x80)
+ #define TPM_CRB_ADDR_BASE           0xFED40000
+ #define TPM_CRB_ADDR_SIZE           0x1000
+ #define TPM_CRB_ADDR_CTRL           (TPM_CRB_ADDR_BASE + A_CRB_CTRL_REQ)
++#define TPM_CRB_CMD_ADDR_BASE       (TPM_CRB_ADDR_BASE + TPM_CRB_ADDR_SIZE)
++#define TPM_CRB_CMD_ADDR_SIZE       0x1000
+ #define TPM_CRB_R_MAX               R_CRB_DATA_BUFFER
+ 
+ #define TPM_LOG_AREA_MINIMUM_SIZE   (64 * KiB)

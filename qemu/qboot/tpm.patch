@@ -91,7 +91,7 @@ index 0000000..7c0c208
 +#define CRB_CTRL_STS	0x44
 +#define CRB_CTRL_START	0x4c
 +#define CRB_CTRL_CMD_SIZE 0x58
-+#define CRB_DATA	0x80
++#define CRB_CTRL_CMD_LADDR 0x5c
 +
 +#define EV_NO_ACTION	3
 +#define TPM_ALG_SHA256	0x000b
@@ -126,13 +126,13 @@ index 0000000..7c0c208
 + * response in buf, which holds TPM_BUF bytes.  Returns the response code, or -1
 + * for a TPM that did not answer.
 + *
-+ * The command buffer is RAM in QEMU, but at 0x80 into its page, so KVM cannot
-+ * map it and every access to it is an exit: it is copied a word at a time,
-+ * a quarter of the exits of a byte at a time (#742).  */
++ * The command buffer is where the control area says, a page of its own in
++ * this machine's QEMU.  Where it shares the registers' page every access to it
++ * is an exit, so it is copied a word at a time, a quarter of the exits (#742). */
 +#define TPM_BUF 1024
 +static int tpm_transact(uint8_t *buf, uint32_t len)
 +{
-+	volatile uint32_t *data = crb(CRB_DATA);
++	volatile uint32_t *data = (volatile uint32_t *)(uintptr_t)*crb(CRB_CTRL_CMD_LADDR);
 +	uint32_t i, n, w;
 +
 +	put_be32(buf + 2, len);

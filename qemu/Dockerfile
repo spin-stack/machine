@@ -711,6 +711,35 @@ RUN b=/opt/swtpm/bin/swtpm && d=$(mktemp -d) && \
     [ "$rc" = 124 ] || { echo "ERROR: $b read an OpenSSL configuration file (exit $rc): qemu/swtpm/openssl-unconfigured.patch is lost"; exit 1; }; \
     rm -rf "$d" && echo "OK: swtpm reads no OpenSSL configuration file"
 
+# QEMU's tpm-crb asked with this swtpm behind it and no guest, which only a stage with both can do.
+# The runtime and the tree take swtpm from here, so a build that fails a check ships neither.
+FROM swtpm AS tpm-crb
+
+COPY --from=builder /opt/qemu-tcg/bin/qemu-system-x86_64 /opt/qemu-tcg/bin/qemu-system-x86_64
+COPY --from=builder /build/pc-bios/ /build/pc-bios/
+
+# qemu/patches/0012 puts tpm-crb's command buffer in a page of its own, which KVM maps; at 0x80 in
+# the registers' page every access to it was an exit, and a QEMU without the patch runs every
+# command all the same. So a held machine with a TPM is asked for its memory map, which has a page
+# of RAM at 0xFED41000 and nothing of the buffer in the registers' page, and for the address the
+# control area tells the guest (#851).
+RUN d=$(mktemp -d) && \
+    { /opt/swtpm/bin/swtpm socket --tpm2 --tpmstate dir="$d" --ctrl type=unixio,path="$d/ctrl" & } && sp=$! && \
+    for i in $(seq 500); do [ -S "$d/ctrl" ] && break; sleep 0.01; done; \
+    out=$(printf '%s\n' '{"execute":"qmp_capabilities"}' \
+        '{"execute":"human-monitor-command","arguments":{"command-line":"info mtree -f"}}' \
+        '{"execute":"human-monitor-command","arguments":{"command-line":"xp /1wx 0xfed4005c"}}' \
+        '{"execute":"quit"}' | \
+        /opt/qemu-tcg/bin/qemu-system-x86_64 -machine q35 -accel tcg -m 128M -nodefaults -display none -S \
+        -L /build/pc-bios -chardev socket,id=tpm,path="$d/ctrl" -tpmdev emulator,id=tpm,chardev=tpm \
+        -device tpm-crb,tpmdev=tpm -qmp stdio 2>&1); \
+    kill $sp 2>/dev/null; wait $sp 2>/dev/null; rm -rf "$d"; \
+    case "$out" in \
+        *"00000000fed40080-"*) echo "ERROR: tpm-crb's command buffer is in its registers' page: qemu/patches/0012 is lost"; echo "$out"; exit 1 ;; \
+        *"00000000fed41000-00000000fed41fff (prio 0, ram): tpm-crb-buffer"*"fed4005c: 0xfed41000"*) echo "OK: tpm-crb's command buffer is a page of RAM of its own, and the guest is told where" ;; \
+        *) echo "ERROR: tpm-crb's command buffer is not a page of RAM at 0xFED41000 that the control area names: qemu/patches/0012 is lost"; echo "$out"; exit 1 ;; \
+    esac
+
 # passt, the network of a NIC on passt (machine.NIC.Passt): one beside each QEMU whose machine has
 # one, which machine.Start runs on a socket pair. Not QEMU's --enable-passt, which has QEMU spawn
 # it, nor slirp, which puts a network stack inside the QEMU process every machine runs (both stay
@@ -754,7 +783,7 @@ FROM ${ALPINE_IMAGE} AS runtime
 COPY --from=builder /opt/qemu/bin/qemu-system-x86_64 /usr/local/bin/qemu-system-x86_64
 COPY --from=builder /opt/qemu-tcg/bin/qemu-system-x86_64 /usr/local/bin/qemu-system-x86_64-tcg
 COPY --from=builder /opt/qemu/bin/qemu-img /usr/local/bin/qemu-img
-COPY --from=swtpm /opt/swtpm/bin/swtpm /usr/local/bin/swtpm
+COPY --from=tpm-crb /opt/swtpm/bin/swtpm /usr/local/bin/swtpm
 COPY --from=passt /opt/passt/bin/passt /usr/local/bin/passt
 COPY --from=builder /build/pc-bios/ /usr/share/spin-stack/qemu/
 COPY --from=qboot /build/qboot.bin /usr/share/spin-stack/qemu/qboot.bin
@@ -772,7 +801,7 @@ FROM scratch AS extract
 COPY --from=builder /opt/qemu/bin/qemu-system-x86_64 /bin/qemu-system-x86_64
 COPY --from=builder /opt/qemu-tcg/bin/qemu-system-x86_64 /bin/qemu-system-x86_64-tcg
 COPY --from=builder /opt/qemu/bin/qemu-img /bin/qemu-img
-COPY --from=swtpm /opt/swtpm/bin/swtpm /bin/swtpm
+COPY --from=tpm-crb /opt/swtpm/bin/swtpm /bin/swtpm
 COPY --from=passt /opt/passt/bin/passt /bin/passt
 COPY --from=builder /build/pc-bios/ /qemu/
 COPY --from=qboot /build/qboot.bin /qemu/qboot.bin
