@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spin-stack/machine/internal/cpio"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -233,7 +234,7 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 		initrd := filepath.Join(t.TempDir(), "initrd.cpio")
-		if err := os.WriteFile(initrd, newcArchive([]cpioEntry{{name: "spin-pad", mode: 0o100644, data: pad}}), 0o644); err != nil {
+		if err := os.WriteFile(initrd, cpio.Newc([]cpio.Entry{{Name: "spin-pad", Mode: 0o100644, Data: pad}}), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		s, mac := r.next(t, "/bin/sh")
