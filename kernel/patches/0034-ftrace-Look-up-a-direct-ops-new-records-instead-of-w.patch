@@ -1,0 +1,97 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Sun, 29 Nov 2026 16:35:24 -0300
+Subject: [PATCH] ftrace: Look up a direct ops' new records instead of walking
+ them all
+
+__ftrace_hash_update_ipmodify() walks every ftrace record in the
+kernel, and looks each one up in the old and the new hash, whenever an
+ops with IPMODIFY or DIRECT changes its filter. A direct ops sets no
+flag on any record. All it needs from the walk is the records its new
+hash covers that already carry IPMODIFY, to ask each whether it may
+share it.
+
+Every BPF trampoline attach goes through here: on x86 the trampolines
+share one direct ops, and attaching a program to an LSM hook adds the
+hook to that ops' hash. A guest that attaches sixty LSM programs at
+boot walked its 43,197 records sixty times.
+
+Look those records up by the entries of the new hash instead, skipping
+the entries the old hash already had unless the target is being
+updated, as the walk did. The IPMODIFY path is unchanged.
+
+Local patch for this machine. Not upstream.
+
+Assisted-by: LLM
+---
+ kernel/trace/ftrace.c | 48 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
+index e7ae108..e813536 100644
+--- a/kernel/trace/ftrace.c
++++ b/kernel/trace/ftrace.c
+@@ -2023,6 +2023,49 @@ static void ftrace_hash_rec_enable_modify(struct ftrace_ops *ops)
+ 	ftrace_hash_rec_update_modify(ops, true);
+ }
+ 
++/*
++ * A direct ops changes no record's IPMODIFY flag. It only has to ask
++ * whether it may share each record it newly covers with an IPMODIFY ops
++ * already there, so it looks those records up by the entries of its new
++ * hash instead of walking every record in the kernel.
++ */
++static int __ftrace_hash_update_direct_ipmodify(struct ftrace_ops *ops,
++						struct ftrace_hash *old_hash,
++						struct ftrace_hash *new_hash,
++						bool update_target)
++{
++	struct ftrace_func_entry *entry;
++	struct dyn_ftrace *rec;
++	int size, i, ret;
++
++	size = 1 << new_hash->size_bits;
++	for (i = 0; i < size; i++) {
++		hlist_for_each_entry(entry, &new_hash->buckets[i], hlist) {
++			if (!update_target && ftrace_lookup_ip(old_hash, entry->ip))
++				continue;
++
++			rec = lookup_rec(entry->ip, entry->ip);
++			if (!rec || rec->ip != entry->ip ||
++			    (rec->flags & FTRACE_FL_DISABLED) ||
++			    !(rec->flags & FTRACE_FL_IPMODIFY))
++				continue;
++
++			/* See __ftrace_hash_update_ipmodify() */
++			FTRACE_WARN_ON(!update_target &&
++				       (rec->flags & FTRACE_FL_DIRECT));
++
++			if (!ops->ops_func)
++				return -EBUSY;
++			ret = ops->ops_func(ops, rec->ip,
++					    FTRACE_OPS_CMD_ENABLE_SHARE_IPMODIFY_SELF);
++			if (ret)
++				return ret;
++		}
++	}
++
++	return 0;
++}
++
+ /*
+  * Try to update IPMODIFY flag on each ftrace_rec. Return 0 if it is OK
+  * or no-needed to update, -EBUSY if it detects a conflict of the flag
+@@ -2071,6 +2114,11 @@ static int __ftrace_hash_update_ipmodify(struct ftrace_ops *ops,
+ 	if (!new_hash || !old_hash)
+ 		return -EINVAL;
+ 
++	if (is_direct)
++		return __ftrace_hash_update_direct_ipmodify(ops, old_hash,
++							    new_hash,
++							    update_target);
++
+ 	/* Update rec->flags */
+ 	do_for_each_ftrace_rec(pg, rec) {
+ 
+-- 
+2.56.1
+
