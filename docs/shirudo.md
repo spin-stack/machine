@@ -91,6 +91,12 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   modules, a shell and coreutils. What goes with them: dracut's `rd.*` options and its emergency
   shell, which nobody reads on a VM's console, and the root's fsck in the initrd, which the plain
   machine, whose kernel mounts the root, never ran either.
+- A coldplug of the block devices alone, a drop-in of the operator's for
+  `systemd-udev-trigger.service`. `sysroot.mount` waits for the root's device unit, which only
+  udev announces, and nothing else in the initrd waits for a device. The udev database the initrd
+  leaves is cleaned at the switch, and the root's own coldplug replays its subsystems after it
+  (docs/image.md, "udev"), so a device node in the root is as the plain machine leaves it:
+  `/dev/ptmx` keeps the group root, mode 666 either way, where the initrd's coldplug gave it `tty`.
 
 The composition by component, before and after, is #851's.
 

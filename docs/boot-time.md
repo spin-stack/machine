@@ -255,6 +255,17 @@ of `exp/851-initrd-slim` that does inside `shirudo-gen-initrd` what the machine 
   `sysroot.mount` 94.2 to 54.8, the root's fsck gone. The restored login with both changes, −3.1
   [−11.8, +0.4] evicted and −3.2 [−21.3, +26.8] cached, within noise, the state −28.1 MiB (lab
   46288799007, 20 a side). Carried.
+- **The initrd's coldplug of the block devices alone**, the operator's drop-in for
+  `systemd-udev-trigger.service` in place of `--type=all`. The first login −53.5 [−63.8, −37.8],
+  p50/p95 1081/1112 to 1027/1053, against the change above. udevd to `sysroot.mount` 54.8 to 12.2
+  ms, and the initrd's PID 1 to udevd 107.8 to 87.0, since the trigger ran its whole enumeration
+  ahead of udevd's start on the one vCPU. The restored login −1.4 [−5.3, +3.7] evicted and −0.9
+  [−32.8, +20.1] cached, within noise. Carried.
+
+The three together: the first login −167.3 [−181.2, −155.2], 1195/1229 to 1027/1053; the initrd
+76.2 to 56.0 MB unpacked and 26.7 to 19.6 MB compressed; the initrd's systemd outside shirudo 287.2
+to 152.5 ms; QEMU's anonymous RSS −29.8 MiB; the restored login −4.5 [−12.0, −1.7] evicted and
+−4.0 [−24.7, +17.6] cached, the state −28.9 MiB.
 
 ### A machine with a TPM
 
