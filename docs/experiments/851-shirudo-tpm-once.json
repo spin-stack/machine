@@ -1,0 +1,16 @@
+{
+  "decision": "carried",
+  "order": 581,
+  "change": "shirudo opens the TPM once per process, loads the key that salts its sessions only while one starts, and keeps the RSA-3072 NV writer's saved context for the register's first extension instead of creating it again: 306 TPM commands a boot instead of 551, 215 of them the resource manager's context traffic instead of 445 (spin-stack/shirudo#1, #851)",
+  "where": "versions.yaml, shirudo",
+  "result": "the shirudo machine's first login −512.3 [−649.3, −460.8], p50 2466 to 1954 and p95 2689 to 2026 (lab 46261075682). Time in tpm_transmit 1207 to 777 ms a boot, p50 of 5; each commit in turn 551, 385, 300 and 306 commands (lab 46261075649, the ledger with the TPM kprobes)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46261075682, 46261075649",
+  "issues": [
+    851
+  ],
+  "runs": [
+    46261075682,
+    46261075649
+  ]
+}
