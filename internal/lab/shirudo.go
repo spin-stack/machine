@@ -90,7 +90,12 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 	if err != nil {
 		return err
 	}
-	source := "made by its release's " + build.ShirudoOperator + " on " + time.Now().UTC().Format(time.DateOnly)
+	// --shirudo replaced the release's operator half with one it built (Sources.placeShirudo).
+	half := "its release's " + build.ShirudoOperator
+	if p, ok := t.Manifest.Parts["shirudo"]; ok {
+		half = build.ShirudoOperator + " " + p.Source
+	}
+	source := "made by " + half + " on " + time.Now().UTC().Format(time.DateOnly)
 	if charted(t) {
 		if err := chartInitrd(work.Initrd(), bootchartBinary(t.Dir)); err != nil {
 			return err

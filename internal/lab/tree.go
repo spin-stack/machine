@@ -41,7 +41,8 @@ type Tree struct {
 type Manifest struct {
 	Name string `json:"name"`
 	// Parts are where each part came from: a release, a CI run, a build of a checkout, a
-	// directory. Every name in partFiles is here.
+	// directory. Every name in partFiles is here, and shirudo when the tree's is built (--shirudo):
+	// a release from before guest/shirudo has none to name.
 	Parts map[string]Part `json:"parts"`
 	// Append is added to the kernel command line of every boot of the tree.
 	Append string `json:"append,omitempty"`
@@ -221,6 +222,10 @@ type TreeSpec struct {
 	OpenSSH bool
 	// Options are NAME=VALUE probe options for this tree's boots in place of the run's (Manifest.Options).
 	Options []string
+	// Shirudo is guest/shirudo and its operator half built in place of the From tree's: "here" at
+	// the commit this checkout's versions.yaml pins, "commit:SHA" at another commit of the fork
+	// (Sources.placeShirudo). The tree's shirudo machine is made with them.
+	Shirudo string
 }
 
 // Sources is where MakeTree finds what a spec names: this checkout, and the downloads.
@@ -278,6 +283,13 @@ func MakeTree(dir string, spec TreeSpec, src Sources) (*Tree, error) {
 			return nil, err
 		}
 		m.Parts["qemu"], m.Parts["firmware"] = Part{Source: source}, Part{Source: source}
+	}
+	if spec.Shirudo != "" {
+		source, err := src.placeShirudo(spec.Shirudo, dir)
+		if err != nil {
+			return nil, err
+		}
+		m.Parts["shirudo"] = Part{Source: source}
 	}
 	switch spec.SpinMachine {
 	case "here", "":
