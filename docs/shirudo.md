@@ -98,7 +98,8 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   (docs/image.md, "udev"), so a device node in the root is as the plain machine leaves it:
   `/dev/ptmx` keeps the group root, mode 666 either way, where the initrd's coldplug gave it `tty`.
 
-The composition by component, before and after, is #851's.
+The composition by component, before and after, with every file's size, is in
+[#851's comment of 2026-11-29](https://github.com/spin-stack/machine/issues/851#issuecomment-7260089313).
 
 ## Size
 

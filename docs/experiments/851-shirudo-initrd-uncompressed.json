@@ -1,0 +1,19 @@
+{
+  "decision": "rejected",
+  "section": "kernel",
+  "order": 350,
+  "date": "2026-11-29",
+  "change": "shirudo's initrd uncompressed (dracut `--no-compress`) in place of zstd -15, so the kernel unpacks its cpio with no decompression (#851)",
+  "result": "the first login −57.0 [−73.1, −40.4] against zstd (lab 46288783448) and −49.5 [−66.1, −37.0] in a second run, where lz4 read −48.0 [−63.8, −36.7] and uncompressed against lz4 −1.5 [−13.2, +10.9], within noise (lab 46290436558); the kernel's clock to the initrd's PID 1 181.1 to 112.0 ms (ledger, lab 46290445396). Rejected for what it costs: the 56 MB archive in guest RAM raises QEMU's anonymous RSS at the second login +32.0 MiB against zstd and +20.6 against lz4, and at spin's 128 MiB base the guest would hold 112 MB of initrd while it unpacks. lz4's trade is #864",
+  "shape": "spin, 512 MiB",
+  "source": "labs 46288783448, 46290436558, 46290445396",
+  "issues": [
+    851,
+    864
+  ],
+  "runs": [
+    46288783448,
+    46290436558,
+    46290445396
+  ]
+}
