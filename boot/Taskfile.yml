@@ -286,7 +286,9 @@ tasks:
       and dm-verity runtime images, two signed upatches and a systemd initrd around the shipped
       binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
       and the root file system, status is ok with the keyrings sealed, and a signed upatch blocks
-      an AF_ALG socket and leaves AF_UNIX alone (shirudo_test.go). Needs a release tree with
+      an AF_ALG socket and leaves AF_UNIX alone; and a checkpoint of such a machine at spin's
+      shape, resumed onto an empty TPM state, is the same guest, logs in over SSH and stays ok
+      and sealed (#809) (shirudo_test.go). Needs a release tree with
       guest/shirudo and shirudo-operator, and /dev/kvm.
     deps: [':tools']
     cmds:

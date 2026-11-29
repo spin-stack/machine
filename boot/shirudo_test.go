@@ -4,10 +4,15 @@ package boot_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	xssh "golang.org/x/crypto/ssh"
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/shirudo"
@@ -23,6 +28,8 @@ import (
 // ok with the keyrings sealed, and one of the upatches, shirudo's own CVE-2026-31431 mitigation,
 // loads and blocks the path it is for (an AF_ALG socket) and leaves another (AF_UNIX) alone
 // (testdata/shirudo-check.sh).
+// A checkpoint of a shirudo machine of spin's shape resumes as the same guest, sealed, and a login
+// reaches it: restore-first's path on the machine #809 makes the default.
 //
 //	SPIN_SHIRUDO_TEST=1   it starts two machines (task boot:shirudo)
 func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
@@ -74,4 +81,145 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		// An initrd of ~62 MB unpacked into the guest's memory: at 1 GiB the boot is short of it.
 		s.Memory.BaseMB = 4096
 	}, func(*machine.QEMU, string) {}))
+
+	t.Run("a checkpoint of it resumes sealed, and a login follows", func(t *testing.T) {
+		resumesSealed(ctx, t, out, base, swtpm, work)
+	})
+}
+
+// shirudoStatus is what shirudo says of itself in a guest, from the runtime image's own binary.
+const shirudoStatus = "/run/shirudo/runtime/usr/bin/shirudo status --show-full"
+
+var shirudoState = regexp.MustCompile(`(?m)^Status:.*$`)
+
+var shirudoSealed = []*regexp.Regexp{
+	regexp.MustCompile(`(?m)^Status:\s+ok$`),
+	regexp.MustCompile(`(?m)^\s+KeyringSealed\s+OK\s`),
+	regexp.MustCompile(`(?m)^\s+LsmAttached\s+OK\s`),
+}
+
+// resumesSealed is restore-first's path on a shirudo machine of spin's shape (#809): booted and
+// logged into over SSH, checkpointed, and resumed into a fresh machine whose TPM state is an empty
+// directory. The resumed guest is the one that was saved (its boot_id), a new login reaches it, and
+// shirudo there is still ok with its keyring sealed and its LSM attached. The checkpoint carries
+// the TPM's state (tpm_test.go), and a resume measures nothing.
+func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, work shirudo.Work) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := xssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := newRawRoot(t, out, base)
+	must(t, work.Install(root))
+	must(t, root.Write("/root/.ssh/authorized_keys", xssh.MarshalAuthorizedKey(signer.PublicKey())))
+	must(t, root.Edit("sif /root/.ssh/authorized_keys uid 0"))
+	must(t, root.Edit("sif /root/.ssh/authorized_keys gid 0"))
+	top := filepath.Join(t.TempDir(), "top.qcow2")
+	mustRun(t, filepath.Join(out, "bin", "qemu-img"), "create", "-q", "-f", "qcow2", "-b", root.Path, "-F", "raw", top)
+
+	r := newRecorder(t, 3900000)
+	machineOf := func(restore bool) *rollbackGuest {
+		s := r.spec(t, "")
+		s.Restore = restore
+		s.Cmdline.Lockdown = machine.LockdownShirudo
+		s.Initrd = work.Initrd()
+		s.TPM = machine.TPM{SWTPM: swtpm, State: t.TempDir()}
+		if !restore {
+			for path, digest := range map[string]*[32]byte{s.Kernel: &s.TPM.Kernel, s.Initrd: &s.TPM.Initrd} {
+				if *digest, err = machine.FileSHA256(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// shirudo's initrd is ~62 MB, unpacked into the base before virtio-mem has plugged
+		// anything: at spin's 128 MiB the kernel runs out of memory unpacking it (spin-stack/spin#1708).
+		s.Memory.BaseMB = 512
+		w := &rollbackGuest{cid: uint32(s.VsockCID), signer: signer}
+		if restore {
+			if w.here, err = machine.ReadTarget(ctx, s, machine.StartOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mac := s.NICs[0].MAC
+		s.NICs = nil
+		w.guest = startGuest(t, s, mac, nil)
+		return w
+	}
+	// sealed is whether shirudo says ok with its keyring sealed and its LSM attached, and what it
+	// said.
+	sealed := func(w *rollbackGuest) (bool, string) {
+		t.Helper()
+		said := w.sh(t, shirudoStatus)
+		for _, re := range shirudoSealed {
+			if !re.MatchString(said) {
+				return false, said
+			}
+		}
+		return true, said
+	}
+
+	src := machineOf(false)
+	srcDisk, err := machine.OpenDisk(machine.DiskPath{Serial: "root", Path: top, Format: "qcow2", Under: []string{root.Path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetMemory(ctx, 2048); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Boot(ctx, srcDisk); err != nil {
+		t.Fatalf("booting: %v\n%s", err, src.said())
+	}
+	src.connect(t, 90*time.Second)
+	// At the first login shirudo can still say tampered, its chain's live register ahead of the
+	// event log it replays, and ok a moment later (#848). The checkpoint is of a machine whose
+	// shirudo says ok, as a workspace's would be.
+	loggedIn := time.Now()
+	for {
+		ok, said := sealed(src)
+		if ok {
+			t.Logf("shirudo said ok %s after the first login", time.Since(loggedIn).Round(time.Millisecond))
+			break
+		}
+		if time.Since(loggedIn) > 30*time.Second {
+			t.Fatalf("shirudo did not say ok within 30 s of the first login:\n%s", said)
+		}
+		t.Logf("shirudo %s after the first login: %s", time.Since(loggedIn).Round(time.Millisecond), shirudoState.FindString(said))
+		time.Sleep(100 * time.Millisecond)
+	}
+	bootID := src.sh(t, "cat /proc/sys/kernel/random/boot_id")
+	state, err := os.Create(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.Close() }()
+	saved, _, err := src.Checkpoint(ctx, state, machine.SaveOptions{}, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatalf("checkpointing: %v\n%s", err, tail([]byte(src.said()), 2000))
+	}
+	_ = src.ssh.Close()
+	src.ssh = nil
+	src.Kill()
+	// The disk's lock is on the description QEMU was handed, which this holds until closed.
+	_ = srcDisk.Close()
+
+	dst := machineOf(true)
+	if err := dst.Resume(ctx, state, saved, dst.here, machine.LoadOptions{}, openRoot(t, top, []string{root.Path})); err != nil {
+		t.Fatalf("resuming: %v\n%s", err, tail([]byte(dst.said()), 2000))
+	}
+	resumed := time.Now()
+	dst.connect(t, 30*time.Second)
+	t.Logf("the first login after the resume: %s", time.Since(resumed).Round(time.Millisecond))
+	if got := dst.sh(t, "cat /proc/sys/kernel/random/boot_id"); got != bootID {
+		t.Fatalf("the resumed guest booted again: boot_id %s, saved %s", got, bootID)
+	}
+	// Asked once: restore-first's login is of a machine whose shirudo already said ok.
+	if ok, said := sealed(dst); !ok {
+		t.Fatalf("shirudo in the resumed guest is not ok and sealed:\n%s", said)
+	}
+	if strings.Contains(dst.said(), "Linux version") {
+		t.Errorf("the resumed machine's console shows a kernel booting:\n%s", tail([]byte(dst.said()), 2000))
+	}
 }
