@@ -577,11 +577,19 @@ func (r *guestRoot) write(path, content string) {
 	if err := os.WriteFile(in, []byte(content), 0o644); err != nil {
 		r.t.Fatal(err)
 	}
-	_ = exec.Command(r.tool, "-w", "-R", "mkdir "+filepath.Dir(path), r.path).Run()
+	// Not for /: debugfs's `mkdir /` exits 0 and adds a directory with no name to / (#808).
+	if d := filepath.Dir(path); d != "/" {
+		_ = exec.Command(r.tool, "-w", "-R", "mkdir "+d, r.path).Run()
+	}
 	// debugfs writes no file over one there, and the release's image has its own sender and units.
 	_ = exec.Command(r.tool, "-w", "-R", "rm "+path, r.path).Run()
 	r.debugfs("write " + in + " " + path)
 	if b, err := exec.Command(r.tool, "-R", "cat "+path, r.path).Output(); err != nil || string(b) != content {
 		r.t.Fatalf("%s is not in the guest's root as written (%v)", path, err)
+	}
+	// debugfs exits 0 on an edit that leaves the root broken, so the root is asked whole here,
+	// where the edit that broke it is still named (#808).
+	if b, err := exec.Command(filepath.Join(filepath.Dir(r.tool), "e2fsck"), "-fn", r.path).CombinedOutput(); err != nil {
+		r.t.Fatalf("the guest's root is not whole after writing %s: %v\n%s", path, err, b)
 	}
 }
