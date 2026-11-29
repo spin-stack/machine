@@ -213,7 +213,8 @@ curl %s, linked into shirudo
 TPM2-TSS %s, linked into shirudo
   source:   %s, commit %s
   licence:  BSD-2-Clause
-  built by: shirudo's Makefile.target-deps, unpatched, static, against the OpenSSL above
+  built by: shirudo's Makefile.target-deps, static, against the OpenSSL above, with the
+            patches in patches/tpm2-tss of the shirudo commit above applied
 
 shirudo's operator half, in the release's second tarball, %s
   files:    usr/share/spin-stack/shirudo-operator, unpacked over this tree and run as root in a
