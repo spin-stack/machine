@@ -103,30 +103,31 @@ The composition by component, before and after, with every file's size, is in
 
 ## What a shirudo machine gives up
 
-**Docker runs no container.** dockerd and containerd start on their sockets, and `docker info`,
-`docker import` and the default bridge's setup work. Every container start then fails in runc:
+**Docker runs, and systemd's BPF settings do not hold.** shirudo refuses every BPF program load from
+userspace that is not a signed loader and counts it as `LoadNotLoader`. On cgroup v2, runc enforces a
+container's device rules with a `BPF_PROG_TYPE_CGROUP_DEVICE` program it builds for each container,
+which no operator can sign. spin's fork of shirudo admits such a program unsigned in the one form
+runc's and systemd's filters take: loads of the device, the access and the type, arithmetic, forward
+jumps and the verdict, with no call, no map and no stack (spin-stack/shirudo#6). So `docker run`, on
+the default bridge, with `--network none` and with `--privileged`, and a `RUN` step of `docker build`
+run, and `LoadNotLoader` does not move. Before that change every container start failed in runc with
+`failed to call BPF_PROG_LOAD: bpf: permission denied` (measured 2026-11-29 on v20261127.03, Docker
+29.10.1, runc 1.5.3; spin-stack/spin#1715).
 
-```
-docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error setting cgroup config for procHooks process: failed to call BPF_PROG_LOAD: bpf: permission denied
-```
-
-On cgroup v2, a container's device rules are a `BPF_PROG_TYPE_CGROUP_DEVICE` program that runc
-loads for each container. Once shirudo's init has run, a program load from userspace that is not a
-signed loader is refused and counted as `LoadNotLoader`. One `docker run` moved that counter by 4.
-`--privileged`, the default bridge and a `RUN` in `docker build` fail the same way, and the plain
-machine runs all four (measured 2026-11-29 on v20261127.03, Docker 29.10.1, runc 1.5.3;
-spin-stack/spin#1715). shirudo has no upatch attach kind for cgroup device programs (its
-interoperability page, "systemd's BPF-based settings"), so no signed upatch can load the program in
-runc's place. Rootless Docker would skip the program, but the image has no `newuidmap` and no
-user-mode network (`slirp4netns`, `pasta`). A shirudo workspace offers no Docker and says so
-(spin-stack/spin#1876).
-
-**systemd's BPF settings do not hold.** A unit with `DevicePolicy=strict` reads `/dev/zero`, and one
-with `IPAddressDeny=any` reaches 127.0.0.1. The plain machine refuses both (same run). shirudo's
+systemd decides whether any of its BPF settings work from one `BPF_PROG_TYPE_CGROUP_SKB` probe, which
+shirudo still refuses: such a program writes the packet's mark and priority, which netfilter and the
+egress seal read. So a unit with `DevicePolicy=strict` still reads `/dev/zero`, and one with
+`IPAddressDeny=any` still reaches 127.0.0.1, where the plain machine refuses both. shirudo's
 interoperability page lists the other settings.
 
-`boot:shirudo` asserts the container refusal, its counter and the unit's device policy, so it fails
-once a container starts or the policy holds.
+**tc programs are signed upatches.** A `tcx/egress/<mask>` or `tcx/ingress/<mask>` upatch attaches at
+the head of the tcx chain of every device of its classes (spin-stack/shirudo#7). A tc program that
+`tc` loads itself is refused and counted as `LoadNotLoader`, as any unsigned load is.
+
+`boot:shirudo` asserts each of these: the three container runs and the build, `LoadNotLoader` before
+and after them, the unit's device policy, a signed `tcx/egress/2` upatch dropping DSCP 21 on a veth
+while an unmarked ping passes, and `tc filter add ... bpf obj` refused with its count. It fails once
+any of them changes.
 
 ## Size
 

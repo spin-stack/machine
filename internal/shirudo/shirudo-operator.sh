@@ -47,6 +47,33 @@ printf 'runtime.image = /var/lib/shirudo/images/runtime\nruntime.root_hash = %s\
 share=/usr/local/share/shirudo
 shirudo build "$share/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" \
 	-o "$work/af-alg-block.upatch" --name af-alg-block --keys-dir "$keys"
+# A tc program on the egress of every virtual device (class 2, a veth's host end among them) that
+# drops IPv4 with DSCP 21, the mark spin's egress seal sets: signed, as tcx-dscp.upatch, and the
+# same program unsigned for tc to load itself, as tcx-dscp.o, which shirudo refuses.
+cat >"$TMPDIR/tcx-dscp.bpf.c" <<'EOF'
+#include "vmlinux.h"
+#include <bpf/bpf_endian.h>
+#include <bpf/bpf_helpers.h>
+
+SEC("tcx/egress/2")
+int tcx_drop_dscp(struct __sk_buff *skb)
+{
+	void *data_end = (void *)(long)skb->data_end;
+	void *data = (void *)(long)skb->data;
+	struct ethhdr *eth = data;
+	struct iphdr *ip = data + sizeof(*eth);
+
+	if ((void *)(ip + 1) > data_end || eth->h_proto != bpf_htons(0x0800))
+		return TCX_NEXT;
+	return ip->tos >> 2 == 21 ? TCX_DROP : TCX_NEXT;
+}
+
+char _license[] SEC("license") = "Dual BSD/GPL";
+EOF
+shirudo build "$TMPDIR/tcx-dscp.bpf.c" -o "$work/tcx-dscp.upatch" --name tcx-dscp --keys-dir "$keys"
+sed 's|SEC("tcx/egress/2")|SEC("tc")|' "$TMPDIR/tcx-dscp.bpf.c" >"$TMPDIR/tcx-dscp-tc.bpf.c"
+/usr/local/libexec/shirudo/llvm/bin/clang -target bpf -mcpu=v4 -O2 -g -fno-jump-tables -Wno-missing-declarations \
+	-I"$share" -I"$share/bpf/include" -c "$TMPDIR/tcx-dscp-tc.bpf.c" -o "$work/tcx-dscp.o"
 cp -R "$share/upatches/kernel-obs" "$work/kernel-obs"
 cd "$work/packages"
 shirudo bpm build "$work/kernel-obs" --version 1.0.0 --keys-dir "$keys"
