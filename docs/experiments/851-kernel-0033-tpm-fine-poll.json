@@ -1,0 +1,20 @@
+{
+  "decision": "carried",
+  "order": 37,
+  "change": "Kernel 0033: `tpm_try_transmit` polls a command's status 50-100 µs apart for its first millisecond, then 700-1000 µs as before. Every TPM command slept a whole millisecond however soon swtpm answered, ~0.1 ms for most, and the shirudo machine sends 306 to 551 on the login's path (#851). #745 rejected the same poll when the kernel's probe was the boot's only TPM traffic",
+  "where": "kernel/patches",
+  "result": "the shirudo machine's first login −351.1 [−504.4, −251.9], p50/p95 2516/2800 to 2165/2416, with v20261127.03's shirudo (lab 46266756399); −185.5 [−237.8, −141.4], 1931/2071 to 1745/1784, with 975afe0's (lab 46266786394); restored −0.1 [−2.3, +1.1] evicted, +0.1 [−1.5, +2.3] cached (lab 46266756244). The ledger with the TPM kprobes: the commands under 20 ms 1091 to 744 ms a boot, idle 458 to 103 (lab 46266786457, 5 a side); ~340 more status reads a boot (lab 46266756410)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46266756399, 46266786394, 46266756244, 46266786457, 46266756410",
+  "issues": [
+    745,
+    851
+  ],
+  "runs": [
+    46266756244,
+    46266756399,
+    46266756410,
+    46266786394,
+    46266786457
+  ]
+}
