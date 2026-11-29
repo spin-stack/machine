@@ -274,8 +274,8 @@ lz4 and −49.5 [−66.1, −37.0] uncompressed (lab 46290436558, 20 a side, a m
 installs `lz4`). A larger archive stays in guest RAM until free page reporting returns it: QEMU's
 anonymous RSS at the second login +11.4 MiB with lz4 and +32.0 uncompressed, a checkpoint at the
 boot's end +9.3 MiB with lz4 (lab 46290453622, the restored login within noise). Uncompressed is
-rejected ("Measured and rejected"). lz4 waits on the owner, since #809 puts scalability before
-speed (#864). zstd's level was not measured: its decompression speed "remains roughly the same at
+rejected ("Measured and rejected"), and so is lz4: the owner kept zstd, since #809 puts
+scalability before speed (#864). zstd's level was not measured: its decompression speed "remains roughly the same at
 all settings" (zstd's README), so a level trades only the archive's size, and dracut's -15 is near
 the top.
 
