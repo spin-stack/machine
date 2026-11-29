@@ -10,8 +10,8 @@ guest copies a command in with memcpy_toio(), a rep movs of 4-byte
 stores, and KVM re-enters the guest after each store, so every 4 bytes
 of a command is a full exit.  A boot that sent 551 commands stored into
 the buffer 22,143 times, and memcpy_toio() made 23,194 of the boot's
-34,823 EPT_MISCONFIG exits.  In a nested guest a command cost 4.1 us a
-byte beyond the TPM's own time.
+34,823 EPT_MISCONFIG exits.  In a nested guest a command cost about
+4 us a byte beyond the TPM's own time.
 
 Put the buffer in the page after the registers, at 0xFED41000, a page
 of RAM that KVM maps, and give the device a second memory resource in
@@ -28,9 +28,26 @@ into this one and resume a guest that writes its commands to an address
 where nothing is now.  Renamed, a migration between the two layouts is
 refused, in both directions, for a block the destination does not have.
 
-MEASURED
+Measured in a nested KVM guest (Xeon 6975P-C, one vCPU, 512 MiB, swtpm
+and libtpms 0.10.2, Linux 7.4-rc4), against the same machine without
+this patch, 2026-11-29.  A boot's 306 commands, 55,317 bytes of them,
+spent 239 ms in tpm_transmit() instead of 537, a 414-byte ContextLoad
+0.42 ms instead of 2.18 at the median, and a command byte cost nothing
+measurable instead of 3.8 us (5 boots each).  memcpy_toio() made no
+exit instead of 14,002, and the boot 7,124 EPT_MISCONFIG exits instead
+of 22,481 (3 boots each).  The first SSH login came 351 ms sooner at the
+median of 20 boots each, 95% interval [315, 377], and 194 ms sooner
+[182, 208] with a later guest that sends fewer commands before it; a
+guest restored from a checkpoint logged in as soon as before.
 
-Local patch for this machine.  Not upstream.  UPSTREAM
+Local patch for this machine.  Not upstream.  In 2022 David Gilbert
+asked of a series that made this buffer a ram_device, so that VFIO
+would stop trying to DMA-map it, "Why don't you just align this up to a
+convenient boundary?"; QEMU let VFIO skip the region instead
+(851d6d1a0ff2).  An upstream version would keep the old layout for
+older machine types, and a window at 0x80 for OVMF, whose Tpm2Ptp.c
+writes its commands there whatever the control area says.  This
+machine boots qboot, which reads the address.
 
 Assisted-by: LLM
 ---

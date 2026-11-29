@@ -1,0 +1,23 @@
+{
+  "decision": "carried",
+  "order": 38,
+  "change": "QEMU 0012: tpm-crb's command buffer is a page of its own at 0xFED41000, which KVM maps, named by the control area and a second `_CRS` resource, its RAM block renamed `tpm-crb-buffer`; qboot writes its commands where the control area says. At 0x80 in the registers' page each 4-byte store of a command was a full exit, 14,002 a boot (#851, lever 3)",
+  "where": "qemu/patches, qemu/qboot/tpm.patch",
+  "result": "the shirudo machine's first login −350.8 [−377.0, −314.7], p50/p95 1730/1833 to 1379/1429, with 975afe0's shirudo (lab 46274812245, 20 a side); restored −8.7 evicted and −8.2 cached, within noise (lab 46274837838). On main with shirudo 88f9888, whose root init runs after the login: −193.9 [−207.9, −181.9], 1407/1446 to 1213/1249 (lab 46276747177), restored −0.2 [−6.2, +2.1] evicted and −0.8 [−2.5, +2.4] cached (lab 46276747157). The ledger with the TPM kprobes: 537 to 239 ms in `tpm_transmit` a boot, a command's bytes from 3.8 µs each to nothing measurable, ContextLoad 2.18 to 0.42 ms (lab 46274837561, 5 a side). `memcpy_toio`'s exits 14,002 to 0, EPT_MISCONFIG 22,481 to 7,124 (lab 46274837821, 3 a side). A machine with a TPM refuses a checkpoint from before (`ram tpm-crb-cmd`); one without keeps its record (compat 46274051497)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46274812245, 46276747177, 46276747157, 46274837838, 46274837561, 46274837821, 46274837950; parts 46273644466; compat 46274051497",
+  "issues": [
+    851
+  ],
+  "runs": [
+    46273644466,
+    46274051497,
+    46274812245,
+    46274837561,
+    46274837821,
+    46274837838,
+    46274837950,
+    46276747157,
+    46276747177
+  ]
+}
