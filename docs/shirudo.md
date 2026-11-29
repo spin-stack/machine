@@ -123,6 +123,8 @@ interoperability page lists the other settings.
 **tc programs are signed upatches.** A `tcx/egress/<mask>` or `tcx/ingress/<mask>` upatch attaches at
 the head of the tcx chain of every device of its classes (spin-stack/shirudo#7). A tc program that
 `tc` loads itself is refused and counted as `LoadNotLoader`, as any unsigned load is.
+A shirudo from before spin-stack/shirudo#7 refuses the section, and the operator then makes no `tcx-dscp`: a ladder
+makes an earlier release's shirudo machine with today's operator script.
 
 `boot:shirudo` asserts each of these: the three container runs and the build, `LoadNotLoader` before
 and after them, the unit's device policy, a signed `tcx/egress/2` upatch dropping DSCP 21 on a veth

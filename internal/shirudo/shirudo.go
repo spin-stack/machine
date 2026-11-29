@@ -120,7 +120,8 @@ func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
 // target: the images, the certificate and the root file system's units, each with the runtime
 // image's drop-in and enabled; the af-alg-block and tcx-dscp upatches at /af-alg-block.upatch
 // and /tcx-dscp.upatch, for `shirudo upatch load`; and tcx-dscp's program unsigned at
-// /tcx-dscp.o, for tc to load itself.
+// /tcx-dscp.o, for tc to load itself. tcx-dscp is there only where the shirudo accepts tcx
+// sections (spin-stack/shirudo#7 on): the operator makes it only then (shirudo-operator.sh).
 //
 // The root file system's units are shirudo.service, before sysinit.target, and, where the shirudo
 // ships it (spin-stack/shirudo 88f98882 on), shirudo-handover.service, wanted by multi-user.target.
@@ -174,10 +175,18 @@ func (w Work) Install(root *rawroot.Root) error {
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("reading what the operator made: %w", err)
 	}
-	for _, f := range []string{"af-alg-block.upatch", "tcx-dscp.upatch", "tcx-dscp.o"} {
-		if err := put(f, "/"+f); err != nil {
-			return err
+	if err := put("af-alg-block.upatch", "/af-alg-block.upatch"); err != nil {
+		return err
+	}
+	switch _, err := os.Stat(filepath.Join(w.dir, "tcx-dscp.upatch")); {
+	case err == nil:
+		for _, f := range []string{"tcx-dscp.upatch", "tcx-dscp.o"} {
+			if err := put(f, "/"+f); err != nil {
+				return err
+			}
 		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("reading what the operator made: %w", err)
 	}
 	return nil
 }

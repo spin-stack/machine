@@ -8,7 +8,9 @@
 # from `shirudo build`, and its kernel-obs package from `shirudo bpm build`), and the systemd
 # initrd, checked. What it makes is left in /work on that disk.
 set -eu
-trap 'echo SHIRUDO_OPERATOR_FAILED' EXIT
+# shirudo writes what it refuses to syslog alone while its standard error is this unit's journal
+# stream, and journald forwards none of it to the console: a failure prints shirudo's log first.
+trap 'journalctl --sync || :; journalctl -b -t shirudo -o cat --no-pager || :; echo SHIRUDO_OPERATOR_FAILED' EXIT
 op=/run/op
 mkdir -p "$op"
 mount /dev/disk/by-id/virtio-op "$op"
@@ -70,10 +72,20 @@ int tcx_drop_dscp(struct __sk_buff *skb)
 
 char _license[] SEC("license") = "Dual BSD/GPL";
 EOF
-shirudo build "$TMPDIR/tcx-dscp.bpf.c" -o "$work/tcx-dscp.upatch" --name tcx-dscp --keys-dir "$keys"
-sed 's|SEC("tcx/egress/2")|SEC("tc")|' "$TMPDIR/tcx-dscp.bpf.c" >"$TMPDIR/tcx-dscp-tc.bpf.c"
-/usr/local/libexec/shirudo/llvm/bin/clang -target bpf -mcpu=v4 -O2 -g -fno-jump-tables -Wno-missing-declarations \
-	-I"$share" -I"$share/bpf/include" -c "$TMPDIR/tcx-dscp-tc.bpf.c" -o "$work/tcx-dscp.o"
+# A shirudo from before spin-stack/shirudo#7 refuses the section, and that refusal alone leaves the
+# machine without either file (Install): a later ladder makes an earlier release's machine with this
+# script. Its standard error is a file here, so shirudo writes the refusal there too.
+if shirudo build "$TMPDIR/tcx-dscp.bpf.c" -o "$work/tcx-dscp.upatch" --name tcx-dscp --keys-dir "$keys" \
+	2>"$TMPDIR/tcx-dscp.err"; then
+	sed 's|SEC("tcx/egress/2")|SEC("tc")|' "$TMPDIR/tcx-dscp.bpf.c" >"$TMPDIR/tcx-dscp-tc.bpf.c"
+	/usr/local/libexec/shirudo/llvm/bin/clang -target bpf -mcpu=v4 -O2 -g -fno-jump-tables -Wno-missing-declarations \
+		-I"$share" -I"$share/bpf/include" -c "$TMPDIR/tcx-dscp-tc.bpf.c" -o "$work/tcx-dscp.o"
+elif grep -q "^unsupported section 'tcx/egress/2'" "$TMPDIR/tcx-dscp.err"; then
+	echo "shirudo refuses tcx sections: no tcx-dscp"
+else
+	cat "$TMPDIR/tcx-dscp.err"
+	exit 1
+fi
 cp -R "$share/upatches/kernel-obs" "$work/kernel-obs"
 cd "$work/packages"
 shirudo bpm build "$work/kernel-obs" --version 1.0.0 --keys-dir "$keys"
