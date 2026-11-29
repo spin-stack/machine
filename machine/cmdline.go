@@ -303,6 +303,18 @@ func (c Cmdline) String() string {
 	// 687 ms to 19 ms.
 	parts = append(parts, "TERM=dumb")
 
+	// An initrd's systemd mounts the root 0.8 s late without it. PID 1 rate-limits its watch on
+	// /proc/self/mountinfo to 5 changes a second (src/core/mount.c) and holds every mount job
+	// while the limit is in force, until the second is out. In shirudo's initrd the credentials
+	// filesystems of journald, sysctl, tmpfiles and fsck make about a dozen changes in the
+	// first second (lab 46215684888's debug journal), so sysroot.mount waited 827 ms with the
+	// vCPU idle after the root's fsck (lab 46215179933, 5 boots). It is PID 1's environment,
+	// read once at its start, so it goes where TERM does. 50 is four times what that initrd
+	// makes and still a limit on a storm of mounts in the root. Raised to 1000, the shirudo
+	// machine's first login read −801.3 [−847.3, −731.1] ms on the bench (lab 46215190093,
+	// 20 a side, #851).
+	parts = append(parts, "SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50")
+
 	parts = append(parts, lockdowns[c.Lockdown].params...)
 
 	parts = append(parts, c.Extra...)

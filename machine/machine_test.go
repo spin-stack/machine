@@ -385,6 +385,9 @@ func TestCmdline(t *testing.T) {
 			// a terminal preference, so it is what gets dropped while tidying; nothing
 			// fails if it goes, the machine just takes five times as long.
 			"TERM=dumb",
+			// An initrd's systemd holds sysroot.mount until its mount watch's rate limit
+			// lifts, 0.8 s into the boot, and nothing logs why (#851).
+			"SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50",
 			"console=ttyS0",
 			// The kernel forces only integrity (kernel/README.md); a guest that does not ask
 			// for less reads none of the kernel's memory.
