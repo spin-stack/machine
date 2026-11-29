@@ -1,11 +1,12 @@
 {
-  "decision": "open",
-  "order": 90,
+  "decision": "rejected",
+  "section": "kernel",
+  "order": 351,
+  "date": "2026-11-29",
   "change": "shirudo's initrd compressed with lz4 (dracut `--lz4`, the legacy format the kernel's unlz4 reads) in place of zstd -15, with `lz4` in the operator's packages (#864)",
-  "number": "cold",
-  "phase": "the kernel's decompression of the 56 MB cpio, ~50 ms of the kernel's clock to the initrd's PID 1: 181.1 ms with zstd, 129.2 with lz4, 112.0 uncompressed (ledger, lab 46290445396). The first login −48.0 [−63.8, −36.7] (lab 46290436558); the restored login +3.7 [−0.1, +6.9] evicted and +1.0 [−5.4, +19.4] cached, within noise (lab 46290453622)",
-  "decided_by": "the owner: a gain by the acceptance rule, whose cost is scalability's, which #809 ranks above speed",
-  "state": "measured, not taken: the archive grows 19.6 to 25.9 MB, a checkpoint at the boot's end +9.3 MiB and QEMU's anonymous RSS at the second login +11.4 MiB, until free page reporting hands the pages back",
+  "result": "the kernel's clock to the initrd's PID 1 181.1 to 129.2 ms (ledger, lab 46290445396); the first login −48.0 [−63.8, −36.7] (lab 46290436558); the restored login +3.7 [−0.1, +6.9] evicted and +1.0 [−5.4, +19.4] cached, within noise (lab 46290453622). Rejected by the owner for what it costs: the archive grows 19.6 to 25.9 MB, a checkpoint at the boot's end +9.3 MiB and QEMU's anonymous RSS at the second login +11.4 MiB, and #809 ranks scalability above speed",
+  "shape": "spin, 512 MiB",
+  "source": "labs 46290436558, 46290445396, 46290453622",
   "issues": [
     809,
     864
