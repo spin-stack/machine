@@ -54,6 +54,13 @@ shirudo's boot integration guide. `internal/shirudo` runs it in a guest of the r
 what it made in a machine's root, with no person involved (#810), and `boot/shirudo_test.go`
 (`boot:shirudo`) boots the shirudo machine from that.
 
+The root gets two of shirudo's units, each with the runtime image's drop-in. `shirudo.service`
+runs `shirudo init` before `sysinit.target`. `shirudo-handover.service`, which shirudo ships from
+88f98882 on, runs it after the boot instead once the initrd's init has completed and left
+`/run/shirudo/initrd-complete`, and `shirudo.service` is then skipped (#851). A root without the
+second unit would check no handover. `boot:shirudo` fails unless the unit the mark names ran init
+to its end and the other did not run.
+
 ## Size
 
 The operator tarball is 127 MB, measured 2026-11-26. It holds clang, `llvm-objcopy` and clang's
