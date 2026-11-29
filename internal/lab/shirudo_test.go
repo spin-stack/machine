@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spin-stack/go-tools/versions"
+
 	"github.com/spin-stack/machine/internal/build"
 )
 
@@ -204,5 +206,48 @@ func TestATreesShirudoMachineIsWhatItsManifestSays(t *testing.T) {
 	write(t, tr.ShirudoRoot(), []byte("root"))
 	if _, err := OpenTree(tr.Dir); err == nil || !strings.Contains(err.Error(), "says it has a shirudo machine: opening") {
 		t.Errorf("a tree with no shirudo initrd: %v", err)
+	}
+}
+
+// --shirudo here builds the commit this checkout pins, and commit:SHA another commit of the fork,
+// with every other pin as it was: what shirudo/Dockerfile is handed is that commit and nothing else.
+func TestATreesShirudoIsBuiltAtTheCommitItNames(t *testing.T) {
+	pins, err := versions.Load(filepath.Join(checkoutRoot(t), versions.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, _ := pins.Get("shirudo")
+	llvm, _ := pins.Get("llvm")
+	const other = "2081a2dc0123456789abcdef0123456789abcdef"
+	for what, want := range map[string]string{"here": pinned.Pin, "commit:" + other: other} {
+		got, err := shirudoPins(what, pins)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		e, _ := got.Get("shirudo")
+		l, _ := got.Get("llvm")
+		if e.Pin != want || e.Source != pinned.Source || l.Pin != llvm.Pin || l.Version != llvm.Version {
+			t.Errorf("%s: shirudo %s at %s and llvm %s, want %s at %s and llvm %s", what, e.Source, e.Pin, l.Version, pinned.Source, want, llvm.Version)
+		}
+	}
+	if e, _ := pins.Get("shirudo"); e.Pin != pinned.Pin {
+		t.Errorf("another commit changed this checkout's pins to %s", e.Pin)
+	}
+}
+
+// A tree whose shirudo was built is measured on the shirudo machine only: on the plain one its
+// shirudo would never run, and the tree would be its release under another name.
+func TestATreeWhoseShirudoIsBuiltRunsOnlyOnTheShirudoMachine(t *testing.T) {
+	tr := treeWith(t, map[string][]string{"boot": append(slices.Clone(sshFirstBoot), shirudoBoot...), "memory": {"qmp", "to"}, "pcrs": {"tpm"}})
+	withShirudo(t, tr.Dir, true)
+	tr.Manifest.Parts = map[string]Part{"shirudo": {Source: "built from shirudo 2081a2dc"}}
+	p := Probes["ssh-first"]
+	o, _ := settle(p, nil)
+	if err := CanRun(p, o, tr); err != nil {
+		t.Errorf("CanRun on the shirudo machine = %v", err)
+	}
+	o, _ = settle(p, Options{"machine": "plain"})
+	if err := CanRun(p, o, tr); err == nil || !strings.Contains(err.Error(), "its shirudo is built from shirudo 2081a2dc, and this run boots no shirudo machine") {
+		t.Errorf("CanRun on the plain machine = %v", err)
 	}
 }

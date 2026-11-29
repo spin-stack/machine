@@ -285,6 +285,15 @@ laid out as one (`--from _output`). It replaces what its flags ask for:
 - `--systemd PATCH`: systemd built here with a patch from image/systemd/experiments, in every
   overlay.
 - `--openssh`: OpenSSH as this checkout builds it (image/openssh), built here, in every overlay.
+- `--shirudo here`: guest/shirudo and its operator half built here by shirudo/Dockerfile at the
+  commit versions.yaml pins, as a release builds them, reading main's BuildKit cache. Its BPF
+  objects are compiled against the BTF of the tree's kernel/vmlinux, `--kernel`'s when it is given.
+  They replace the release's, the tree's shirudo machine is made with them, and the manifest names
+  the commit.
+- `--shirudo commit:SHA`: the same at that commit of the fork, versions.yaml's `shirudo` source,
+  named by its 40 digits as `--spin-machine commit:SHA` is. Trees of two commits in one run measure
+  a shirudo change. A tree with either is refused on a run that boots no shirudo machine
+  (`--opt machine=plain`), where its shirudo would never run.
 
 Nothing is written through the tree a tree starts from. Parts are links, and a replaced part is a
 copy. The lab refuses a tree whose manifest is missing, names no source for a part, or does not
@@ -340,7 +349,7 @@ on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lock
 with shirudo's images, certificate and units installed, at 512 MiB, since spin's 128 cannot unpack
 its initrd (spin-stack/spin#1708). A release cannot ship that machine: its images and initrd are
 signed with the operator's key. So each tree makes its own the first time an experiment boots it,
-in a guest of its release's operator half (`internal/shirudo`), keeps it under `shirudo/` and names
+in a guest of its release's operator half or the one `--shirudo` built (`internal/shirudo`), keeps it under `shirudo/` and names
 it in its manifest, and every later boot of the tree reuses it. The lab unpacks a published
 release's operator half, its second tarball, beside the first. A tree that cannot make the machine
 is refused by name before anything boots: a release without an operator half, or a spin-machine

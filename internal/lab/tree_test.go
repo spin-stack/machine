@@ -219,6 +219,8 @@ func TestATreeRefusesWhatIsNotWhole(t *testing.T) {
 		{"a QEMU directory without one", TreeSpec{QEMU: t.TempDir()}, "qemu-system-x86_64"},
 		{"a spin-machine from nowhere", TreeSpec{SpinMachine: "elsewhere"}, "is here, release, commit:SHA, or left out"},
 		{"an edit with no name", TreeSpec{Edits: []string{"nope"}}, "no edit named"},
+		{"a shirudo from nowhere", TreeSpec{Shirudo: "spin"}, `--shirudo is here or commit:SHA, not "spin"`},
+		{"a shirudo commit abbreviated", TreeSpec{Shirudo: "commit:2081a2dc"}, "--shirudo commit:2081a2dc: a commit is named by its 40 hexadecimal digits"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.spec.Name, tc.spec.From = "x", base

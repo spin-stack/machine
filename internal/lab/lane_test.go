@@ -51,6 +51,16 @@ func TestEveryProbeMeasuresATree(t *testing.T) {
 		}
 		trees = append(trees, ot)
 	}
+	// And shirudo at this checkout's pin, with SPIN_LAB_SHIRUDO=1: built here against the tree's
+	// kernel, and its shirudo machine made with the operator half it built.
+	if os.Getenv("SPIN_LAB_SHIRUDO") == "1" {
+		sh, err := MakeTree(filepath.Join(t.TempDir(), "shirudo"), TreeSpec{Name: "shirudo", From: from, Shirudo: "here"},
+			Sources{Checkout: checkoutRoot(t), Cache: t.TempDir(), Log: io.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		trees = append(trees, sh)
+	}
 	// bootchart draws only a tree that carries its edit.
 	charted, err := MakeTree(filepath.Join(t.TempDir(), "charted"), TreeSpec{Name: "charted", From: from, SpinMachine: "here", Edits: []string{"lane", bootchartName}},
 		Sources{Checkout: checkoutRoot(t), Cache: t.TempDir(), Log: io.Discard})

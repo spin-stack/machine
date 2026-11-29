@@ -265,6 +265,89 @@ func removeIfThere(path string) error {
 	return nil
 }
 
+// shirudoPins are pins with shirudo's at the commit --shirudo what names: "here", the one they pin,
+// or "commit:SHA", another commit of the fork. A commit is named whole: shirudo/Dockerfile fetches
+// it by its name and checks that what it got is that commit.
+func shirudoPins(what string, pins *versions.Versions) (*versions.Versions, error) {
+	if what == "here" {
+		return pins, nil
+	}
+	commit, ok := strings.CutPrefix(what, "commit:")
+	if !ok {
+		return nil, fmt.Errorf("--shirudo is here or commit:SHA, not %q", what)
+	}
+	e, err := pins.Get("shirudo")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := pins.Set("shirudo", e.Version, commit)
+	if err != nil {
+		return nil, fmt.Errorf("--shirudo %s: a commit is named by its 40 hexadecimal digits: %w", what, err)
+	}
+	return versions.Parse(raw)
+}
+
+// placeShirudo builds guest/shirudo and its operator half at the commit what names (shirudoPins),
+// as a release's are built, and puts both into the tree at dir in place of its release's: the
+// tree's shirudo machine is made with them (Tree.makeShirudo). shirudo's BPF objects are compiled
+// against the BTF of the kernel they run on, so the build is handed the tree's kernel/vmlinux, after
+// --kernel has placed it. It reads main's BuildKit cache and writes none back.
+//
+// mutate-lane: TestEveryProbeMeasuresATree, with SPIN_LAB_SHIRUDO=1.
+func (s Sources) placeShirudo(what, dir string) (string, error) {
+	pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
+	if err != nil {
+		return "", err
+	}
+	if pins, err = shirudoPins(what, pins); err != nil {
+		return "", err
+	}
+	e, err := pins.Get("shirudo")
+	if err != nil {
+		return "", err
+	}
+	part, err := build.Lookup("shirudo")
+	if err != nil {
+		return "", err
+	}
+	out, err := os.MkdirTemp(filepath.Dir(dir), ".shirudo")
+	if err != nil {
+		return "", fmt.Errorf("making a directory to build shirudo in: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(out) }()
+	vmlinux := filepath.Join(out, "kernel", "vmlinux")
+	if err := replace(filepath.Join(dir, "kernel", "vmlinux"), vmlinux, 0o644); err != nil {
+		return "", fmt.Errorf("--shirudo builds against the BTF of the tree's kernel/vmlinux: %w", err)
+	}
+	// The build names the kernel it is made with by the kernel's manifest and its modules: here
+	// the tree's, by its sum, and none.
+	sum, err := fileSHA256(vmlinux)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Join(out, "kernel", "modules"), 0o755); err != nil {
+		return "", fmt.Errorf("making %s: %w", filepath.Join(out, "kernel", "modules"), err)
+	}
+	if err := build.WriteManifest(out, build.Manifest{Part: "kernel", Inputs: sum, From: "tree " + filepath.Base(dir)}); err != nil {
+		return "", err
+	}
+	o := build.Options{Root: s.Checkout, Out: out, Pins: pins, Registry: true, Stdout: s.Log, Stderr: s.Log}
+	if _, err := build.Make(context.Background(), o, []build.Part{part}); err != nil {
+		return "", fmt.Errorf("building shirudo %s: %w", e.Pin, err)
+	}
+	if err := replace(filepath.Join(out, build.ShirudoBinary), filepath.Join(dir, build.ShirudoBinary), 0o755); err != nil {
+		return "", err
+	}
+	operator := filepath.Join(dir, build.ShirudoOperator)
+	if err := os.RemoveAll(operator); err != nil {
+		return "", fmt.Errorf("removing the release's %s: %w", operator, err)
+	}
+	if b, err := exec.Command("cp", "-a", filepath.Join(out, build.ShirudoOperator), operator).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("placing shirudo %s's operator half: %w: %s", e.Pin, err, b)
+	}
+	return "built from shirudo " + e.Pin, nil
+}
+
 // placeQEMU puts QEMU, swtpm, passt and the firmware beside them - a QEMU run's artifact, or a directory holding
 // bin/qemu-system-x86_64 and qemu/ - into the tree at dir.
 func (s Sources) placeQEMU(what, dir string) (string, error) {
