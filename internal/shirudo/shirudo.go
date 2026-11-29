@@ -175,3 +175,6 @@ func (w Work) Install(root *rawroot.Root) error {
 	}
 	return put("af-alg-block.upatch", "/af-alg-block.upatch")
 }
+
+// WorkAt is what an earlier Make left in dir's work, read again.
+func WorkAt(dir string) Work { return Work{dir: dir} }
