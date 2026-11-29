@@ -179,8 +179,8 @@
 - name: shirudo
   kind: git
   source: https://github.com/spin-stack/shirudo.git
-  version: 809-init-cpu
-  pin: 9dff519d3d86cc1979ed81dcca8ffcc59a8a751c
+  version: spin
+  pin: c9b27b162ec075a69b8e44ff88850f2b24c8849c
   track: branch
   bump: spin-machine-dev bump
   note: >-
