@@ -154,8 +154,8 @@ func TestTheRecordRefusesWhatQEMULoadsSilently(t *testing.T) {
 		{"fewer hotplug targets here", moreTargets, base, []string{"device 1a.0 max_target"}},
 		// The device, its command buffer and the physical presence interface's page, each a block
 		// mapped-ram would load into nothing or leave out.
-		{"a TPM here", base, withTPM, []string{"device tpm-crb", "ram tpm-crb-cmd", "ram tpm-ppi"}},
-		{"no TPM here", withTPM, base, []string{"device tpm-crb", "ram tpm-crb-cmd", "ram tpm-ppi"}},
+		{"a TPM here", base, withTPM, []string{"device tpm-crb", "ram tpm-crb-buffer", "ram tpm-ppi"}},
+		{"no TPM here", withTPM, base, []string{"device tpm-crb", "ram tpm-crb-buffer", "ram tpm-ppi"}},
 		{"leaf 2 at 0xFF in the checkpoint's machine", leaf2FF, base, []string{"cpu x-consistent-cache"}},
 		{"a checkpoint from before the record held the vCPU's properties", before, base, eachProperty},
 	} {
