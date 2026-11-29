@@ -1,0 +1,18 @@
+{
+  "decision": "carried",
+  "order": 580,
+  "change": "PID 1's watch on /proc/self/mountinfo takes 50 changes a second before it holds mount jobs, not 5: SYSTEMD_DEFAULT_MOUNT_RATE_LIMIT_BURST=50 in init's environment, on the kernel command line beside TERM=dumb, so a shirudo machine's initrd mounts the root without waiting out the limit (#851)",
+  "where": "machine/cmdline.go",
+  "result": "the shirudo machine's first login −807.9 [−861.1, −740.4], p50 3286 to 2478 and p95 3450 to 2820; the plain machine's +3.9 [−5.6, +9.3], within noise (lab 46216177226). At 1000 on a release's command line, −801.3 [−847.3, −731.1] (lab 46215190093). Before it, sysroot.mount waited 827 ms after the root's fsck with the vCPU idle (lab 46215179933), the limit entered by the credentials filesystems of the initrd's early services (lab 46215684888, systemd at debug)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46216177226, 46215190093, 46215179933, 46215684888",
+  "issues": [
+    851
+  ],
+  "runs": [
+    46216177226,
+    46215190093,
+    46215179933,
+    46215684888
+  ]
+}
