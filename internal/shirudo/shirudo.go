@@ -12,7 +12,9 @@ package shirudo
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,9 +117,15 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
 
 // Install puts what the operator made in root as shirudo's boot integration guide leaves a
-// target: the images, the certificate and the root file system's unit with the runtime image's
-// drop-in, enabled; and the af-alg-block upatch at /af-alg-block.upatch, for `shirudo upatch
-// load`.
+// target: the images, the certificate and the root file system's units, each with the runtime
+// image's drop-in and enabled; and the af-alg-block upatch at /af-alg-block.upatch, for `shirudo
+// upatch load`.
+//
+// The root file system's units are shirudo.service, before sysinit.target, and, where the shirudo
+// ships it (spin-stack/shirudo 88f98882 on), shirudo-handover.service, wanted by multi-user.target.
+// That shirudo's initrd marks a completed init, and shirudo.service is then skipped: without the
+// second unit nothing would check the initrd's handover, and nothing would say so. The operator
+// makes it whenever the shirudo ships its template (shirudo-operator.sh).
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func (w Work) Install(root *rawroot.Root) error {
 	put := func(from, to string) error {
@@ -141,17 +149,29 @@ func (w Work) Install(root *rawroot.Root) error {
 			return err
 		}
 	}
-	for _, f := range [][2]string{
-		{"keys/cert.der", "/var/lib/shirudo/keys/cert.der"},
-		{"shirudo.service", "/etc/systemd/system/shirudo.service"},
-		{"runtime-service.conf", "/etc/systemd/system/shirudo.service.d/runtime.conf"},
-	} {
-		if err := put(f[0], f[1]); err != nil {
+	if err := put("keys/cert.der", "/var/lib/shirudo/keys/cert.der"); err != nil {
+		return err
+	}
+	// Started from the root file system, shirudo has no runtime authority without the drop-in.
+	unit := func(name, wantedBy string) error {
+		if err := put(name, "/etc/systemd/system/"+name); err != nil {
 			return err
 		}
+		if err := put("runtime-service.conf", "/etc/systemd/system/"+name+".d/runtime.conf"); err != nil {
+			return err
+		}
+		return root.Link("/etc/systemd/system/"+wantedBy+".wants/"+name, "/etc/systemd/system/"+name)
 	}
-	if err := root.Link("/etc/systemd/system/sysinit.target.wants/shirudo.service", "/etc/systemd/system/shirudo.service"); err != nil {
+	if err := unit("shirudo.service", "sysinit.target"); err != nil {
 		return err
+	}
+	switch _, err := os.Stat(filepath.Join(w.dir, "shirudo-handover.service")); {
+	case err == nil:
+		if err := unit("shirudo-handover.service", "multi-user.target"); err != nil {
+			return err
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("reading what the operator made: %w", err)
 	}
 	return put("af-alg-block.upatch", "/af-alg-block.upatch")
 }

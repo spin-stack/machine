@@ -287,13 +287,14 @@ func saveCold(m *Measurement, prefix string, channels ...string) (*saved, error)
 	return c, nil
 }
 
-// finishedCommand returns once the guest's boot is over, as docs/measuring.md ("When a checkpoint
+// FinishedCommand returns once the guest's boot is over, as docs/measuring.md ("When a checkpoint
 // is taken") defines it: the system manager out of its start, multi-user.target active and no job
 // queued, and the logging-in user's manager out of its own start. multi-user.target and the empty
 // queue are there because is-system-running alone can say running too soon: a unit that starts
 // part of the boot once the first jobs are done (#581's Type=idle one) finds a queue that was
-// empty for a moment, and the manager has called its start finished by then.
-const finishedCommand = `timeout 60 sh -c '
+// empty for a moment, and the manager has called its start finished by then. boot:shirudo waits
+// for it before its checkpoint too.
+const FinishedCommand = `timeout 60 sh -c '
 s=$(systemctl is-system-running --wait)
 case $s in running|degraded) ;; *) echo "the system manager is $s"; exit 1;; esac
 until systemctl is-active -q multi-user.target && [ -z "$(systemctl list-jobs --no-legend)" ]; do sleep 0.02; done
@@ -307,7 +308,7 @@ case $s in running|degraded) ;; *) echo "the user manager is $s"; exit 1;; esac
 // remaining jobs into every restore of it.
 // mutate-lane: TestEveryProbeMeasuresATree
 func bootFinished(m *Measurement, cid uint32) error {
-	if _, _, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, finishedCommand); err != nil {
+	if _, _, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, FinishedCommand); err != nil {
 		return Miss("the guest's boot did not finish: %v", err)
 	}
 	return nil

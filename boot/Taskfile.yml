@@ -285,10 +285,11 @@ tasks:
       its operator half (shirudo-operator) installs and makes this run's key, the signed config
       and dm-verity runtime images, two signed upatches and a systemd initrd around the shipped
       binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
-      and the root file system, status is ok with the keyrings sealed, and a signed upatch blocks
-      an AF_ALG socket and leaves AF_UNIX alone; and a checkpoint of such a machine at spin's
-      shape, resumed onto an empty TPM state, is the same guest, logs in over SSH and stays ok
-      and sealed (#809) (shirudo_test.go). Needs a release tree with
+      and in the root file system's unit the initrd's mark names, status is ok with the keyrings
+      sealed, and a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone; and a
+      checkpoint of such a machine at spin's shape once its boot has finished, resumed onto an
+      empty TPM state, is the same guest, logs in over SSH and stays ok and sealed (#809)
+      (shirudo_test.go). Needs a release tree with
       guest/shirudo and shirudo-operator, and /dev/kvm.
     deps: [':tools']
     cmds:
