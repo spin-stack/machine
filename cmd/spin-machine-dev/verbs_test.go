@@ -676,6 +676,25 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// release alpine-licenses reads the databases it is named and no other: QEMU's lane has no
+// e2fsprogs.apk, and the image lane's database is checked by its own run (#835).
+func TestAlpineLicencesReadOnlyTheDatabasesNamed(t *testing.T) {
+	dir := checkout(t)
+	out := packed(t, dir)
+	if err := os.Remove(filepath.Join(out, "sbom/e2fsprogs.apk")); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, status := verb(t, "release", "alpine-licenses", "qemu.apk"); status != 0 || !strings.Contains(stderr, "✓ alpine licences: qemu.apk") {
+		t.Errorf("qemu.apk alone: exit %d, %q", status, stderr)
+	}
+	if _, stderr, status := verb(t, "release", "alpine-licenses", "e2fsprogs.apk"); status != 1 || !strings.Contains(stderr, "missing the apk database e2fsprogs.apk") {
+		t.Errorf("a database the build did not write: exit %d, %q", status, stderr)
+	}
+	if _, stderr, status := verb(t, "release", "alpine-licenses"); status != 2 || !strings.Contains(stderr, "requires at least 1 arg") {
+		t.Errorf("no database: exit %d, %q", status, stderr)
+	}
+}
+
 func TestReleasePackPacksWhatOutputHolds(t *testing.T) {
 	dir := checkout(t)
 	out := packed(t, dir)
