@@ -326,6 +326,51 @@ and did not take a read-as-memory mapping in 2023
 ([v1](https://patchwork.kernel.org/project/qemu-devel/patch/20230713035232.48406-5-j@getutm.app/)),
 neither for speed.
 
+**Lever 3: what tpm-crb costs a command (#851).** *The budget entry, written before the run.* The
+phase is what a command costs the guest inside `tpm_transmit` beyond swtpm's work. On main's
+machine, 0033 and 975afe0's shirudo, a boot sends 306 commands of 55,317 bytes and spends 566 ms in
+`tpm_transmit`, 444 of it in the commands under 20 ms (p50 of 5, lab 46266786457). Fitted over
+those, a command costs 0.72 ms plus 4.1 µs a command byte. Two QEMU patches go at the two terms,
+each measured alone against main's machine:
+
+- *The buffer in a page of its own*, at 0xFED41000, which KVM maps, so a command's bytes are
+  stores to RAM. Ceiling: the bytes, 4.1 µs × 55,317, ~230 ms. The page is locality 1's in the
+  PTP's fixed map (v1.07, Table 17), which a TPM of locality 0 alone (`CapLocality`) leaves
+  unused. The PTP caps the buffer at 3968 bytes to keep it from "crossing a locality address
+  boundary" (§6.5.1.7), and it keeps that size. Linux's tpm_crb maps the buffer the control area
+  names through the `_CRS` resource that holds it (3ef193822b25, 2019, for AMD's fTPM, whose
+  buffers are outside its control area), and qboot's tpm.patch reads the address too; OVMF writes
+  at 0x80 whatever the control area says (edk2 `Tpm2Ptp.c`), and this machine boots no UEFI. QEMU
+  rounds a RAM block up to a host page, so the old block was already a page and a migration would
+  load an old checkpoint into the new layout, whose guest still writes at 0x80. The block is
+  renamed, so a migration across the two layouts is refused, and the record of a machine with a
+  TPM moves with it. A machine without one keeps its record, and `boot:compat`, whose machines are
+  plain, refuses nothing new.
+- *The command inside the start write*, on the vCPU thread with the BQL held, as Cloud
+  Hypervisor's CRB does (`devices/src/tpm.rs`, d0b253d15fdd, 2022, unmeasured), so the guest's
+  first status read finds it done. Ceiling: the fixed 0.72 ms less swtpm's ~0.1 and the ~11
+  register exits, ~0.45 ms a command, ~140 ms. It costs the guest its vCPU, and QEMU its main
+  loop, for swtpm's time: ~0.1 ms for most commands and 22-283 ms for the boot's RSA-3072 primary.
+
+Each is decided by the first login against main's machine, interleaved, 20 a side, with the
+restored login no worse; the two together are a floor. Whether the second leaves 0033 anything to
+do is the same QEMU on the release's kernel, which has no 0033. Prior art: Eric Auger's 2022 series
+made the buffer a `ram_device` so that VFIO would not try to DMA-map an unaligned region. Peter
+Maydell held that an emulated device's buffer is RAM
+([2022-02](https://lists.gnu.org/archive/html/qemu-devel/2022-02/msg01791.html)), David Gilbert
+asked "Why don't you just align this up to a convenient boundary?"
+([2022-02](https://lists.gnu.org/archive/html/qemu-devel/2022-02/msg01833.html)), and QEMU let VFIO
+skip tpm-crb's region instead (851d6d1a0ff2). UTM's 2023 series, for Windows on arm64, mapped the
+whole CRB as a ROM device, reads as memory and writes trapped, because Apple's HVF cannot decode
+some loads from MMIO. Its first version dropped the "tpm-crb-cmd" block, and Stefan Berger showed
+the migration that broke ("Unknown ramblock",
+[2023-07](https://lists.gnu.org/archive/html/qemu-devel/2023-07/msg02810.html)); it was not merged.
+QEMU's backend has run commands off the vCPU since 2011, when Anthony Liguori asked that the code
+not be "structured expecting synchronous command execution"
+([2011-12](https://lists.gnu.org/archive/html/qemu-devel/2011-12/msg01493.html)), and on QEMU's
+thread pool since c4fb8561bcec (2018). None measured a guest. I found no measurement of either
+path in qemu-devel, QEMU's GitLab, swtpm's issues or cloud-hypervisor/cloud-hypervisor#4642.
+
 ## What the machine carries
 
 This table lists every change the tree makes for boot time, with what it earns in spin's shape.
