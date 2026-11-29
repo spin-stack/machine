@@ -31,8 +31,10 @@ import (
 // unit the initrd's mark names (testdata/shirudo-root.sh), status says ok with the keyrings sealed,
 // and one of the upatches, shirudo's own CVE-2026-31431 mitigation, loads and blocks the path it is
 // for (an AF_ALG socket) and leaves another (AF_UNIX) alone (testdata/shirudo-check.sh). What
-// docs/shirudo.md says such a machine gives up is given up: dockerd answers and runs no container,
-// refused at runc's device program, and a unit's DevicePolicy= does not hold.
+// docs/shirudo.md says of such a machine holds: Docker runs containers, --privileged and a docker
+// build's RUN step too, with no load refused, while a unit's DevicePolicy= does not hold; and a
+// signed tcx/egress upatch drops a veth's DSCP 21 and nothing else, while tc's own load of the same
+// program, unsigned, is refused.
 // A shirudo machine of spin's shape is ok and sealed at its first login, and a checkpoint of it
 // taken once its boot has finished resumes as the same guest, sealed, and a login reaches it:
 // restore-first's path on the machine #809 makes the default.

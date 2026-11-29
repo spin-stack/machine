@@ -67,25 +67,57 @@ echo "AF_UNIX with the upatch: $allowed"
 test "$blocked" = "Operation not permitted"
 test "$allowed" = created
 
-# What a shirudo machine gives up (docs/shirudo.md), asserted so that the page stays true in either
-# direction. runc enforces a container's device rules with a cgroup device program, a BPF load that
-# is no signed loader: shirudo refuses it and counts it as LoadNotLoader, so dockerd starts and no
-# container does (spin-stack/spin#1715). systemd's DevicePolicy= is the same program, and does not hold.
+# Docker on a shirudo machine (docs/shirudo.md). runc enforces a container's device rules with a
+# cgroup device program it builds for each container, which shirudo admits unsigned in that form
+# alone: containers start, --privileged and a docker build's RUN step too,
+# while systemd's DevicePolicy= does not hold: systemd decides on all of its BPF settings from a
+# cgroup_skb probe, which shirudo refuses.
 loads() { n=$($shirudo status | awk '$1 == "LoadNotLoader" { print $2 }'); echo "${n:-0}"; }
 echo "dockerd: $(docker info --format '{{.ServerVersion}}')"
 d=$(mktemp -d) && cp /usr/local/bin/task "$d/" && tar -C "$d" -c . | docker import - shirudo-check >/dev/null
 before=$(loads)
-if ran=$(docker run --rm --network none shirudo-check /task --version 2>&1); then
-	echo "docker ran a container, which docs/shirudo.md says a shirudo machine cannot: $ran"
+for run in "--network none" "" "--privileged --network none"; do
+	# shellcheck disable=SC2086 # the flags are words
+	ran=$(docker run --rm $run shirudo-check /task --version 2>&1) ||
+		{ echo "docker run $run: $ran"; exit 1; }
+	echo "docker run $run: $ran"
+done
+b=$(mktemp -d) && printf 'FROM shirudo-check\nRUN ["/task", "--version"]\n' >"$b/Dockerfile"
+built=$(docker build --progress plain -t shirudo-check-built "$b" 2>&1) ||
+	{ echo "$built"; exit 1; }
+echo "$built" | tail -5
+after=$(loads)
+echo "LoadNotLoader: $before before the containers, $after after"
+test "$after" = "$before" || { echo "shirudo refused a load the containers made"; exit 1; }
+systemd-run --wait --pipe --quiet -p DevicePolicy=strict -p 'DeviceAllow=/dev/null rw' head -c1 /dev/zero >/dev/null ||
+	{ echo "a unit's DevicePolicy=strict held, which docs/shirudo.md says it does not"; exit 1; }
+
+# A signed tcx/egress upatch (tcx-dscp, class 2: virtual devices) drops what spin's egress seal
+# marks, DSCP 21 (TOS 0x54), on the host end of a veth pair into a namespace, and lets the rest
+# through; tc's own load of the same program, unsigned, is refused and counted as LoadNotLoader.
+ip netns add tcx
+ip link add tcxa type veth peer name tcxb netns tcx
+ip addr add 198.18.21.1/30 dev tcxa && ip link set tcxa up
+ip -n tcx addr add 198.18.21.2/30 dev tcxb && ip -n tcx link set tcxb up
+ping -c1 -W2 -Q 0x54 198.18.21.2 >/dev/null || { echo "a marked ping failed before the upatch"; exit 1; }
+$shirudo upatch load /tcx-dscp.upatch
+$shirudo upatch list
+ping -c1 -W2 198.18.21.2 >/dev/null || { echo "an unmarked ping failed with tcx-dscp"; exit 1; }
+if ping -c1 -W2 -Q 0x54 198.18.21.2 >/dev/null; then
+	echo "a ping with DSCP 21 passed tcx-dscp"
+	exit 1
+fi
+echo "tcx-dscp: a plain ping passes, one with TOS 0x54 is dropped"
+before=$(loads)
+tc qdisc add dev tcxa clsact
+if refused=$(tc filter add dev tcxa egress bpf da obj /tcx-dscp.o sec tc 2>&1); then
+	echo "tc loaded an unsigned program: $refused"
 	exit 1
 fi
 after=$(loads)
-echo "docker run: $ran"
-echo "LoadNotLoader: $before before the container, $after after"
-case $ran in *"failed to call BPF_PROG_LOAD: bpf: permission denied"*) ;; *) echo "docker failed, but not at runc's device program"; exit 1 ;; esac
+echo "tc filter ... bpf obj tcx-dscp.o: $(echo "$refused" | tail -1)"
+echo "LoadNotLoader: $before before tc, $after after"
 test "$after" -gt "$before" || { echo "shirudo counted no refused load"; exit 1; }
-systemd-run --wait --pipe --quiet -p DevicePolicy=strict -p 'DeviceAllow=/dev/null rw' head -c1 /dev/zero >/dev/null ||
-	{ echo "a unit's DevicePolicy=strict held, which docs/shirudo.md says it does not"; exit 1; }
 
 trap - EXIT
 echo SHIRUDO_CHECK_OK
