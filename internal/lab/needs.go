@@ -22,14 +22,13 @@ var bootNeeds = []Need{{"boot", "release"}, {"boot", "disk"}, {"boot", "memory"}
 // before anything boots: a release older than what the probe asks of it is a row that says so,
 // not an experiment that stops halfway. On the shirudo machine that is also a tree that cannot
 // boot it, or has none and cannot make one, which is refused by name and not booted plain; off it,
-// a tree whose shirudo was built (--shirudo), which it would not measure.
+// a tree whose shirudo was built (--shirudo), which would be its release under another name.
 func CanRun(p Probe, o Options, t *Tree) error {
 	needs := p.Needs(o)
 	if err := lacks(t, needs); err != nil {
 		return err
 	}
 	if !bootsShirudo(needs, o) {
-		// Its shirudo would go unmeasured, and the tree be the release under another name.
 		if p, ok := t.Manifest.Parts["shirudo"]; ok {
 			return fmt.Errorf("its shirudo is %s, and this run boots no shirudo machine to measure it on", p.Source)
 		}
