@@ -6,15 +6,18 @@ import (
 	"bytes"
 	"os/exec"
 	"strconv"
+	"strings"
 	"testing"
 )
 
 // read is the archive as init/initramfs.c reads it: each header where the one before left off,
 // rounded up to four bytes, its thirteen hex fields, the name and the data, up to TRAILER!!!. A
-// field of the header it reads is the entry's: nlink and the ino, besides what an Entry holds.
+// field of the header it reads is the entry's: nlink and the ino, besides what an Entry holds, and
+// zero, the sum of the fields an archive of root's files made at no time leaves at 0: the owner,
+// the time, the device the file came from, and the check, which newc has none of.
 type read struct {
 	Entry
-	ino, nlink, uid, gid uint64
+	ino, nlink, zero uint64
 }
 
 func readNewc(t *testing.T, a []byte) []read {
@@ -39,7 +42,13 @@ func readNewc(t *testing.T, a []byte) []read {
 		}
 		data := align(at + 110 + namesize)
 		r := read{Entry: Entry{Name: name, Mode: uint32(field(1)), RdevMajor: uint32(field(9)), RdevMinor: uint32(field(10)),
-			Data: a[data : data+size]}, ino: field(0), nlink: field(4), uid: field(2), gid: field(3)}
+			Data: a[data : data+size]}, ino: field(0), nlink: field(4), zero: field(2) + field(3) + field(5) + field(7) + field(8) + field(12)}
+		// The padding is zeros: after the trailer they are what the kernel skips to the next archive.
+		for _, pad := range [][2]int{{at + 110 + namesize, data}, {data + size, align(data + size)}} {
+			if nonzero := strings.Trim(string(a[pad[0]:pad[1]]), "\x00"); nonzero != "" {
+				t.Errorf("%s is padded with %q", name, nonzero)
+			}
+		}
 		at = align(data + size)
 		if name == "TRAILER!!!" {
 			if at != len(a) {
@@ -52,7 +61,7 @@ func readNewc(t *testing.T, a []byte) []read {
 }
 
 // What Newc writes is what the kernel's reader finds: every entry, in order, with its mode, device,
-// content and a link count of its own, owned by root, and the trailer last.
+// content and a link count of its own, owned by root, padded with zeros, and the trailer last.
 func TestANewcArchiveHoldsEachEntryAsTheKernelReadsIt(t *testing.T) {
 	entries := []Entry{
 		{Name: "dev", Mode: 0o040755},
@@ -64,6 +73,9 @@ func TestANewcArchiveHoldsEachEntryAsTheKernelReadsIt(t *testing.T) {
 	if len(got) != len(entries)+1 || got[len(got)-1].Name != "TRAILER!!!" {
 		t.Fatalf("read %d entries, want %d and the trailer: %+v", len(got), len(entries), got)
 	}
+	if tr := got[len(got)-1]; tr.ino != 0 || tr.zero != 0 || tr.Mode != 0 || len(tr.Data) != 0 {
+		t.Errorf("the trailer reads %+v, want every field 0", tr)
+	}
 	for i, e := range entries {
 		g := got[i]
 		nlink := uint64(1)
@@ -71,7 +83,7 @@ func TestANewcArchiveHoldsEachEntryAsTheKernelReadsIt(t *testing.T) {
 			nlink = 2
 		}
 		if g.Name != e.Name || g.Mode != e.Mode || g.RdevMajor != e.RdevMajor || g.RdevMinor != e.RdevMinor ||
-			!bytes.Equal(g.Data, e.Data) || g.nlink != nlink || g.uid != 0 || g.gid != 0 || g.ino != uint64(i+1) {
+			!bytes.Equal(g.Data, e.Data) || g.nlink != nlink || g.zero != 0 || g.ino != uint64(i+1) {
 			t.Errorf("entry %d reads %+v, want %+v with nlink %d and inode %d", i, g, e, nlink, i+1)
 		}
 	}

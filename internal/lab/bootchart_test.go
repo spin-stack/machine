@@ -178,6 +178,16 @@ func TestBootchartRefusesATreeWithoutItsEdit(t *testing.T) {
 	if d := (bootchart{}).Detail(r); strings.Contains(d, ".svg") {
 		t.Errorf("charts named for measurements that drew none:\n%s", d)
 	}
+	// A tree is charted by its bootchart edit, among others, and by no other edit.
+	for edits, want := range map[string]bool{"lane bootchart": true, "lane ledger": false} {
+		tree.Manifest.Edits = nil
+		for _, name := range strings.Fields(edits) {
+			tree.Manifest.Edits = append(tree.Manifest.Edits, NamedEdit{Name: name})
+		}
+		if charted(tree) != want {
+			t.Errorf("a tree with the edits %s is charted: %v", edits, !want)
+		}
+	}
 }
 
 // bootchart charts the shirudo machine unless asked for the plain one, as every probe boots it:
