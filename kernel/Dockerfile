@@ -290,6 +290,11 @@ RUN <<EOT
     done
     ! grep -q "^CONFIG_BLK_DEV_WRITE_MOUNTED=y" .config || { echo "ERROR: CONFIG_BLK_DEV_WRITE_MOUNTED lets root write under shirudo's seal!"; exit 1; }
 
+    # spin's guard, a signed shirudo upatch, names spin's supervisor by its binary's fs-verity
+    # digest, which its LSM program reads with bpf_get_fsverity_digest: without fs-verity the
+    # kernel has no such kfunc and the upatch does not load (spin-stack/spin#1714).
+    grep -q "^CONFIG_FS_VERITY=y" .config || { echo "ERROR: CONFIG_FS_VERITY not enabled (spin's guard cannot name its supervisor)!"; exit 1; }
+
     for opt in BOOTPARAM_HUNG_TASK_PANIC BOOTPARAM_SOFTLOCKUP_PANIC; do
         ! grep -q "^CONFIG_${opt}=y" .config || { echo "ERROR: CONFIG_${opt} would turn a report into a panic!"; exit 1; }
     done
