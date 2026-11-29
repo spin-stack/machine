@@ -61,11 +61,15 @@ fi
 for unit in $units; do
 	sed 's|@bindir@|/usr/bin|g' "$share/systemd/$unit.in" >"$work/$unit"
 done
+# The initrd is shirudo's dracut module and the modules it depends on, nothing else: systemd, its
+# initrd units, udev, journald and the phase measurement. --no-hostonly alone takes every module
+# whose check passes in this guest, dracut's shell hooks, fsck and the virtiofs, NVDIMM and resume
+# ones among them, and udevd waited ~70 ms for dracut-cmdline's (docs/shirudo.md, "The initrd").
 shirudo-gen-initrd --kver "$(uname -r)" --no-kernel \
 	--binary "$release/guest/shirudo" --binary-path /usr/bin/shirudo \
 	--cert "$cert" --bootstrap-conf "$work/uki-bootstrap.conf" \
 	--unit "$work/shirudo-initrd.service" --output "$work/initrd.img" \
-	-- --no-hostonly --no-hostonly-cmdline --zstd
+	-- --no-hostonly --no-hostonly-cmdline --zstd --modules shirudo
 shirudo-gen-initrd --check "$work/initrd.img"
 
 cd /
