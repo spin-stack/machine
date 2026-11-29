@@ -1,0 +1,21 @@
+{
+  "decision": "carried",
+  "order": 587,
+  "change": "shirudo's vendored libbpf groups vmlinux BTF's types by the hash of their essential name while an object CO-RE relocates, so each candidate search reads one group instead of all 108,402 types (spin-stack/shirudo#4, #809)",
+  "where": "versions.yaml (shirudo)",
+  "result": "the shirudo machine's first login −23.1 [−30.7, −1.8], p50/p95 1034/1065 to 1011/1037 (lab 46302148236); stacked on spin-stack/shirudo#3, −88.2 [−99.0, −65.3] against #3's −67.8 alone (lab 46303644385). Restored +0.6 [−1.2, +4.4] evicted, cold rows −6.2 and −12.9 (lab 46302774309); with #3, restored −0.5 [−1.4, +3.5] evicted, −1.2 [−9.1, +19.2] cached (lab 46303644353). In the ledger init's CPU 263 to 249 ms, its window within noise (lab 46302189818, 5 a side); `check:shirudo` passed (labs 46302774182, 46303644413)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46302148236, 46303644385, 46302774309, 46303644353, 46302189818, 46302774182, 46303644413",
+  "issues": [
+    809
+  ],
+  "runs": [
+    46302148236,
+    46302189818,
+    46302774182,
+    46302774309,
+    46303644353,
+    46303644385,
+    46303644413
+  ]
+}

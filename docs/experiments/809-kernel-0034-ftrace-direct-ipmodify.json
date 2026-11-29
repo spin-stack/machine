@@ -1,0 +1,18 @@
+{
+  "decision": "carried",
+  "order": 38,
+  "change": "Kernel 0034: a direct ftrace ops' IPMODIFY check looks up the records its new hash covers instead of walking all 43,197 of them. Every BPF trampoline attach changes the one direct ops x86's trampolines share, and shirudo's init attaches 60 LSM programs from the initrd (#809)",
+  "where": "kernel/patches",
+  "result": "the shirudo machine's first login −38.0 [−50.7, −29.8], p50/p95 1025/1058 to 987/1015 against main's kernel (lab 46302514288); restored +1.7 [−1.4, +3.4] evicted, +1.1 [−2.8, +6.6] cached (lab 46302514364). Sampled in init, the walk was 36 ms of the attaches' 65 ms (lab 46300837768); `check:shirudo` passed (lab 46302514609)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46302514288, 46302514364, 46300837768, 46302514609",
+  "issues": [
+    809
+  ],
+  "runs": [
+    46300837768,
+    46302514288,
+    46302514364,
+    46302514609
+  ]
+}
