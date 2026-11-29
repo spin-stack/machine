@@ -127,7 +127,8 @@ RUN set -e; \
     done
 
 # The Ubuntu packages the operator half installs in a guest of the release that its image does
-# not carry (docs/shirudo.md, "The operator half"): dracut and tpm2-tools for the initrd,
+# not carry (docs/shirudo.md, "The operator half"): dracut for the initrd, without tpm2-tools,
+# whose dracut module brings libcurl, GnuTLS and Kerberos into the initrd for nothing it runs (#851);
 # cryptsetup's veritysetup for the images, binutils' readelf for shirudo-gen-runtime, zstd and cpio,
 # python3 for kernel-obs's rodata generator. From the same snapshot as the build, as a flat apt
 # repository: resolved against a bare Ubuntu, so a package the guest's image already has is in it
@@ -136,7 +137,7 @@ RUN set -e; \
 FROM ubuntu AS operator-debs
 ENV LC_ALL=C
 WORKDIR /debs
-RUN echo dracut-core tpm2-tools zstd cpio cryptsetup-bin binutils python3 > wanted && \
+RUN echo dracut-core zstd cpio cryptsetup-bin binutils python3 > wanted && \
     apt-get install -y --download-only --no-install-recommends $(cat wanted) && \
     mv /var/cache/apt/archives/*.deb . && \
     for d in *.deb; do \
