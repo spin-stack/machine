@@ -722,6 +722,11 @@ RUN <<EOT
     dis tpm_transmit | grep -B3 '<usleep_range_state>' | grep -qE 'mov +\$0x32,%edi' ||
         lost 0033 "tpm_transmit sleeps 700-1000 us between a command's first polls"
 
+    # 0034: a direct ops' filter change looks up the records its new hash covers instead of walking
+    # all of them, once for every BPF trampoline attach. Static and inlined, so the source is read.
+    grep -qF 'return __ftrace_hash_update_direct_ipmodify(ops, old_hash,' kernel/trace/ftrace.c ||
+        lost 0034 "__ftrace_hash_update_ipmodify walks every record for a direct ops"
+
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"
 EOT
