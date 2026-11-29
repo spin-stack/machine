@@ -272,7 +272,9 @@ laid out as one (`--from _output`). It replaces what its flags ask for:
   optimize-systemd.sh and the coldplug filter do for boot time alone, taken back
   (docs/boot-time.md, "What the machine carries"). Each goes after `--edit lane`.
 - `--edit bootchart`: systemd-bootchart as PID 1, spin-stack's fork at the commit versions.yaml
-  pins, compiled here in a container, which samples the boot and execs systemd. The `bootchart` probe draws only a tree that carries
+  pins, compiled here in a container, which samples the boot and execs systemd. On the shirudo
+  machine it is the initrd's PID 1: the tree's shirudo initrd carries it as `/init`, in an
+  archive after the operator's, and the root's `/sbin/init` stays systemd. The `bootchart` probe draws only a tree that carries
   it (measuring.md, "Boot charts").
 - `--edit ledger`: sshd at LogLevel DEBUG1 and the `ledger` probe's two scripts. Its tree also
   boots a kernel that can be traced and the scheduler's tracepoints from the kernel's start,
@@ -343,8 +345,7 @@ it in its manifest, and every later boot of the tree reuses it. The lab unpacks 
 release's operator half, its second tarball, beside the first. A tree that cannot make the machine
 is refused by name before anything boots: a release without an operator half, or a spin-machine
 without `boot --tpm`, `--initrd`, `--lockdown`, `--disk-under` and `pcrs`. It is never booted
-plain in its place. `bootchart` charts the plain machine. Its sampler is the root's PID 1, and on
-the shirudo machine that starts after the initrd.
+plain in its place.
 
 A tree takes the same `--opt` for its own boots, in place of the run's, so that two shapes are two
 trees of one interleaved run instead of two runs: `--tree 'plug=--from release' --tree
@@ -505,7 +506,8 @@ base), as each seal of a workspace's disk adds one.
 
 `bootchart` draws a tree made with `--edit bootchart`: systemd-bootchart's chart of every process
 from PID 1 to the first login, whose command stops the sampler, and `systemd-analyze plot`'s chart
-of every unit, from the same boot. It keeps them beside `result.json` as
+of every unit, from the same boot. On the shirudo machine PID 1 is the initrd's, so the chart has
+the initrd's processes before the root's. It keeps them beside `result.json` as
 `TREE-REP.bootchart.svg`, the chart's samples as `TREE-REP.bootchart.json`,
 `TREE-REP.plot.svg`, the login's critical chains as `TREE-REP.chain.txt`, and the ordering among
 the units on them as `TREE-REP.order.dot` and, where graphviz is installed, `TREE-REP.order.svg`

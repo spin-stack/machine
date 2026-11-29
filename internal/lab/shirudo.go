@@ -63,8 +63,11 @@ func shirudoNeeds(needs []Need) []Need {
 // makeShirudo makes the tree's shirudo machine unless its manifest names one: the operator's guest
 // on the tree's own release (shirudo.Make, about a minute), and what it made installed in a raw
 // copy of the tree's base, wrapped as a qcow2 as image/build.sh wraps the release's, so that the
-// machine's overlays read the format the plain machine's do. It is made beside the tree and renamed
-// into place before the manifest names it: a make cut short leaves a tree that makes it again.
+// machine's overlays read the format the plain machine's do. A tree that carries the bootchart
+// edit has the sampler added to its initrd (chartInitrd), and the manifest's digest is of the
+// initrd with it, which every boot of the tree boots and its TPM measures. It is made beside the
+// tree and renamed into place before the manifest names it: a make cut short leaves a tree that
+// makes it again.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) error {
 	if t.Manifest.Shirudo != nil {
@@ -86,6 +89,13 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 	work, _, err := shirudo.Make(ctx, t.Dir, operator)
 	if err != nil {
 		return err
+	}
+	source := "made by its release's " + build.ShirudoOperator + " on " + time.Now().UTC().Format(time.DateOnly)
+	if charted(t) {
+		if err := chartInitrd(work.Initrd(), bootchartBinary(t.Dir)); err != nil {
+			return err
+		}
+		source += ", with systemd-bootchart as its initrd's /init"
 	}
 	root, err := rawroot.New(t.Dir, t.Rootfs(), dir)
 	if err != nil {
@@ -122,7 +132,7 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 		return err
 	}
 	m := t.Manifest
-	m.Shirudo = &Part{Source: "made by its release's " + build.ShirudoOperator + " on " + time.Now().UTC().Format(time.DateOnly), SHA256: sum}
+	m.Shirudo = &Part{Source: source, SHA256: sum}
 	if err := writeManifest(t.Dir, m); err != nil {
 		return err
 	}

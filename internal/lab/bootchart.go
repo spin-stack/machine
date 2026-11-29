@@ -20,6 +20,7 @@ import (
 
 	"github.com/spin-stack/go-tools/versions"
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/cpio"
 	xssh "golang.org/x/crypto/ssh"
 )
 
@@ -53,6 +54,12 @@ ControlGroup=yes
 // its own. The commit's tarball is fetched into the tree at dir and checked against its pin there,
 // and compiled in a container (bootchart.Dockerfile), which checks it again; the edit checks the
 // binary it installs is the one that build wrote.
+//
+// That is the plain machine. On the shirudo machine the sampler is the initrd's /init instead
+// (chartInitrd), and the root's /sbin/init stays systemd. Pointed at the sampler, it would start a
+// second one, run by spin's handoff or by the initrd's systemd, which execs an init that is not
+// systemd in place of handing its state to the root's. shirudo.service is the unit
+// shirudo.Work.Install enables, which no root but the shirudo machine's has.
 func bootchartEdit(checkout, dir string) (Edit, error) {
 	pins, err := versions.Load(filepath.Join(checkout, versions.File))
 	if err != nil {
@@ -70,14 +77,13 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 	if err != nil {
 		return Edit{}, err
 	}
-	out := filepath.Join(dir, bootchartName)
 	cmd := exec.Command("docker", slices.Concat([]string{"buildx", "build", "--progress=plain", "--platform", "linux/amd64",
 		"--file", filepath.Join(checkout, "internal", "lab", "bootchart.Dockerfile")}, args,
-		[]string{"--output", "type=local,dest=" + out, source})...)
+		[]string{"--output", "type=local,dest=" + filepath.Join(dir, bootchartName), source})...)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return Edit{}, fmt.Errorf("building systemd-bootchart at %s: %w: %s", e.Version, err, b)
 	}
-	bin := filepath.Join(out, "systemd-bootchart")
+	bin := bootchartBinary(dir)
 	sum, err := fileSHA256(bin)
 	if err != nil {
 		return Edit{}, fmt.Errorf("the systemd-bootchart build at %s wrote no binary: %w", e.Version, err)
@@ -87,9 +93,59 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 		Setup: `echo "` + sum + `  ` + bin + `" | sha256sum -c --quiet
 install -m 0755 ` + bin + ` "$MNT/usr/lib/systemd/systemd-bootchart"
 test "$(basename "$(readlink "$MNT/usr/sbin/init")")" = systemd || { echo "the overlay's /sbin/init is not systemd, so a chart of it would not be of this machine" >&2; exit 1; }
-ln -sfn /usr/lib/systemd/systemd-bootchart "$MNT/usr/sbin/init"
+test -e "$MNT/etc/systemd/system/shirudo.service" || ln -sfn /usr/lib/systemd/systemd-bootchart "$MNT/usr/sbin/init"
 `,
 	}, nil
+}
+
+// bootchartBinary is where the bootchart edit of the tree at dir keeps the systemd-bootchart it
+// built.
+func bootchartBinary(dir string) string {
+	return filepath.Join(dir, bootchartName, "systemd-bootchart")
+}
+
+// charted is whether t carries the bootchart edit.
+func charted(t *Tree) bool {
+	return slices.ContainsFunc(t.Manifest.Edits, func(e NamedEdit) bool { return e.Name == bootchartName })
+}
+
+// chartInitrd makes the sampler the first process of the shirudo machine's boot: the
+// systemd-bootchart at binary, which the tree's bootchart edit built, as the initrd at initrd's
+// /init, with its configuration. They are an archive of their own after the operator's, which is
+// left as the operator made it: the kernel unpacks an initramfs's archives in order, a file in a
+// later one replacing the earlier's, and skips the zeros that align an uncompressed one to four
+// bytes. The sampler forks, and execs the initrd's systemd as it does the root's on the plain
+// machine. It starts its argv[0] with @, which systemd spares when it kills what is left of the
+// initrd's processes (systemd.io/ROOT_STORAGE_DAEMONS), and the switch to the root takes it along,
+// so it samples on to the first login and writes the chart where the probe reads it, the root's
+// /run/log: from 193 ms of the kernel's clock to the first login's 3160 (laptop, 2026-11-28).
+func chartInitrd(initrd, binary string) error {
+	bin, err := os.ReadFile(binary) //nolint:gosec // the tree's own build
+	if err != nil {
+		return fmt.Errorf("reading the sampler for the initrd: %w", err)
+	}
+	f, err := os.OpenFile(initrd, os.O_WRONLY|os.O_APPEND, 0) //nolint:gosec // the initrd being made
+	if err != nil {
+		return fmt.Errorf("opening %s to add the sampler: %w", initrd, err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("reading %s: %w", initrd, err)
+	}
+	archive := append(make([]byte, (4-st.Size()%4)%4), cpio.Newc([]cpio.Entry{
+		{Name: "init", Mode: 0o120777, Data: []byte("/usr/lib/systemd/systemd-bootchart")},
+		{Name: "usr/lib/systemd/systemd-bootchart", Mode: 0o100755, Data: bin},
+		{Name: "etc/systemd/bootchart.conf", Mode: 0o100644, Data: []byte(bootchartConf)},
+	})...)
+	if _, err := f.Write(archive); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("adding the sampler to %s: %w", initrd, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("adding the sampler to %s: %w", initrd, err)
+	}
+	return nil
 }
 
 // ChartFiles are the names the bootchart probe keeps repetition rep (from 1) of tree under:
@@ -170,19 +226,17 @@ func download(url, path string) error {
 // once and writes the chart, so the chart ends where the login did, and chart_end says where that
 // is on the chart's own clock.
 //
-// It charts the plain machine, and takes no machine option (#852). The sampler is the root's PID 1,
-// which the shirudo machine runs after its initrd, ~2.9 s into a 3.1 s boot, and in a boot of
-// v20261127.03 there no sampler was running at the first login at all (laptop, 2026-11-28). A
-// chart of the shirudo machine needs a sampler that starts in its initrd.
+// It charts either machine, the shirudo one unless asked for the plain one, as every probe does.
+// The plain machine's sampler is the root's PID 1. The shirudo machine runs that after its initrd,
+// ~2.9 s into a 3.1 s boot, so its sampler is the initrd's /init, and its chart has the initrd's
+// processes as well as the root's (#852).
 type bootchart struct{}
 
 func (bootchart) Name() string { return bootchartName }
 func (bootchart) About() string {
 	return "a boot drawn by systemd-bootchart to the first login, which stops it, and by systemd-analyze plot, with the login's critical chains and their ordering graph: kept beside result.json"
 }
-func (bootchart) Options() []Option {
-	return slices.DeleteFunc(slices.Clone(shape), func(o Option) bool { return o.Name == "machine" })
-}
+func (bootchart) Options() []Option     { return shape }
 func (bootchart) Rows(Options) []string { return []string{"boot"} }
 func (bootchart) Phases() int           { return 1 }
 
@@ -193,21 +247,21 @@ func (bootchart) Needs(o Options) []Need {
 func (bootchart) Metrics() []Metric {
 	return []Metric{
 		{"first_login", "ms", "the login that stops the chart, its command included, from the moment before QEMU is exec'd, with the sampler running"},
-		{"pid1", "ms", "the sampler's start, PID 1's, on the chart's clock: the kernel's since it started"},
+		{"pid1", "ms", "the sampler's start, PID 1's, on the chart's clock, the kernel's since it started: the initrd's PID 1 on the shirudo machine, the root's on the plain one"},
 		{"chart_end", "ms", "the first login's command on the chart's clock, where the chart ends"},
 		{"dropped", "count", "samples the sampler could not take in time, which the chart leaves out"},
 		{"chart", "KiB", "the bootchart SVG's size"},
 	}
 }
 
-// sampler prints the pid of systemd-bootchart's sampler while it runs, as root, found by its
-// executable, the one thing every version names alike: Ubuntu's 235 left it named init, the
-// /sbin/init the kernel ran, and a lookup by systemd-bootchart's name found nothing (lab
-// 45035203425); the fork names it bootchart.
-// test -ef and no readlink: a fork for each of the guest's ~200 processes kept the stop command on its
-// one vCPU for ~140 ms, and the probe's first login read 569 ms p50 against 426 without (labs
-// 45036494125, 45036914740).
-const sampler = `for p in /proc/[0-9]*/exe; do [ "$p" -ef /usr/lib/systemd/systemd-bootchart ] && p=${p%/exe} && echo ${p#/proc/}; done; true`
+// sampler prints the pid of systemd-bootchart's sampler while it runs, as root, found by the name
+// the fork gives it, bootchart (Ubuntu's 235 left it named init, the /sbin/init the kernel ran:
+// lab 45035203425). Not by its executable, which on the shirudo machine is a file of the initrd
+// the root has no path to.
+// read and [, builtins, and no readlink: a fork for each of the guest's ~200 processes kept the
+// stop command on its one vCPU for ~140 ms, and the probe's first login read 569 ms p50 against 426
+// without (labs 45036494125, 45036914740).
+const sampler = `for p in /proc/[0-9]*; do read -r c 2>/dev/null <"$p/comm" && [ "$c" = bootchart ] && echo ${p#/proc/}; done; true`
 
 // stopChart is the first login's command: where on the chart it ran, and the signal that stops the
 // sampler, whose pid it prints, as root: asRoot is "" for spin's login, which is root's, and sudo
@@ -320,7 +374,7 @@ func keepDependencies(m *Measurement, run func(command string) (string, error)) 
 
 // mutate-lane: TestEveryProbeMeasuresATree
 func (bootchart) Measure(_ context.Context, m *Measurement) error {
-	if !slices.ContainsFunc(m.Tree.Manifest.Edits, func(e NamedEdit) bool { return e.Name == bootchartName }) {
+	if !charted(m.Tree) {
 		return Refuse("tree %s has no bootchart edit to draw it: make it with --edit bootchart", m.Tree.Name())
 	}
 	if m.Keep == "" {
