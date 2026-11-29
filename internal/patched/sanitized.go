@@ -67,10 +67,12 @@ func sanitizedFlags(release []string) []string {
 
 // Sanitized builds QEMU's tree in dir, which Tree made, as the release does but under both
 // sanitizers, and lays it out in dir/sanitized as a lab tree takes a QEMU (--qemu): its
-// qemu-system-x86_64 in bin/ and, in qemu/, the firmware of the QEMU at firmware, which is the
-// release's, so that a machine's record is the one the release's QEMU gives. root is the
-// checkout. It returns dir/sanitized, and refuses a binary without either runtime.
-func Sanitized(ctx context.Context, root, dir, firmware string, out io.Writer) (string, error) {
+// qemu-system-x86_64 in bin/ beside the swtpm and passt of the QEMU tree at qemu, and in qemu/
+// that tree's firmware. qemu is the QEMU fetch or build put in _output, so that a machine's
+// record is the one the release's QEMU gives, and the TPM the lab's default machine boots with is
+// the one that QEMU was built beside (#862). root is the checkout. It returns dir/sanitized, and
+// refuses a binary without either runtime and a QEMU tree with no firmware or no swtpm.
+func Sanitized(ctx context.Context, root, dir, qemu string, out io.Writer) (string, error) {
 	dockerfile, err := os.ReadFile(filepath.Join(root, "qemu", "Dockerfile"))
 	if err != nil {
 		return "", fmt.Errorf("reading the release's configuration: %w", err)
@@ -79,8 +81,13 @@ func Sanitized(ctx context.Context, root, dir, firmware string, out io.Writer) (
 	if err != nil {
 		return "", err
 	}
+	firmware := filepath.Join(qemu, "qemu")
 	if _, err := os.Stat(filepath.Join(firmware, "qboot.bin")); err != nil {
 		return "", fmt.Errorf("no release firmware at %s (spin-machine-dev fetch qemu puts it there): %w", firmware, err)
+	}
+	swtpm := filepath.Join(qemu, "bin", "swtpm")
+	if _, err := os.Stat(swtpm); err != nil {
+		return "", fmt.Errorf("no swtpm at %s, which the lab's default machine boots with (spin-machine-dev fetch qemu puts it there): %w", swtpm, err)
 	}
 	src := filepath.Join(dir, "src")
 	devices, err := os.ReadFile(filepath.Join(root, "qemu", "devices.mak"))
@@ -116,6 +123,17 @@ func Sanitized(ctx context.Context, root, dir, firmware string, out io.Writer) (
 	}
 	if out, err := exec.CommandContext(ctx, "cp", "-r", firmware, filepath.Join(laid, "qemu")).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("copying the firmware at %s: %w: %s", firmware, err, out)
+	}
+	beside := []string{swtpm}
+	// passt is in a QEMU tree from #751 on; a tree without one boots no machine with a NIC.
+	passt := filepath.Join(qemu, "bin", "passt")
+	if _, err := os.Stat(passt); err == nil {
+		beside = append(beside, passt)
+	}
+	for _, b := range beside {
+		if out, err := exec.CommandContext(ctx, "cp", b, filepath.Join(laid, "bin")).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("placing %s: %w: %s", b, err, out)
+		}
 	}
 	return laid, nil
 }

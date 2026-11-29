@@ -163,17 +163,19 @@ func fakeBuild(t *testing.T, binary string) (dir, calls string) {
 }
 
 // The sanitized QEMU is configured with the release's flags and its devices, laid out as a lab
-// tree takes a QEMU, beside the release's firmware; and refused when what came out has no
-// sanitizer, or when there is no firmware to lay beside it.
+// tree takes a QEMU, beside the release's firmware, swtpm and passt; and refused when what came
+// out has no sanitizer, or when there is no firmware or swtpm to lay beside it (#862).
 func TestTheSanitizedQEMUIsLaidOutBesideTheReleasesFirmware(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "qemu/Dockerfile"), "FROM x\nENV QEMU_FLAGS=\"\\\n    --static \\\n    --with-devices-x86_64=spin\"\n")
 	put(t, filepath.Join(root, "qemu/devices.mak"), "CONFIG_VIRTIO_SCSI=y\n")
-	firmware := t.TempDir()
-	put(t, filepath.Join(firmware, "qboot.bin"), "qboot")
+	qemu := t.TempDir()
+	put(t, filepath.Join(qemu, "qemu/qboot.bin"), "qboot")
+	put(t, filepath.Join(qemu, "bin/swtpm"), "swtpm")
+	put(t, filepath.Join(qemu, "bin/passt"), "passt")
 
 	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
-	laid, err := Sanitized(context.Background(), root, dir, firmware, io.Discard)
+	laid, err := Sanitized(context.Background(), root, dir, qemu, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,13 +192,34 @@ func TestTheSanitizedQEMUIsLaidOutBesideTheReleasesFirmware(t *testing.T) {
 	if got := read(t, filepath.Join(laid, "qemu/qboot.bin")); got != "qboot" {
 		t.Errorf("the firmware beside it is %q", got)
 	}
+	for _, name := range []string{"swtpm", "passt"} {
+		if got := read(t, filepath.Join(laid, "bin", name)); got != name {
+			t.Errorf("the %s beside it is %q", name, got)
+		}
+	}
+
+	// A QEMU tree from before #751 has no passt, and the sanitized QEMU none either.
+	if err := os.Remove(filepath.Join(qemu, "bin/passt")); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ = fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+	if laid, err := Sanitized(context.Background(), root, dir, qemu, io.Discard); err != nil {
+		t.Errorf("a QEMU tree without passt: %v", err)
+	} else if _, err := os.Stat(filepath.Join(laid, "bin/passt")); err == nil {
+		t.Error("a passt beside the sanitized QEMU that its QEMU tree did not have")
+	}
 
 	dir, _ = fakeBuild(t, built(t))
-	if _, err := Sanitized(context.Background(), root, dir, firmware, io.Discard); err == nil || !strings.Contains(err.Error(), "__asan_init") {
+	if _, err := Sanitized(context.Background(), root, dir, qemu, io.Discard); err == nil || !strings.Contains(err.Error(), "__asan_init") {
 		t.Errorf("a QEMU built without the sanitizers: %v", err)
 	}
 	if _, err := Sanitized(context.Background(), root, dir, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "no release firmware") {
 		t.Errorf("no firmware: %v", err)
+	}
+	noTPM := t.TempDir()
+	put(t, filepath.Join(noTPM, "qemu/qboot.bin"), "qboot")
+	if _, err := Sanitized(context.Background(), root, dir, noTPM, io.Discard); err == nil || !strings.Contains(err.Error(), "no swtpm") {
+		t.Errorf("no swtpm: %v", err)
 	}
 }
 

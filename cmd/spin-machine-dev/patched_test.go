@@ -186,6 +186,7 @@ func TestPatchedSanitizedAndFuzzerPrintTheirEnvironment(t *testing.T) {
 	put(t, filepath.Join(root, "qemu/Dockerfile"), "\nENV QEMU_FLAGS=\"--static\"\n", 0o644)
 	put(t, filepath.Join(root, "qemu/devices.mak"), "", 0o644)
 	put(t, filepath.Join(root, "_output/qemu/qboot.bin"), "q", 0o644)
+	put(t, filepath.Join(root, "_output/bin/swtpm"), "s", 0o755)
 	put(t, filepath.Join(dir, "sanitizer/sanitizer.1"), "an earlier run's\n", 0o644)
 
 	logs := "log_path=" + filepath.Join(dir, "sanitizer", "sanitizer")
