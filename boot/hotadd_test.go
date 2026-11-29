@@ -37,10 +37,10 @@ func TestACoreAttachedBeforeSystemdStartsComesOnline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root.write("/hotadd-init.sh", string(hold))
+	must(t, root.Write("/hotadd-init.sh", hold))
 	// debugfs writes a file nobody may execute, and the kernel execs its init.
-	root.edit("sif /hotadd-init.sh mode 0100755")
-	oneshotAtBoot(t, root, "hotadd-check", "hotadd-check.sh", "")
+	must(t, root.Edit("sif /hotadd-init.sh mode 0100755"))
+	oneshotAtBoot(t, root, "hotadd-check", "")
 
 	attached := false
 	t.Log(checkGuest(t, rel, root, "HOTADD_CHECK_OK", "HOTADD_CHECK_FAILED",

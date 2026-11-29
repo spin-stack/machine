@@ -37,15 +37,15 @@ func TestLogindSessions(t *testing.T) {
 	// error anywhere (2026-09-12).
 	expectedState := "active"
 	if os.Getenv("SPIN_LOGIND_NO_SEATS") == "1" {
-		root.remove("/etc/systemd/system/systemd-logind-varlink.socket.d/10-seats.conf")
-		root.link("/etc/systemd/system/multi-user.target.wants/systemd-logind.service", "/dev/null")
+		must(t, root.Remove("/etc/systemd/system/systemd-logind-varlink.socket.d/10-seats.conf"))
+		must(t, root.Link("/etc/systemd/system/multi-user.target.wants/systemd-logind.service", "/dev/null"))
 		expectedState = "inactive"
 	}
 	content, err := os.ReadFile("testdata/logind-session.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	root.write("/logind-session.sh", string(content))
-	oneshotAtBoot(t, root, "logind-check", "logind-check.sh", "Environment=LOGIND_EXPECT="+expectedState)
+	must(t, root.Write("/logind-session.sh", content))
+	oneshotAtBoot(t, root, "logind-check", "Environment=LOGIND_EXPECT="+expectedState)
 	t.Log(checkOnConsole(t, rel, root, "LOGIND_CHECK_OK", "LOGIND_CHECK_FAILED"))
 }

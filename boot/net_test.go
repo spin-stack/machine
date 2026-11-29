@@ -55,14 +55,14 @@ func TestAGuestOnPasstReachesTheInternet(t *testing.T) {
 	}
 	t.Run("on passt", func(t *testing.T) {
 		root := newRawRoot(t, out, base)
-		oneshotAtBoot(t, root, "net-check", "net-check.sh", "Environment=NET=passt")
+		oneshotAtBoot(t, root, "net-check", "Environment=NET=passt")
 		t.Log(checkGuest(t, rel, root, "NET_CHECK_OK", "NET_CHECK_FAILED", func(s *machine.Spec) {
 			s.NICs = []machine.NIC{{Passt: passt, MAC: "52:54:00:12:34:56"}}
 		}, func(*machine.QEMU, string) {}))
 	})
 	t.Run("without a NIC", func(t *testing.T) {
 		root := newRawRoot(t, out, base)
-		oneshotAtBoot(t, root, "net-check", "net-check.sh", "Environment=NET=none")
+		oneshotAtBoot(t, root, "net-check", "Environment=NET=none")
 		t.Log(checkOnConsole(t, rel, root, "NET_CHECK_OK", "NET_CHECK_FAILED"))
 	})
 }

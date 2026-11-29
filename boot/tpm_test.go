@@ -51,8 +51,8 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root.write("/usr/local/bin/spin-tpmcheck", string(b))
-	root.edit("sif /usr/local/bin/spin-tpmcheck mode 0100755")
+	must(t, root.Write("/usr/local/bin/spin-tpmcheck", b))
+	must(t, root.Edit("sif /usr/local/bin/spin-tpmcheck mode 0100755"))
 
 	// The digests of what the machine boots, which its firmware measures, made as a caller makes
 	// them: once a file.
@@ -72,7 +72,7 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 		}
 	}
 	disk := func(t *testing.T) machine.Disk {
-		d, err := machine.OpenDisk(machine.DiskPath{Serial: "root", Path: root.path, Format: "raw"})
+		d, err := machine.OpenDisk(machine.DiskPath{Serial: "root", Path: root.Path, Format: "raw"})
 		if err != nil {
 			t.Fatal(err)
 		}

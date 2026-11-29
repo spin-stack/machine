@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package shirudo makes what a shirudo machine boots from a release alone, as an operator deploys
+// it: in a guest of the release, as root, the release's operator half (shirudo-operator, its
+// second tarball) makes a key, the signed config image, the dm-verity runtime image and a systemd
+// initrd around the release's guest/shirudo, and two upatches signed with the key
+// (shirudo-operator.sh, the operator's policy). boot:shirudo boots a machine from what it makes
+// (boot/shirudo_test.go). It is a package rather than that test's steps because the lab's probes
+// boot a shirudo machine by default (#809, #810).
+package shirudo
+
+import (
+	"context"
+	_ "embed"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/rawroot"
+	"github.com/spin-stack/machine/machine"
+)
+
+//go:embed shirudo-operator.sh
+var operatorScript []byte
+
+// Work is what the operator's guest made, read back from its disk: shirudo-operator.sh's /work.
+type Work struct {
+	dir string
+}
+
+// Make runs the operator in a guest of the release tree out, bounded by ctx, and reads back what it
+// made. dir holds the guest's disks as well as what it made. It returns what the guest's console
+// said too.
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func Make(ctx context.Context, out, dir string) (Work, string, error) {
+	shirudo := filepath.Join(out, build.ShirudoBinary)
+	if _, err := os.Stat(shirudo); err != nil {
+		return Work{}, "", fmt.Errorf("the release ships no shirudo: %w", err)
+	}
+	operator := filepath.Join(out, build.ShirudoOperator)
+	if _, err := os.Stat(filepath.Join(operator, "install")); err != nil {
+		return Work{}, "", fmt.Errorf("the release ships no operator half for its shirudo: %w", err)
+	}
+	rel, err := machine.OpenRelease(out)
+	if err != nil {
+		return Work{}, "", err
+	}
+	base, err := rel.Rootfs()
+	if err != nil {
+		return Work{}, "", err
+	}
+
+	// The operator's disk: the release's shirudo and operator half as they unpack, made by the
+	// release's own mkfs.ext4. The guest leaves what it made in /work on it.
+	stage := filepath.Join(dir, "stage")
+	if err := os.MkdirAll(filepath.Join(stage, "spin-stack", "guest"), 0o755); err != nil {
+		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
+	}
+	for _, c := range [][]string{
+		{"cp", "-a", operator, filepath.Join(stage, "spin-stack", build.ShirudoOperator)},
+		{"cp", "-L", shirudo, filepath.Join(stage, "spin-stack", build.ShirudoBinary)},
+	} {
+		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
+			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
+		}
+	}
+	opDisk := filepath.Join(dir, "op.img")
+	mkfs := exec.Command(filepath.Join(out, "bin/mkfs.ext4"), "-q", "-t", "ext4", "-d", stage, opDisk, "4G")
+	mkfs.Env = append(os.Environ(), "MKE2FS_CONFIG="+filepath.Join(out, "e2fsprogs/mke2fs.conf"))
+	if b, err := mkfs.CombinedOutput(); err != nil {
+		return Work{}, "", fmt.Errorf("making the operator's disk: %w\n%s", err, b)
+	}
+	root, err := rawroot.New(out, base, dir)
+	if err != nil {
+		return Work{}, "", err
+	}
+	if err := root.OneshotAtBoot("shirudo-operator", operatorScript, ""); err != nil {
+		return Work{}, "", err
+	}
+	said, err := rawroot.Check(ctx, rel, root, "SHIRUDO_OPERATOR_OK", "SHIRUDO_OPERATOR_FAILED", func(s *machine.Spec) {
+		s.BootCPUs = 4
+		s.Memory.BaseMB = 4096
+	}, func(*machine.QEMU, string) {}, machine.DiskPath{Serial: "op", Path: opDisk, Format: "raw"})
+	if err != nil {
+		return Work{}, "", fmt.Errorf("the operator's guest: %w", err)
+	}
+	if b, err := exec.Command(filepath.Join(out, "bin/debugfs"), "-R", "rdump /work "+dir, opDisk).CombinedOutput(); err != nil {
+		return Work{}, "", fmt.Errorf("reading what the operator made: %w\n%s", err, b)
+	}
+	w := Work{dir: filepath.Join(dir, "work")}
+	if _, err := os.Stat(w.Initrd()); err != nil {
+		return Work{}, "", fmt.Errorf("the operator's guest left no initrd: %w", err)
+	}
+	return w, said, nil
+}
+
+// Initrd is the systemd initrd around the release's guest/shirudo that a shirudo machine boots
+// with (machine.Spec.Initrd).
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
+
+// Install puts what the operator made in root as shirudo's boot integration guide leaves a
+// target: the images, the certificate and the root file system's unit with the runtime image's
+// drop-in, enabled; and the af-alg-block upatch at /af-alg-block.upatch, for `shirudo upatch
+// load`.
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func (w Work) Install(root *rawroot.Root) error {
+	put := func(from, to string) error {
+		b, err := os.ReadFile(filepath.Join(w.dir, from))
+		if err != nil {
+			return fmt.Errorf("reading what the operator made: %w", err)
+		}
+		if err := root.Write(to, b); err != nil {
+			return err
+		}
+		return root.Edit("sif " + to + " mode 0100644")
+	}
+	for _, d := range []string{"/var/lib/shirudo/x", "/var/lib/shirudo/images/x", "/var/lib/shirudo/keys/x"} {
+		root.MkdirParent(d)
+	}
+	if err := root.Edit("sif /var/lib/shirudo/images mode 040700"); err != nil {
+		return err
+	}
+	for _, f := range []string{"runtime.img", "runtime.verity", "runtime.roothash", "initial.img", "initial.verity", "initial.roothash", "initial.p7s"} {
+		if err := put("images/"+f, "/var/lib/shirudo/images/"+f); err != nil {
+			return err
+		}
+	}
+	for _, f := range [][2]string{
+		{"keys/cert.der", "/var/lib/shirudo/keys/cert.der"},
+		{"shirudo.service", "/etc/systemd/system/shirudo.service"},
+		{"runtime-service.conf", "/etc/systemd/system/shirudo.service.d/runtime.conf"},
+	} {
+		if err := put(f[0], f[1]); err != nil {
+			return err
+		}
+	}
+	if err := root.Link("/etc/systemd/system/sysinit.target.wants/shirudo.service", "/etc/systemd/system/shirudo.service"); err != nil {
+		return err
+	}
+	return put("af-alg-block.upatch", "/af-alg-block.upatch")
+}

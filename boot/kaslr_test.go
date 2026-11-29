@@ -51,7 +51,7 @@ func TestTheKernelMovesEveryBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := newRawRoot(t, out, base)
-	oneshotAtBoot(t, root, "kaslr-check", "kaslr-check.sh", "")
+	oneshotAtBoot(t, root, "kaslr-check", "")
 	sockets, err := os.MkdirTemp("/tmp", "kaslr")
 	if err != nil {
 		t.Fatal(err)

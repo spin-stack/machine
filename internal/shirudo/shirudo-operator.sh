@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# What an operator makes for a shirudo machine (shirudo_test.go), as shirudo's boot integration
+# What an operator makes for a shirudo machine (internal/shirudo), as shirudo's boot integration
 # guide makes it, with nothing but the release: run as root in a guest of it, with the release's
 # guest/shirudo and its operator half on the disk whose serial is op. This run's key, the signed
 # config image, the dm-verity runtime image around the release's own guest/shirudo, two upatches
