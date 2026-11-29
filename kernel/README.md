@@ -315,7 +315,10 @@ the reviewer's, against that document.
 
 Before the patches are applied, `Dockerfile` runs the pinned tree's `checkpatch.pl --strict` over each, and after the build it runs sparse (`make C=2`, versions.yaml's `sparse`)
 over every C file they touch, with and without them; a style problem or a sparse warning the
-patches add fails the build (#653).
+patches add fails the build (#653). Run checkpatch on a patch from a tree without git history, as
+the build's tarball is: in the git tree a patch is made in, it reads a commit cited in a changelog
+as unknown, which the build ignores, where the tarball's tree refuses any citation not written
+`commit <sha> ("<title>")` (0033's first push, 2026-11-29).
 
 `patch --fuzz=0` refuses a patch that no longer applies. What it cannot see is a patch deleted
 from the directory, or one whose effect a kernel bump took away while its text still applied:
@@ -353,6 +356,7 @@ every kernel bump.
 | 0030 | the compiled `kernel/bpf/verifier.c` trusts `dentry->d_parent` |
 | 0031 | `mm_access` calls `security_mm_read_access` |
 | 0032 | the compiled `drivers/char/tpm/tpm2-cmd.c` sends no self test: `tpm2_auto_startup` probes with TPM2_Startup |
+| 0033 | `tpm_transmit`, with `tpm_try_transmit` inlined, calls `usleep_range_state` with 50 µs for a command's first polls |
 
 None of them is a guest check. What the patches save is CPU and VM exits, which a guest cannot
 count, and the format files 0003 defers are behind lockdown. What 0012 and 0013 save is a parse of
