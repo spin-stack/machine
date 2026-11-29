@@ -3,6 +3,7 @@
 package lab
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,8 +14,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/spin-stack/machine/internal/cpio"
 )
 
 const bootchartCommit = "c9eb2b24491a19fd209fa59b264c3f43dc4d06d2"
@@ -149,11 +153,10 @@ func TestAChartsHeaderSaysWhenItStartedAndWhatItDropped(t *testing.T) {
 }
 
 // The command that stops the chart runs in a shell, says where it ran on the kernel's clock, and
-// names no sampler where none runs, as on this host.
+// names no sampler where none runs.
 func TestStoppingAChartWithNoSamplerSaysOnlyTheTime(t *testing.T) {
-	out, err := exec.Command("sh", "-c", stopChart("")).Output()
-	if f := strings.Fields(string(out)); err != nil || len(f) != 1 {
-		t.Errorf("stopChart said %q, %v", out, err)
+	if out := inProc(t, stopChart(""), map[string]string{"1": "systemd", "2": "bootchart-not"}); out != "12.34\n\n" {
+		t.Errorf("stopChart said %q", out)
 	}
 }
 
@@ -162,7 +165,8 @@ func TestStoppingAChartWithNoSamplerSaysOnlyTheTime(t *testing.T) {
 func TestBootchartRefusesATreeWithoutItsEdit(t *testing.T) {
 	boot := []string{"release", "disk", "memory", "cpus", "max-memory", "max-cpus", "hotplug-disks", "vsock-cid", "append", "qmp"}
 	tree := treeWith(t, map[string][]string{"boot": boot, "memory": {"qmp", "to"}})
-	r, err := Experiment{Probe: Probes["bootchart"], Trees: []*Tree{tree}, Reps: 2, Scratch: t.TempDir(), Keep: t.TempDir(), Log: io.Discard}.Run(t.Context())
+	r, err := Experiment{Probe: Probes["bootchart"], Trees: []*Tree{tree}, Reps: 2, Options: Options{"machine": "plain"},
+		Scratch: t.TempDir(), Keep: t.TempDir(), Log: io.Discard}.Run(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,20 +180,156 @@ func TestBootchartRefusesATreeWithoutItsEdit(t *testing.T) {
 	}
 }
 
-// bootchart charts the plain machine, whose PID 1 is the sampler from the kernel's start, and is
-// never asked for the shirudo one, whose initrd runs before it.
-func TestBootchartChartsThePlainMachine(t *testing.T) {
+// bootchart charts the shirudo machine unless asked for the plain one, as every probe boots it:
+// the tree's shirudo initrd, which carries the sampler, at the shirudo machine's 512 MiB, and the
+// plain machine at spin's 128 with no initrd.
+func TestBootchartChartsTheShirudoMachineUnlessAskedForThePlainOne(t *testing.T) {
 	p := Probes[bootchartName]
+	tree := trees("A")[0]
 	o, err := settle(p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Measurement{Tree: trees("A")[0], Options: o, Dir: "/m"}
-	if got := m.BootArgs("/o.qcow2"); slices.Contains(got, "--initrd") || o["memory"] != "128" || strings.Contains(shapeOf(o), "shirudo") {
+	m := &Measurement{Tree: tree, Options: o, Dir: "/m"}
+	if got := m.BootArgs("/o.qcow2"); !slices.Contains(got, tree.ShirudoInitrd()) || o["memory"] != "512" || !strings.Contains(shapeOf(o), "shirudo") {
 		t.Errorf("bootchart boots %v in %s", got, shapeOf(o))
 	}
-	if _, err := settle(p, Options{"machine": "shirudo"}); err == nil || !strings.Contains(err.Error(), `takes no option "machine"`) {
-		t.Errorf("bootchart asked for the shirudo machine: %v", err)
+	if o, err = settle(p, Options{"machine": "plain"}); err != nil {
+		t.Fatal(err)
+	}
+	m = &Measurement{Tree: tree, Options: o, Dir: "/m"}
+	if got := m.BootArgs("/o.qcow2"); slices.Contains(got, "--initrd") || o["memory"] != "128" || strings.Contains(shapeOf(o), "shirudo") {
+		t.Errorf("bootchart of the plain machine boots %v in %s", got, shapeOf(o))
+	}
+}
+
+// The edit points the root's /sbin/init at the sampler on the plain machine only. On the shirudo
+// machine's root, which shirudo's unit is installed in, /sbin/init stays systemd, for the initrd's
+// systemd to hand its state to; the sampler there is the initrd's. Either way the root has the
+// binary the build wrote, and a root whose /sbin/init is not systemd is refused.
+func TestTheBootchartEditPointsInitAtTheSamplerOnThePlainMachineOnly(t *testing.T) {
+	fakeDocker(t, builds("the binary"))
+	e, err := namedEdit("bootchart", checkoutPinning(t, "the source", sha("the source")), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := func(init string, shirudo bool) string {
+		mnt := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(mnt, "usr/sbin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(mnt, "usr/lib/systemd/systemd"), []byte("systemd"))
+		if err := os.Symlink(init, filepath.Join(mnt, "usr/sbin/init")); err != nil {
+			t.Fatal(err)
+		}
+		if shirudo {
+			write(t, filepath.Join(mnt, "etc/systemd/system/shirudo.service"), []byte("[Unit]\n"))
+		}
+		return mnt
+	}
+	setup := func(mnt string) error {
+		cmd := exec.Command("sh", "-euc", e.Setup)
+		cmd.Env = append(os.Environ(), "MNT="+mnt)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return errors.New(string(out))
+		}
+		return nil
+	}
+	for _, tc := range []struct {
+		machine string
+		shirudo bool
+		init    string
+	}{{"plain", false, "/usr/lib/systemd/systemd-bootchart"}, {"shirudo", true, "../lib/systemd/systemd"}} {
+		mnt := root("../lib/systemd/systemd", tc.shirudo)
+		if err := setup(mnt); err != nil {
+			t.Fatalf("the %s machine's root: %v", tc.machine, err)
+		}
+		if got, err := os.Readlink(filepath.Join(mnt, "usr/sbin/init")); err != nil || got != tc.init {
+			t.Errorf("the %s machine's /sbin/init is %q, %v; want %q", tc.machine, got, err, tc.init)
+		}
+		if b, err := os.ReadFile(filepath.Join(mnt, "usr/lib/systemd/systemd-bootchart")); err != nil || string(b) != "the binary" {
+			t.Errorf("the %s machine's root has the sampler %q, %v", tc.machine, b, err)
+		}
+	}
+	if err := setup(root("/usr/lib/systemd/systemd-bootchart", false)); err == nil || !strings.Contains(err.Error(), "is not systemd") {
+		t.Errorf("a root whose /sbin/init is not systemd: %v", err)
+	}
+}
+
+// A charted tree's shirudo initrd is the operator's, byte for byte, then the zeros that align what
+// follows to four bytes, and an archive of the sampler as /init, the binary the edit built and its
+// configuration, which the kernel unpacks over the operator's.
+func TestAChartedInitrdIsTheOperatorsWithTheSamplerAsItsInit(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "systemd-bootchart")
+	write(t, bin, []byte("the binary"))
+	want := cpio.Newc([]cpio.Entry{
+		{Name: "init", Mode: 0o120777, Data: []byte("/usr/lib/systemd/systemd-bootchart")},
+		{Name: "usr/lib/systemd/systemd-bootchart", Mode: 0o100755, Data: []byte("the binary")},
+		{Name: "etc/systemd/bootchart.conf", Mode: 0o100644, Data: []byte(bootchartConf)},
+	})
+	for _, operators := range []string{"seven b", "eight by"} {
+		initrd := filepath.Join(dir, "initrd.img")
+		write(t, initrd, []byte(operators))
+		if err := chartInitrd(initrd, bin); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(initrd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := (len(operators) + 3) &^ 3
+		if string(got[:len(operators)]) != operators || strings.Trim(string(got[len(operators):at]), "\x00") != "" || !bytes.Equal(got[at:], want) {
+			t.Errorf("an initrd of %d bytes charted is %q", len(operators), got)
+		}
+	}
+	if err := chartInitrd(filepath.Join(dir, "initrd.img"), filepath.Join(dir, "none")); err == nil || !strings.Contains(err.Error(), "reading the sampler") {
+		t.Errorf("a sampler that is not there: %v", err)
+	}
+	if err := chartInitrd(filepath.Join(dir, "none"), bin); err == nil || !strings.Contains(err.Error(), "to add the sampler") {
+		t.Errorf("an initrd that is not there: %v", err)
+	}
+}
+
+// inProc is command run over a /proc of the test's own, which holds the uptime 12.34 and a
+// directory for each pid in comms with its comm, or none when it is "": the host's /proc is every
+// test's, and a sampler a concurrent test stands up there would be signalled by this one.
+func inProc(t *testing.T, command string, comms map[string]string) string {
+	t.Helper()
+	proc := t.TempDir()
+	write(t, filepath.Join(proc, "uptime"), []byte("12.34 5.67\n"))
+	for pid, comm := range comms {
+		if err := os.MkdirAll(filepath.Join(proc, pid), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if comm != "" {
+			write(t, filepath.Join(proc, pid, "comm"), []byte(comm+"\n"))
+		}
+	}
+	out, err := exec.Command("sh", "-c", strings.ReplaceAll(command, "/proc/", proc+"/")).Output()
+	if err != nil {
+		t.Fatalf("%s: %v", command, err)
+	}
+	return string(out)
+}
+
+// The command that stops the chart finds the sampler by the name the fork gives it, signals it,
+// and prints where on the kernel's clock it ran and the pid it stopped. A process gone before its
+// name was read is not taken for the one read before it.
+func TestStoppingAChartStopsTheProcessNamedBootchart(t *testing.T) {
+	sampler := exec.Command("sleep", "30")
+	if err := sampler.Start(); err != nil {
+		t.Skipf("no sleep to stand for a sampler: %v", err)
+	}
+	pid := strconv.Itoa(sampler.Process.Pid)
+	// 99999999 is above any pid_max, so it sorts after the sampler and is no process to signal.
+	out := inProc(t, stopChart(""), map[string]string{"1": "systemd", pid: "bootchart", "99999999": ""})
+	if out != "12.34\n"+pid+"\n" {
+		t.Errorf("stopChart said %q, want the time and %s", out, pid)
+	}
+	if err := sampler.Wait(); err == nil || !strings.Contains(err.Error(), "hangup") {
+		t.Errorf("the sampler was not stopped by a hangup: %v", err)
 	}
 }
 

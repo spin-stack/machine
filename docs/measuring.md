@@ -108,10 +108,12 @@ with the dependency view of the same boot: `TREE-REP.chain.txt`, `TREE-REP.order
 `TREE-REP.bootchart.json` is the chart's samples, for a comparison a script makes.
 
 **What it shows.** The `bootchart` edit makes systemd-bootchart PID 1. It forks a sampler and
-execs systemd. Every 5 ms (200 Hz) the sampler reads each process's CPU time and wait, and the
+execs systemd. On the shirudo machine it is the initrd's PID 1 and execs the initrd's systemd. The
+sampler outlives the switch to the root, so that chart has the initrd's processes before the
+root's: its systemd, udevd, and `shirudo init`, labelled `shirudo-initrd.service`. Every 5 ms (200 Hz) the sampler reads each process's CPU time and wait, and the
 CPU's and the disk's use, until the first login's command signals it. The chart's clock is the
 kernel's, from 0 at the kernel's start. `pid1` is where the sampling starts, 82 ms p50 on
-v20261122.03. `chart_end` is where the first login's command ran, 320 ms p50 on the same release
+v20261122.03's plain machine. `chart_end` is where the first login's command ran, 320 ms p50 on the same release
 (lab 45037354657, bench, spin's shape, 3 boots). The chart ends there, with the command itself as
 its last process. Each process is named by what it became, its `comm` read again whenever it
 ran, and labelled with its unit, read from its cgroup v2 path. Each bar is drawn from its start to
