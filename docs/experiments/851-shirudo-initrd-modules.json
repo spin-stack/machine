@@ -1,0 +1,17 @@
+{
+  "decision": "carried",
+  "order": 584,
+  "change": "shirudo's initrd is shirudo's dracut module and the modules it depends on, nothing else (`--modules shirudo`): no dracut-cmdline and its five other shell-hook units, which udevd waited ~70 ms for, no fsck of the root, which the plain machine never ran either, and no virtiofs, NVDIMM, resume, LUN-mask or terminfo module; 92 files fewer, 59.7 to 55.9 MB unpacked (#851)",
+  "where": "internal/shirudo/shirudo-operator.sh",
+  "result": "the shirudo machine's first login −75.7 [−92.6, −66.9], p50/p95 1157/1185 to 1081/1112, against the initrd without tpm2-tools (lab 46288783448, 20 a side); the initrd's systemd outside shirudo's init 285.4 to 224.1 ms (ledger, lab 46288791493, 5 a side). The restored login with both, −3.1 [−11.8, +0.4] evicted and −3.2 [−21.3, +26.8] cached, within noise (lab 46288799007)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46288783448, 46288791493, 46288799007",
+  "issues": [
+    851
+  ],
+  "runs": [
+    46288783448,
+    46288791493,
+    46288799007
+  ]
+}

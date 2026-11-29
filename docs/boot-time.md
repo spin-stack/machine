@@ -247,6 +247,14 @@ of `exp/851-initrd-slim` that does inside `shirudo-gen-initrd` what the machine 
   with tpm2-tools leaves (laptop, one boot each). The first login −38.2 [−50.3, −23.4], p50/p95
   1195/1229 to 1157/1185; the kernel's clock to the initrd's PID 1 193.6 to 168.7 ms; QEMU's
   anonymous RSS at the second login −22.6 MiB. Carried.
+- **Only shirudo's dracut module and its dependencies** (`--modules shirudo`): 92 files fewer, 59.7
+  to 55.9 MB unpacked and 20.9 to 19.6 MB compressed, and none of dracut's shell hooks, its root
+  generator, fsck or the hibernation generator. The first login −75.7 [−92.6, −66.9], p50/p95
+  1157/1185 to 1081/1112, against the change above (the lab's statistic on the run's samples). The
+  initrd's systemd outside shirudo 285.4 to 224.1 ms: its PID 1 to udevd 130.5 to 107.8, udevd to
+  `sysroot.mount` 94.2 to 54.8, the root's fsck gone. The restored login with both changes, −3.1
+  [−11.8, +0.4] evicted and −3.2 [−21.3, +26.8] cached, within noise, the state −28.1 MiB (lab
+  46288799007, 20 a side). Carried.
 
 ### A machine with a TPM
 
