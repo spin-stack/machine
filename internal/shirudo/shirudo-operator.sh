@@ -61,6 +61,17 @@ fi
 for unit in $units; do
 	sed 's|@bindir@|/usr/bin|g' "$share/systemd/$unit.in" >"$work/$unit"
 done
+# The initrd's coldplug replays the block devices alone. sysroot.mount waits for the root's device
+# unit, which only udev announces, and nothing else in the initrd waits for a device; the root's own
+# coldplug replays its subsystems after the switch (docs/shirudo.md, "The initrd").
+include=$work/initrd-include
+dropin=$include/usr/lib/systemd/system/systemd-udev-trigger.service.d
+mkdir -p "$dropin"
+cat >"$dropin/10-coldplug.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-udevadm trigger --type=devices --action=add --subsystem-match=block
+EOF
 # The initrd is shirudo's dracut module and the modules it depends on, nothing else: systemd, its
 # initrd units, udev, journald and the phase measurement. --no-hostonly alone takes every module
 # whose check passes in this guest, dracut's shell hooks, fsck and the virtiofs, NVDIMM and resume
@@ -69,7 +80,7 @@ shirudo-gen-initrd --kver "$(uname -r)" --no-kernel \
 	--binary "$release/guest/shirudo" --binary-path /usr/bin/shirudo \
 	--cert "$cert" --bootstrap-conf "$work/uki-bootstrap.conf" \
 	--unit "$work/shirudo-initrd.service" --output "$work/initrd.img" \
-	-- --no-hostonly --no-hostonly-cmdline --zstd --modules shirudo
+	-- --no-hostonly --no-hostonly-cmdline --zstd --modules shirudo --include "$include" /
 shirudo-gen-initrd --check "$work/initrd.img"
 
 cd /
