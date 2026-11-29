@@ -31,9 +31,9 @@ import (
 // unit the initrd's mark names (testdata/shirudo-root.sh), status says ok with the keyrings sealed,
 // and one of the upatches, shirudo's own CVE-2026-31431 mitigation, loads and blocks the path it is
 // for (an AF_ALG socket) and leaves another (AF_UNIX) alone (testdata/shirudo-check.sh).
-// A checkpoint of a shirudo machine of spin's shape, taken once its boot has finished, resumes as
-// the same guest, sealed, and a login reaches it: restore-first's path on the machine #809 makes
-// the default.
+// A shirudo machine of spin's shape is ok and sealed at its first login, and a checkpoint of it
+// taken once its boot has finished resumes as the same guest, sealed, and a login reaches it:
+// restore-first's path on the machine #809 makes the default.
 //
 //	SPIN_SHIRUDO_TEST=1   it starts two machines (task boot:shirudo)
 func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
@@ -101,8 +101,6 @@ const shirudoStatus = "/run/shirudo/runtime/usr/bin/shirudo status --show-full"
 //go:embed testdata/shirudo-root.sh
 var shirudoRoot string
 
-var shirudoState = regexp.MustCompile(`(?m)^Status:.*$`)
-
 var shirudoSealed = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)^Status:\s+ok$`),
 	regexp.MustCompile(`(?m)^\s+KeyringSealed\s+OK\s`),
@@ -110,8 +108,8 @@ var shirudoSealed = []*regexp.Regexp{
 }
 
 // resumesSealed is restore-first's path on a shirudo machine of spin's shape (#809): booted and
-// logged into over SSH, checkpointed once its boot has finished, and resumed into a fresh machine
-// whose TPM state is an empty directory. The resumed guest is the one that was saved (its boot_id),
+// logged into over SSH, where shirudo is ok and sealed, checkpointed once its boot has finished,
+// and resumed into a fresh machine whose TPM state is an empty directory. The resumed guest is the one that was saved (its boot_id),
 // a new login reaches it, and shirudo there is still ok with its keyring sealed and its LSM
 // attached. The checkpoint carries the TPM's state (tpm_test.go), and a resume measures nothing.
 func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, work shirudo.Work) {
@@ -190,20 +188,11 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 	if _, err := fmt.Sscan(src.sh(t, "cut -d' ' -f1 /proc/uptime"), &login); err != nil {
 		t.Fatalf("reading the guest's clock: %v", err)
 	}
-	// At the first login shirudo can still say tampered, its chain's live register ahead of the
-	// event log it replays, and ok a moment later (#848).
-	loggedIn := time.Now()
-	for {
-		ok, said := sealed(src)
-		if ok {
-			t.Logf("shirudo said ok %s after the first login", time.Since(loggedIn).Round(time.Millisecond))
-			break
-		}
-		if time.Since(loggedIn) > 30*time.Second {
-			t.Fatalf("shirudo did not say ok within 30 s of the first login:\n%s", said)
-		}
-		t.Logf("shirudo %s after the first login: %s", time.Since(loggedIn).Round(time.Millisecond), shirudoState.FindString(said))
-		time.Sleep(100 * time.Millisecond)
+	// Asked once, at the first login, where spin or a health check may ask. A reader beside the
+	// root's adoption of the initrd's eventlog record saw it twice or not at all, and said
+	// tampered a moment before ok, until spin-stack/shirudo 0136c5af (#848).
+	if ok, said := sealed(src); !ok {
+		t.Fatalf("shirudo is not ok and sealed at the first login:\n%s", said)
 	}
 	// A workspace is checkpointed once its boot has finished, never during it (#578), and so is
 	// this one, as restore-first's is. On a shirudo whose initrd marked its init complete, that is
