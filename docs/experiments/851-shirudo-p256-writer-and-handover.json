@@ -1,0 +1,19 @@
+{
+  "decision": "carried",
+  "order": 582,
+  "change": "shirudo's NV writer is an ECDSA P-256 key instead of RSA-3072, so the boot does no RSA prime search, and once the initrd's init has completed the root file system's init runs after the boot in shirudo-handover.service instead of before sysinit.target in shirudo.service, which is skipped: that run enforces nothing the initrd has not, and a status read beside its adoption no longer says tampered (#848) (spin-stack/shirudo#1 at 88f98882, #851)",
+  "where": "versions.yaml, shirudo; internal/shirudo installs the second unit",
+  "result": "the shirudo machine's first login −412.7 [−440.2, −369.0], p50/p95 1965/2046 to 1552/1584 (lab 46272969323); each change alone −144.6 [−167.0, −103.8] (lab 46267750848) and −249.4 [−281.2, −199.1] (lab 46268471287). The restored login +5.6 [−3.3, +13.1] evicted and +6.8 [−16.1, +14.3] cached, within noise, its state +10.0 MiB (lab 46272968838)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46272969323, 46272968838, 46267750848, 46268471287",
+  "issues": [
+    848,
+    851
+  ],
+  "runs": [
+    46267750848,
+    46268471287,
+    46272968838,
+    46272969323
+  ]
+}
