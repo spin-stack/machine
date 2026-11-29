@@ -1,0 +1,9 @@
+---
+date: "2026-11-29"
+order: 50
+area: qemu
+title: tpm-crb's command buffer in a page of its own, which KVM maps (0012, #851)
+issues: [851]
+runs: [46273644466, 46274051497, 46274812245, 46274837561, 46274837821, 46274837838, 46274837950, 46276747177, 46276747157]
+---
+*Why:* after 0033 a TPM command cost the shirudo machine's guest 0.68 ms plus 3.8 µs a command byte (ledger, lab 46274837561), 55,317 bytes in a boot's 306 commands (#851, lever 3). QEMU 11.2's tpm-crb keeps its command buffer as RAM at 0x80 in its registers' page, which KVM cannot map, so every access exits, and KVM re-enters the guest after each 4-byte store of `memcpy_toio`: 14,002 exits a boot (lab 46274837821). *Done:* qemu/patches/0012 puts the buffer in a page of its own at 0xFED41000, named by the control area and a second `_CRS` resource, and renames its RAM block `tpm-crb-buffer`, so a migration across the two layouts is refused; qboot's tpm.patch writes where the control area says. The build asks a held TCG machine with its swtpm for the memory map and the address. *Measured* (bench, spin's shape at 512 MiB, 975afe0's shirudo, main's kernel, main's QEMU against parts run 46273644466's, 2026-11-29): the first login −350.8 [−377.0, −314.7], p50/p95 1730/1833 to 1379/1429 (lab 46274812245, 20 a side); restored within noise (lab 46274837838); 537 to 239 ms in `tpm_transmit` a boot and no measurable cost a byte (lab 46274837561); `memcpy_toio`'s exits 14,002 to 0 (lab 46274837821). On main with shirudo 88f9888, whose root init runs after the login, −193.9 [−207.9, −181.9], 1407/1446 to 1213/1249 (lab 46276747177), restored −0.2 [−6.2, +2.1] evicted and −0.8 [−2.5, +2.4] cached (lab 46276747157). The record of a machine with a TPM moved, so its checkpoints from before boot cold; plain machines keep theirs, and `boot:compat`, `boot:record` and `boot:tpm` pass (compat 46274051497, lab 46274837950). *Status:* carried.

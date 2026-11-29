@@ -201,6 +201,12 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{
   primary, PCR 16 and NV index.
 - **The record holds the device.** `tpm-crb` is a device the machine was started with, so a
   checkpoint never resumes across a TPM and none (`boot:record`, "a TPM here", "no TPM here").
+- **The command buffer is a page of its own** at 0xFED41000, where KVM maps it, and not at 0x80 in
+  the registers' page, where each 4-byte store of a command was an exit (qemu/patches/0012, #851). A
+  guest finds it where the control area says. Its RAM block is `tpm-crb-buffer`, so a checkpoint of
+  a machine with a TPM from before 0012, whose block is `tpm-crb-cmd` and whose guest writes at
+  0x80, is refused and boots cold, and QEMU refuses the stream the same way ("Unknown ramblock"). A
+  machine without a TPM keeps its record.
 - **It costs the goal's numbers, so it is asked for.** On the bench, spin's shape, a TPM cost the
   cold first login +31.7 [+22.0, +36.0] ms on v20261126.01, +9.5 [+4.5, +19.5] once kernel 0032
   stopped the guest asking for a self test (since #742 whether the kernel or qboot started the TPM), and the restored one

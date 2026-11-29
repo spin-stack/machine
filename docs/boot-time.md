@@ -318,7 +318,8 @@ commands made 22,143 writes to the buffer, 40 a command, each a full exit from t
 the boot's 34,823 EPT_MISCONFIG exits are `memcpy_toio`'s, at 10.5 µs each of the L1's handling
 alone. Its 24,057 reads of the buffer made 1,445 exits from the guest: KVM goes on emulating a
 `rep movs` that reads MMIO without re-entering the guest, and re-enters it after each 4 bytes a
-string write stores (inferred from the counts, not traced in KVM). That is why the answer's bytes
+string write stores: `complete_emulated_mmio` returns to the guest after a write and goes back into
+the emulator after a read (arch/x86/kvm/x86.c). That is why the answer's bytes
 cost the guest almost nothing and the command's 4.3 µs each. A buffer in a page of its own is a
 QEMU patch, lever 3 of #851. QEMU refused a `ram_device` buffer in 2022 (it is
 an emulated device's RAM, [v4](https://patchwork.kernel.org/project/qemu-devel/patch/20220208133842.112017-2-eric.auger@redhat.com/))
@@ -370,6 +371,52 @@ not be "structured expecting synchronous command execution"
 ([2011-12](https://lists.gnu.org/archive/html/qemu-devel/2011-12/msg01493.html)), and on QEMU's
 thread pool since c4fb8561bcec (2018). None measured a guest. I found no measurement of either
 path in qemu-devel, QEMU's GitLab, swtpm's issues or cloud-hypervisor/cloud-hypervisor#4642.
+
+*Measured* (bench, spin's shape at 512 MiB, v20261127.03's image, main's kernel with 0033 of parts
+run 46270466817, main's QEMU of parts run 46268882286 against the same with each patch, parts runs
+46273644466, 46273647612 and 46273650836 for both, 975afe0's shirudo, 2026-11-29):
+
+| | main | buffer page | start write | both |
+|---|---|---|---|---|
+| first login p50/p95, ssh-first, 20 a side (lab 46274812245) | 1730/1833 | 1379/1429 | 1622/1717 | 1338/1476 |
+| Δ p50 [95%] | | **−350.8 [−377.0, −314.7]** | −107.6 [−155.0, −48.5] | −391.5 [−420.9, −346.2] |
+| restored login, evicted / cached, Δ (lab 46274837838, 20 a side) | | −8.7 / −8.2, within noise | −1.8 / +9.7, within noise | −9.2 / +6.4, within noise |
+| ms in `tpm_transmit` a boot, 306 commands (ledger, lab 46274837561, 5 a side) | 537 | 239 | 447 | 189 |
+| fitted, a command under 20 ms | 0.68 ms + 3.8 µs a byte | 0.51 ms + none | 0.49 ms + 4.1 µs a byte | 0.26 ms + none |
+| sleeps in `tpm_transmit` a boot | 708 | 641 | 0 | 0 |
+| ContextLoad (414 B) / ContextSave, median ms | 2.18 / 0.59 | 0.42 / 0.36 | 2.08 / 0.41 | 0.18 / 0.17 |
+| EPT_MISCONFIG exits a boot, `memcpy_toio`'s (exits, lab 46274837821, 3 a side) | 22,481, 14,002 | 7,124, 0 | 20,927, 14,002 | 5,836, 0 |
+| guest HLT exits; ms the L1 handled exits | 1,243; 325 | 1,101; 153 | 516; 418 | 489; 206 |
+
+**The buffer in a page of its own is carried** (qemu/patches/0012, "What the machine carries").
+The bytes stopped costing anything: the fit's per-byte term is gone, a ContextLoad costs a fifth of
+what it did, and `memcpy_toio` and `memcpy_fromio` made 0 and 1 exits a boot. It gained more than
+its ceiling of ~230 ms because the fixed term fell too, 0.68 to 0.51 ms, by the answer's reads,
+whose 884 exits and the user-space round trips behind them went with the bytes: 298 ms of
+`tpm_transmit` a boot. The login's own steps came sooner too in that run, accept to login −34.8
+[−40.6, −1.4] and the second login −17.3 [−33.9, −7.9], not traced. On today's main, shirudo
+88f9888, whose root init runs after the login, the first login −193.9 [−207.9, −181.9], p50/p95
+1407/1446 to 1213/1249, the start write alone −37.6 [−55.1, −30.3] and both −221.6 [−239.2,
+−214.1] in the same run (lab 46276747177, 20 a side); the restored login −0.2 [−6.2, +2.1] evicted
+and −0.8 [−2.5, +2.4] cached (lab 46276747157, 20 a side). The record of a machine with a TPM
+moved: its RAM block is `tpm-crb-buffer`, so a checkpoint of a machine with a TPM from before is
+refused and boots cold, and QEMU refuses the stream in both directions ("Unknown ramblock", a held
+TCG machine saved and loaded across the two, 2026-11-29). A machine without a TPM keeps its record:
+`boot:compat` resumed every release back to v20261126.01 as on main, and `boot:record` and
+`boot:tpm` pass (compat run 46274051497, lab 46274837950).
+
+**The command inside the start write is measured and rejected** ("Measured and rejected"). It does
+what it says: no command sleeps in `tpm_transmit`, the guest's HLT exits fall by 727 a boot, and the
+fixed term falls 0.19 ms. Where it shows is the exits' handling, +92 ms, since the start write's
+exit now lasts swtpm's time. With it 0033 has nothing left to do: the same QEMU on the release's
+kernel, which has no 0033, read +8.4 [−44.1, +51.8] against it in the same run (`lab.DeltaP50` on
+that run's samples). On top of the buffer's page, on today's main, it gains −30.4 [−37.3, −22.6],
+p50/p95 1236/1263 to 1206/1241 (lab 46275881507, 60 a side). It is not carried for what it costs:
+the BQL is held for swtpm's time, so a slow command, an RSA key generated in a workspace or a state
+write to a busy host disk, stops QEMU's main loop, its monitors and every other vCPU's exits with
+it, and a swtpm that never answers hangs the machine where the guest's driver used to time out. A
+bounded wait, the command completed in the write when swtpm answers within a millisecond and on
+the thread pool otherwise, would keep the gain without the hold (#860).
 
 ## What the machine carries
 

@@ -1,0 +1,24 @@
+{
+  "decision": "rejected",
+  "section": "firmware",
+  "order": 142,
+  "date": "2026-11-29",
+  "change": "QEMU's tpm-crb runs a TPM command inside the guest's start write, on the vCPU thread with the BQL held, as Cloud Hypervisor does, so the guest's first status read finds it done (branch `qemu/851-crb-sync`, #851, lever 3)",
+  "result": "against main at fb8cee8, the first login −107.6 [−155.0, −48.5] (lab 46274812245, 20 a side), restored within noise (lab 46274837838); no command sleeps in `tpm_transmit` (708 a boot to 0) and its fixed cost falls 0.68 to 0.49 ms (lab 46274837561), so 0033 has nothing left to do: on the release's kernel +8.4 [−44.1, +51.8] against it. On main with shirudo 88f9888, alone −37.6 [−55.1, −30.3] (lab 46276747177, 20 a side) and on top of 0012 −30.4 [−37.3, −22.6] (lab 46275881507, 60 a side). Rejected for what it costs: the BQL held for swtpm's whole time stops QEMU's main loop, monitors and other vCPUs on a slow command, and a swtpm that never answers hangs the machine. A bounded wait is #860",
+  "shape": "spin, bench",
+  "source": "labs 46274812245, 46274837838, 46274837561, 46274837821, 46275881507, 46276747177; parts 46273647612, 46273650836",
+  "issues": [
+    851,
+    860
+  ],
+  "runs": [
+    46273647612,
+    46273650836,
+    46274812245,
+    46274837561,
+    46274837821,
+    46274837838,
+    46275881507,
+    46276747177
+  ]
+}
