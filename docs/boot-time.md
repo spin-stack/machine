@@ -267,6 +267,18 @@ The three together: the first login −167.3 [−181.2, −155.2], 1195/1229 to 
 to 152.5 ms; QEMU's anonymous RSS −29.8 MiB; the restored login −4.5 [−12.0, −1.7] evicted and
 −4.0 [−24.7, +17.6] cached, the state −28.9 MiB.
 
+**What is left of the unpack is zstd's decompression, and taking it costs memory.** The kernel's
+clock to the initrd's PID 1 is 181.1 ms with zstd -15, 129.2 with lz4 and 112.0 uncompressed
+(ledger, lab 46290445396, 5 a side). Against zstd, the first login reads −48.0 [−63.8, −36.7] with
+lz4 and −49.5 [−66.1, −37.0] uncompressed (lab 46290436558, 20 a side, a machine ref whose operator
+installs `lz4`). A larger archive stays in guest RAM until free page reporting returns it: QEMU's
+anonymous RSS at the second login +11.4 MiB with lz4 and +32.0 uncompressed, a checkpoint at the
+boot's end +9.3 MiB with lz4 (lab 46290453622, the restored login within noise). Uncompressed is
+rejected ("Measured and rejected"). lz4 waits on the owner, since #809 puts scalability before
+speed (#864). zstd's level was not measured: its decompression speed "remains roughly the same at
+all settings" (zstd's README), so a level trades only the archive's size, and dracut's -15 is near
+the top.
+
 ### A machine with a TPM
 
 spin gives a workspace that runs shirudo a TPM (`machine.Spec.TPM`, #719): swtpm beside QEMU,
