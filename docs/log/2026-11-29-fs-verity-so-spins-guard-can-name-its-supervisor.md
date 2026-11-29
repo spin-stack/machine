@@ -1,0 +1,9 @@
+---
+date: "2026-11-29"
+order: 110
+area: kernel
+title: fs-verity, so spin's guard can name its supervisor by digest (#870)
+prs: [870]
+runs: [46293533140, 46284855202, 46290102433, 46295096652, 46295163336, 46295799391, 46294315738, 46294315729]
+---
+*Why:* spin's guard becomes a signed shirudo upatch (spin-stack/spin#1709). It can then no longer know spin's supervisor by a device and inode, which vminitd stats only once the guest runs. It knows the supervisor instead by its binary's fs-verity digest, signed into the upatch (spin-stack/spin#1714). An LSM program reads that digest with `bpf_get_fsverity_digest`, which the kernel builds only with `CONFIG_FS_VERITY`, and that was off. *Done:* config-7.4-x86_64 turns it on, with olddefconfig's `CONFIG_FS_VERITY_BUILTIN_SIGNATURES` off, and `kernel/Dockerfile` checks it. A prototype on `boot:shirudo` used a read-only ext4 with the `verity` feature, on this kernel and the release's shirudo. It loaded a signed upatch on `lsm/bprm_committed_creds` and `lsm/ptrace_access_check`, and the upatch refused `PTRACE_MODE_ATTACH` to the binary with the signed digest. Every other binary attached: the same bytes without verity, a verity binary one byte longer and the base image's `sleep` (spin-stack/spin#1714 holds the prototype and its output). *Measured* (bench, spin's shape, the kernel of parts run 46293533140 against main's of parts run 46284855202): on the plain machine the first login read −1.7 [−4.7, +3.0], p50/p95 357/375 to 355/379 (lab 46295096652, 20 a side). On main's shirudo machine (QEMU of parts run 46290102433, spin-machine 4990c7a, shirudo 8f770c0b) it read +10.6 [−2.8, +24.3] at 20 a side (lab 46295163336), and +3.7 [−11.1, +14.8], 1022/1060 to 1026/1049, at 40 a side (lab 46295799391). On v20261127.03's shirudo machine it read −37.9 [−105.1, +41.9] (lab 46294315738). Restored, it read −0.3 [−2.3, +2.3] evicted and −0.6 [−2.4, +1.3] cached (lab 46294315729). *Status:* carried.
