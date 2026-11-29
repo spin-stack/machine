@@ -711,6 +711,35 @@ RUN b=/opt/swtpm/bin/swtpm && d=$(mktemp -d) && \
     [ "$rc" = 124 ] || { echo "ERROR: $b read an OpenSSL configuration file (exit $rc): qemu/swtpm/openssl-unconfigured.patch is lost"; exit 1; }; \
     rm -rf "$d" && echo "OK: swtpm reads no OpenSSL configuration file"
 
+# QEMU's tpm-crb asked with this swtpm behind it and no guest, which only a stage with both can do.
+# The runtime and the tree take swtpm from here, so a build that fails a check ships neither.
+FROM swtpm AS tpm-crb
+
+COPY --from=builder /opt/qemu-tcg/bin/qemu-system-x86_64 /opt/qemu-tcg/bin/qemu-system-x86_64
+COPY --from=builder /build/pc-bios/ /build/pc-bios/
+
+# qemu/patches/0012 runs a TPM command inside the guest's write that starts it, so the guest's
+# first read of START after that write finds the command done. A QEMU without the patch runs
+# every command all the same, on its thread pool, and that read finds it running. qtest stands in
+# for the guest: it writes TPM2_Startup, then a full TPM2_SelfTest, into the buffer the control
+# area names, starts each and reads START at once. The write and the read arrive in one read of
+# qtest's input, so without the patch the main loop cannot complete the command between them (#851).
+RUN q() { d=$(mktemp -d); \
+        { /opt/swtpm/bin/swtpm socket --tpm2 --tpmstate dir="$d" --ctrl type=unixio,path="$d/ctrl" & } && sp=$!; \
+        for i in $(seq 500); do [ -S "$d/ctrl" ] && break; sleep 0.01; done; \
+        timeout "$1" /opt/qemu-tcg/bin/qemu-system-x86_64 -machine q35 -accel qtest -m 128M -nodefaults \
+            -display none -L /build/pc-bios -chardev socket,id=tpm,path="$d/ctrl" \
+            -tpmdev emulator,id=tpm,chardev=tpm -device tpm-crb,tpmdev=tpm -qtest stdio 2>/dev/null; \
+        kill $sp 2>/dev/null; wait $sp 2>/dev/null; rm -rf "$d"; }; \
+    buf=$(printf 'readl 0xfed4005c\n' | q 2 | sed -n 's/^OK 0x0*\(fed4[0-9a-f]*\)$/0x\1/p'); \
+    out=$({ printf 'writel 0xfed40008 0x1\nwritel 0xfed40040 0x1\nwrite %s 12 0x80010000000c000001440000\nwritel 0xfed4004c 0x1\nreadl 0xfed4004c\n' "$buf"; \
+        sleep 0.5; printf 'read %s 10\nwrite %s 11 0x80010000000b0000014301\nwritel 0xfed4004c 0x1\nreadl 0xfed4004c\n' "$buf" "$buf"; \
+        sleep 0.5; printf 'read %s 10\n' "$buf"; sleep 0.2; } | q 3 | tr '\n' ' '); \
+    case "$out" in \
+        "OK OK OK OK OK 0x0000000000000000 OK 0x80010000000a00000000 OK OK OK 0x0000000000000000 OK 0x80010000000a00000000"*) echo "OK: a TPM command is done when the write that starts it returns" ;; \
+        *) echo "ERROR: a TPM command was still running when the write that started it returned, or failed: qemu/patches/0012 is lost"; echo "buffer $buf: $out"; exit 1 ;; \
+    esac
+
 # passt, the network of a NIC on passt (machine.NIC.Passt): one beside each QEMU whose machine has
 # one, which machine.Start runs on a socket pair. Not QEMU's --enable-passt, which has QEMU spawn
 # it, nor slirp, which puts a network stack inside the QEMU process every machine runs (both stay
@@ -754,7 +783,7 @@ FROM ${ALPINE_IMAGE} AS runtime
 COPY --from=builder /opt/qemu/bin/qemu-system-x86_64 /usr/local/bin/qemu-system-x86_64
 COPY --from=builder /opt/qemu-tcg/bin/qemu-system-x86_64 /usr/local/bin/qemu-system-x86_64-tcg
 COPY --from=builder /opt/qemu/bin/qemu-img /usr/local/bin/qemu-img
-COPY --from=swtpm /opt/swtpm/bin/swtpm /usr/local/bin/swtpm
+COPY --from=tpm-crb /opt/swtpm/bin/swtpm /usr/local/bin/swtpm
 COPY --from=passt /opt/passt/bin/passt /usr/local/bin/passt
 COPY --from=builder /build/pc-bios/ /usr/share/spin-stack/qemu/
 COPY --from=qboot /build/qboot.bin /usr/share/spin-stack/qemu/qboot.bin
@@ -772,7 +801,7 @@ FROM scratch AS extract
 COPY --from=builder /opt/qemu/bin/qemu-system-x86_64 /bin/qemu-system-x86_64
 COPY --from=builder /opt/qemu-tcg/bin/qemu-system-x86_64 /bin/qemu-system-x86_64-tcg
 COPY --from=builder /opt/qemu/bin/qemu-img /bin/qemu-img
-COPY --from=swtpm /opt/swtpm/bin/swtpm /bin/swtpm
+COPY --from=tpm-crb /opt/swtpm/bin/swtpm /bin/swtpm
 COPY --from=passt /opt/passt/bin/passt /bin/passt
 COPY --from=builder /build/pc-bios/ /qemu/
 COPY --from=qboot /build/qboot.bin /qemu/qboot.bin

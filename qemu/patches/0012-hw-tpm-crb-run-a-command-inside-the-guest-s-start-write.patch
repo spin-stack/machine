@@ -1,0 +1,101 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Sun, 29 Nov 2026 15:00:00 -0300
+Subject: [PATCH] hw/tpm/tpm_crb: run a command inside the guest's start write
+
+tpm-crb hands a command to its backend on a thread-pool worker and
+completes it from a bottom half on the main loop.  Linux's
+tpm_try_transmit() reads the status once, right after the write that
+starts the command, so that read always finds it running, and the guest
+sleeps before it reads again.  swtpm answers most commands in about
+0.1 ms, and the hand-off to the worker, swtpm's answer to the worker and
+the worker's to the main loop are each a wakeup of another thread.
+
+Run the command on the vCPU thread inside the start write, with the BQL
+held, and complete it before the write returns, as Cloud Hypervisor's
+CRB does.  The guest's first status read finds it done.
+
+What it costs: for the TPM's time, the vCPU waits, and with the BQL the
+main loop and every other vCPU's exit to QEMU wait too.  That is about
+0.1 ms for most commands and up to hundreds of milliseconds for an
+RSA-3072 primary, which the guest's other tasks could have used.  A TPM
+that never answers now hangs the vCPU where the guest's driver timed
+out and cancelled the command before; the cancel register never finds
+a command running.  A migration waits for a running command, as
+tpm_crb_pre_save() did before.
+
+MEASURED
+
+Local patch for this machine.  Not upstream.  UPSTREAM
+
+Assisted-by: LLM
+---
+ backends/tpm/tpm_backend.c   | 12 ++++++++++++
+ hw/tpm/tpm_crb.c             |  9 ++++++++-
+ include/system/tpm_backend.h | 11 +++++++++++
+ 3 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/backends/tpm/tpm_backend.c b/backends/tpm/tpm_backend.c
+index 8cf80043a..154cfda3a 100644
+--- a/backends/tpm/tpm_backend.c
++++ b/backends/tpm/tpm_backend.c
+@@ -111,6 +111,18 @@ void tpm_backend_deliver_request(TPMBackend *s, TPMBackendCmd *cmd)
+                            tpm_backend_request_completed, s);
+ }
+ 
++void tpm_backend_deliver_request_sync(TPMBackend *s, TPMBackendCmd *cmd)
++{
++    if (s->cmd != NULL) {
++        error_report("There is a TPM request pending");
++        return;
++    }
++
++    s->cmd = cmd;
++    object_ref(OBJECT(s));
++    tpm_backend_request_completed(s, tpm_backend_worker_thread(s));
++}
++
+ void tpm_backend_reset(TPMBackend *s)
+ {
+     TPMBackendClass *k = TPM_BACKEND_GET_CLASS(s);
+diff --git a/hw/tpm/tpm_crb.c b/hw/tpm/tpm_crb.c
+index ab6121ed9..250c35138 100644
+--- a/hw/tpm/tpm_crb.c
++++ b/hw/tpm/tpm_crb.c
+@@ -251,7 +251,14 @@ static void tpm_crb_mmio_write(void *opaque, hwaddr addr,
+                 .out = s->response_buffer->data,
+                 .out_len = s->response_buffer->len,
+             };
+-            tpm_backend_deliver_request(s->tpmbe, &s->cmd);
++            /*
++             * The command runs here, on the vCPU thread with the BQL held,
++             * so the guest's first read of START after this write finds
++             * it done.  Run on the thread pool, a command the TPM answered
++             * in 0.1 ms was still running at that read, and the guest
++             * slept before it read START again.
++             */
++            tpm_backend_deliver_request_sync(s->tpmbe, &s->cmd);
+         } else if (val & CRB_START_NEXT_CHUNK) {
+             if (!s->cap_chunk) {
+                 break;
+diff --git a/include/system/tpm_backend.h b/include/system/tpm_backend.h
+index 01b11f629..3a05f6332 100644
+--- a/include/system/tpm_backend.h
++++ b/include/system/tpm_backend.h
+@@ -133,6 +133,17 @@ bool tpm_backend_had_startup_error(TPMBackend *s);
+  */
+ void tpm_backend_deliver_request(TPMBackend *s, TPMBackendCmd *cmd);
+ 
++/**
++ * tpm_backend_deliver_request_sync:
++ * @s: the backend to send the request to
++ * @cmd: the command to deliver
++ *
++ * Send a request to the backend and wait for its response on the calling
++ * thread, which holds the BQL: the frontend's request_completed() has run
++ * when this returns.
++ */
++void tpm_backend_deliver_request_sync(TPMBackend *s, TPMBackendCmd *cmd);
++
+ /**
+  * tpm_backend_reset:
+  * @s: the backend to reset
