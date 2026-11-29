@@ -250,6 +250,82 @@ supplied rather than hashed at the boot; bench, spin's shape, 30 a side, interle
 at every boot, +28.7 ms on the probes' clock, until it kept each file's digest under its identity
 (#776, lab 45884499622).
 
+**On the shirudo machine each TPM command waited out a millisecond's poll (#851).** shirudo sends
+its TPM commands on the first login's path, through the kernel's resource manager: 551 a boot with
+v20261127.03's shirudo and 1207 ms inside `tpm_transmit`, 306 and 777 ms with 975afe0's (ledger
+with the TPM kprobes, p50 of 5, lab 46261075649). Beyond swtpm's own work, which is ~0.1 ms for
+all but the RSA primaries, a command cost the guest 1.15 ms plus 4.3 µs per command byte (fitted
+over 548 commands a boot, lab 46215235522). The fixed part is in the source. `tpm_try_transmit`
+reads the status once after `send()`, before swtpm can have answered, then sleeps
+`tpm_msleep(1)`, `usleep_range(700, 1000)`, between reads. The hrtimer is programmed for the end
+of the range, so on an idle vCPU the sleep is the whole millisecond (HZ 1000, `NO_HZ_IDLE`, high
+resolution timers). Traced, 547 of a boot's 551 commands slept once, for 1009 µs at the median
+(lab 46266299371). The rest of a command is its accesses to tpm-crb, each an exit to QEMU: about
+seven register reads and four writes, and the command buffer's (below).
+
+*The budget entry, written before the run.* The phase is the time in `tpm_transmit` above. 0033
+polls 50-100 µs apart for the first millisecond, so its ceiling is ~0.8 ms a command: ~250 ms of
+the first login with 975afe0's shirudo, ~440 with v20261127.03's. It is decided by the first
+login, the release's kernel against the same with 0033, interleaved, 20 a side, with the restored
+login no worse. #745 tried the first ten polls 50-100 µs apart on a machine whose only TPM commands
+before the login were the kernel's probe, its time one self test of 16 polls, and it read −1.5
+[−9.4, +3.1] ("Measured and rejected"); the shirudo machine sends hundreds on the login's path,
+each short. Prior art, all on hardware TPMs or no machine named:
+
+- Upstream took this poll from 5 ms to 1 ms in 2018 (59f5a6b07f64, v4.18; 1000 PCR extends on an
+  Infineon TPM 1.2 over LPC, ~14 s to ~10.7 s) and tpm_tis' status waits to 100-500 µs
+  (424eaf910c32). Its author kept this one in milliseconds "to balance between the smaller and
+  longer commands" ([linux-integrity, 2018-05-14](https://patchwork.kernel.org/comment/21849191/)).
+  0033's fine phase ends after a millisecond for that reason.
+- Shorter tpm_tis waits were blamed for a Nuvoton NPCT6xx falling off the bus (a 2018 patch back
+  to 750-1000 µs, not merged, no root cause found) and an Atmel TPM 1.2 crashing (79ca6f74dae0,
+  v5.16, a slower wait for that part alone). In 2022 a TPM vendor relayed through the list that
+  polling interrupts a command and recommended a sleep that adapts to the command. The NAK'd
+  Infineon patch of that thread would have lengthened `tpm_msleep`.
+- A vTPM-only 1-5 µs poll (HPE, 2017-10, `TPM_CHIP_FLAG_VIRTUAL`, 12x the PCR extends,
+  [patch](https://patchwork.kernel.org/project/linux-integrity/patch/20171003204640.62236-1-guilherme.magalhaes@hpe.com/))
+  was not taken, for process. A
+  [NitroTPM RFC](https://patchwork.kernel.org/project/linux-integrity/cover/20261118073852.81107-1-surenkj@amazon.com/)
+  of 2026-11-18 polls this loop from 100 µs doubling to 1 ms, tested in QEMU with swtpm and on
+  EC2 without numbers. On 2026-11-25 its author proposed taking
+  the poll out of the series.
+- `crb_wait_for_reg_32`'s `usleep_range(50, 100)` came with tpm_crb's idle states (ba5287b6ef6a,
+  v4.10), with no measurement. Cloud Hypervisor's tpm-crb runs a command inside the guest's start
+  write, so its first status read already finds it done. QEMU's is asynchronous.
+
+Patchwork's list mirror was read for the threads (lore refused automated reads on 2026-11-29), and
+the GitHub mirror of torvalds/linux for the commits. None measured a guest.
+
+*Measured* (bench, spin's shape at 512 MiB, v20261127.03's parts, the kernel of parts run
+46266221767 against the release's, 2026-11-29). The first login −351.1 [−504.4, −251.9], p50/p95
+2516/2800 to 2165/2416 (lab 46266756399, 20 a side). With 975afe0's shirudo −185.5 [−237.8,
+−141.4], 1931/2071 to 1745/1784 (lab 46266786394, 20 a side). The restored login −0.1 [−2.3, +1.1]
+evicted and +0.1 [−1.5, +2.3] cached (lab 46266756244, 20 a side). The ledger, 5 boots a tree (lab
+46266786457): the 549 commands a boot that take under 20 ms took 744 ms instead of 1091, the vCPU
+idle for 103 of them instead of 458; ContextSave 1.39 to 0.59 ms at the median, FlushContext 1.28 to 0.47, ContextLoad 3.13 to 2.51.
+With 975afe0's shirudo 639 to 444 ms over 305 commands. The two RSA-3072 primaries a boot took
+31-477 ms whichever kernel booted, swtpm's own time, which 0033 does not touch. The `exits` probe
+(lab 46266756410, 3 a side): the guest's HLT time −405.8 [−594.8, −174.4], ~340 more status reads
+a boot. With 975afe0's
+shirudo the first login now lands while udev is still running its coldplug, which then runs
+beside the second login: that login +11.1 [+5.1, +23.7], the console prompt 42-134 ms after the
+first login instead of 4-28 (one boot's journal, inferred).
+
+**What a command costs now is its bytes.** QEMU's tpm-crb puts the command buffer at 0xFED40080,
+in the page of its registers, as RAM that KVM cannot map, since KVM maps whole pages (QEMU's
+`kvm_align_section`). Every access to it exits. In the `exits` probe (lab 46266756410), a boot of 551
+commands made 22,143 writes to the buffer, 40 a command, each a full exit from the guest: 23,194 of
+the boot's 34,823 EPT_MISCONFIG exits are `memcpy_toio`'s, at 10.5 µs each of the L1's handling
+alone. Its 24,057 reads of the buffer made 1,445 exits from the guest: KVM goes on emulating a
+`rep movs` that reads MMIO without re-entering the guest, and re-enters it after each 4 bytes a
+string write stores (inferred from the counts, not traced in KVM). That is why the answer's bytes
+cost the guest almost nothing and the command's 4.3 µs each. A buffer in a page of its own is a
+QEMU patch, lever 3 of #851. QEMU refused a `ram_device` buffer in 2022 (it is
+an emulated device's RAM, [v4](https://patchwork.kernel.org/project/qemu-devel/patch/20220208133842.112017-2-eric.auger@redhat.com/))
+and did not take a read-as-memory mapping in 2023
+([v1](https://patchwork.kernel.org/project/qemu-devel/patch/20230713035232.48406-5-j@getutm.app/)),
+neither for speed.
+
 ## What the machine carries
 
 This table lists every change the tree makes for boot time, with what it earns in spin's shape.
