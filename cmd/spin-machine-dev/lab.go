@@ -581,7 +581,7 @@ func labCheck() *cobra.Command {
 		Short: "Run a boot/ Task target - a pass/fail check, or a probe not yet a lab probe - on one tree",
 		Long: `Run boot:TARGET with the tree as the release it boots (SPIN_MACHINE_OUTPUT), its edits made in
 its image: the functional
-checks (firmware, record, rollback, checkpoint-pause, cpu-plug, finish-migrate, compat, hotadd, logind, lockdown, sshd-delay, shell, workspace) and the
+checks (firmware, record, rollback, checkpoint-pause, cpu-plug, finish-migrate, compat, hotadd, logind, lockdown, sshd-delay, shell, shirudo, workspace) and the
 probes still Go tests (firmware-stages, waits), on a tree made like any other. A second tree is
 SPIN_MACHINE_OUTPUT_B, which firmware-stages boots interleaved with the first. SCRATCH is the lab's
 scratch, where a target writes a disk (pressure's io.max). Exits with the target's status.`,
