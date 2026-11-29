@@ -285,6 +285,16 @@ now refuses opening a mounted filesystem's device for writing. olddefconfig's ne
 `CONFIG_BPF_KPROBE_OVERRIDE`, `bpf_override_return()` from a kprobe program, which shirudo's
 table lists as optional and no flow here has needed.
 
+`CONFIG_FS_VERITY` is for spin's guard, which becomes a signed shirudo upatch (spin-stack/spin#1709).
+The guard knows spin's supervisor by the fs-verity digest of its binary, which spin signs into the
+upatch, and no longer by a device and inode that exist only once the guest runs (spin-stack/spin#1714).
+An LSM program reads the digest of the file an exec runs with the kfunc `bpf_get_fsverity_digest`,
+which the kernel registers for LSM programs alone and only with fs-verity built in. ext4 keeps a
+file's Merkle tree past its end. The tree is made once, on a writable mount, and from then on the
+file reads and is verified on a read-only mount too, as spin's extension is mounted. A filesystem
+without the `verity` feature, which mke2fs leaves off and the base image does not have, answers
+fs-verity's ioctls with `EOPNOTSUPP`.
+
 Lockdown governs none of the BPF use these give, at either level, and they give root nothing the
 kernel already gave it. A kprobe.multi program reads the registers at a function's entry or
 return; an `fentry` program, there already, reads the same arguments and the kernel structures
