@@ -114,7 +114,8 @@ root's: its systemd, udevd, and `shirudo init`, labelled `shirudo-initrd.service
 CPU's and the disk's use, until the first login's command signals it. The chart's clock is the
 kernel's, from 0 at the kernel's start. `pid1` is where the sampling starts, 82 ms p50 on
 v20261122.03's plain machine. `chart_end` is where the first login's command ran, 320 ms p50 on the same release
-(lab 45037354657, bench, spin's shape, 3 boots). The chart ends there, with the command itself as
+(lab 45037354657, bench, spin's shape, 3 boots). On v20261127.03's shirudo machine they are 191
+and 3510 ms p50 (lab 46216360055, bench, spin's shape, 2 boots). The chart ends there, with the command itself as
 its last process. Each process is named by what it became, its `comm` read again whenever it
 ran, and labelled with its unit, read from its cgroup v2 path. Each bar is drawn from its start to
 its exit or to the chart's end. Its colour is the CPU it used (blue) and the time it waited to run

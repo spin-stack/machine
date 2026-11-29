@@ -118,13 +118,14 @@ func charted(t *Tree) bool {
 // machine. It starts its argv[0] with @, which systemd spares when it kills what is left of the
 // initrd's processes (systemd.io/ROOT_STORAGE_DAEMONS), and the switch to the root takes it along,
 // so it samples on to the first login and writes the chart where the probe reads it, the root's
-// /run/log: from 193 ms of the kernel's clock to the first login's 3160 (laptop, 2026-11-28).
+// /run/log: from 191 ms of the kernel's clock to the first login's 3510, p50 (lab 46216360055,
+// bench, v20261127.03, 2 boots).
 func chartInitrd(initrd, binary string) error {
-	bin, err := os.ReadFile(binary) //nolint:gosec // the tree's own build
+	bin, err := os.ReadFile(binary)
 	if err != nil {
 		return fmt.Errorf("reading the sampler for the initrd: %w", err)
 	}
-	f, err := os.OpenFile(initrd, os.O_WRONLY|os.O_APPEND, 0) //nolint:gosec // the initrd being made
+	f, err := os.OpenFile(initrd, os.O_WRONLY|os.O_APPEND, 0) // mutate-exempt: without O_CREATE the mode is never used
 	if err != nil {
 		return fmt.Errorf("opening %s to add the sampler: %w", initrd, err)
 	}
