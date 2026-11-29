@@ -243,7 +243,7 @@ of `exp/851-initrd-slim` that does inside `shirudo-gen-initrd` what the machine 
 - **No tpm2-tools in the operator's guest.** dracut's `tpm2-tss` module stays out, and with it
   tpm2-tools, libtss2-fapi and the libcurl, GnuTLS, Kerberos and LDAP they link: 40 files, 16.5 MB
   unpacked, 5.9 MB compressed. shirudo's dracut module brings the libraries `systemd-pcrextend`
-  loads instead (spin-stack/shirudo c1118d6f), and PCR 11 after the boot is the value an initrd
+  loads instead (spin-stack/shirudo f7b8e934), and PCR 11 after the boot is the value an initrd
   with tpm2-tools leaves (laptop, one boot each). The first login −38.2 [−50.3, −23.4], p50/p95
   1195/1229 to 1157/1185; the kernel's clock to the initrd's PID 1 193.6 to 168.7 ms; QEMU's
   anonymous RSS at the second login −22.6 MiB. Carried.

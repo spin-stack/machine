@@ -74,7 +74,7 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
 - `systemd-pcrextend` and `systemd-pcrphase-initrd.service`, which extend PCR 11 with
   `enter-initrd` before init and `leave-initrd` after it, and what `systemd-pcrextend` loads with
   `dlopen()`: tpm2-tss's esys, mu, rc, sys and tcti-device, and libcrypto. shirudo's dracut module
-  asks dracut for them (spin-stack/shirudo c1118d6f), and `shirudo-gen-initrd --check` refuses an
+  asks dracut for them (spin-stack/shirudo f7b8e934), and `shirudo-gen-initrd --check` refuses an
   initrd without them: the unit runs `systemd-pcrextend --graceful`, which without them measures
   nothing and exits 0. dracut's own `tpm2-tss` module would bring them only where tpm2-tools is
   installed, and with them tpm2-tools and libtss2-fapi, whose libcurl brings GnuTLS, Kerberos,
