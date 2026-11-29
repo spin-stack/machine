@@ -45,7 +45,7 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 	}
 	treeOpts := map[*Tree]Options{}
 	for _, t := range e.Trees {
-		o, err := optionsOf(e.Probe, opts, t)
+		o, err := optionsOf(e.Probe, e.Options, opts, t)
 		if err != nil {
 			return nil, err
 		}
@@ -53,6 +53,16 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 			return nil, fmt.Errorf("tree %s cannot run %s: %w", t.Name(), e.Probe.Name(), err)
 		}
 		treeOpts[t] = o
+	}
+	// A tree's shirudo machine is made the first time an experiment boots it, before anything is
+	// measured, and its manifest says so in the result.
+	for _, t := range e.Trees {
+		if !bootsShirudo(e.Probe.Needs(treeOpts[t]), treeOpts[t]) {
+			continue
+		}
+		if err := t.makeShirudo(ctx, e.Scratch, e.Log); err != nil {
+			return nil, fmt.Errorf("making tree %s's shirudo machine: %w", t.Name(), err)
+		}
 	}
 	key, err := NewKey()
 	if err != nil {
@@ -116,6 +126,18 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		}
 		m.Logf("refused, and its measurements still to come with it: %s", why)
 	}
+	for _, t := range e.Trees {
+		if !bootsShirudo(e.Probe.Needs(treeOpts[t]), treeOpts[t]) {
+			continue
+		}
+		m, err := measurement(t, "before measuring", 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.warmDigests(); err != nil {
+			return nil, fmt.Errorf("tree %s: %w", t.Name(), err)
+		}
+	}
 	// A probe that restores hands every restore its tree's record (Measurement.Target), read once
 	// for each tree before anything is measured, as spin reads its host's when its runner starts.
 	if slices.ContainsFunc(e.Probe.Needs(opts), func(n Need) bool { return n.Command == "restore" }) {
@@ -174,17 +196,20 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 	return r, nil
 }
 
-// optionsOf is the options tree t boots with: the run's, with the tree's own in their place. The
-// rows and the login stay the run's, one for every tree, since a table compares the trees row by
-// row and one key logs into every machine: a tree's option that would change either is refused.
-func optionsOf(p Probe, run Options, t *Tree) (Options, error) {
+// optionsOf is the options tree t boots with: those the run was given, with the tree's own in their
+// place, settled again, so that what one option decides of another - the shirudo machine's memory -
+// is the tree's machine's; run is the run's settled. The rows and the login stay the run's, one for
+// every tree, since a table compares the trees row by row and one key logs into every machine: a
+// tree's option that would change either is refused.
+func optionsOf(p Probe, given, run Options, t *Tree) (Options, error) {
 	if len(t.Manifest.Options) == 0 {
 		return run, nil
 	}
 	if _, ok := t.Manifest.Options["login"]; ok {
 		return nil, fmt.Errorf("tree %s: login is the run's, since one key logs into every machine of it", t.Name())
 	}
-	o := maps.Clone(run)
+	o := Options{}
+	maps.Copy(o, given)
 	maps.Copy(o, t.Manifest.Options)
 	o, err := settle(p, o)
 	if err != nil {

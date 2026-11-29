@@ -99,8 +99,9 @@ func TestEveryRestoreIsHandedItsTreesRecordReadOnce(t *testing.T) {
 		t.Errorf("handed %v, want %v", p.handed, want)
 	}
 	boots, targets := lines(t, nowAsked, "boot"), lines(t, nowAsked, "target")
-	if len(boots) != 1 || !strings.Contains(boots[0], "--restore") || !strings.Contains(boots[0], "--memory 128 --cpus 1 --max-memory 8192 --max-cpus 16 --hotplug-disks 16") {
-		t.Errorf("booted %q, want one machine held for a checkpoint, in spin's shape", boots)
+	if len(boots) != 1 || !strings.Contains(boots[0], "--restore") || !strings.Contains(boots[0], "--memory 512 --cpus 1 --max-memory 8192 --max-cpus 16 --hotplug-disks 16") ||
+		!strings.Contains(boots[0], "--lockdown shirudo") {
+		t.Errorf("booted %q, want one machine held for a checkpoint, in the experiment's shape: spin's, on the shirudo machine", boots)
 	}
 	if len(targets) != 1 || !strings.Contains(boots[0], strings.TrimPrefix(targets[0], "target ")) {
 		t.Errorf("asked %q for the record, want once, of the machine it held: %q", targets, boots)
@@ -165,6 +166,11 @@ func TestARestoreNamesTheRecordItIsHanded(t *testing.T) {
 	m.Target = "/m/record.json"
 	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--target", "/m/record.json"); !slices.Equal(got, want) {
 		t.Errorf("with a record: %q, want %q", got, want)
+	}
+	// The shirudo machine's overlay is over its root, which restore opens it with.
+	m.Options = Options{"machine": "shirudo"}
+	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--disk-under", "/tree/shirudo/rootfs.qcow2", "--target", "/m/record.json"); !slices.Equal(got, want) {
+		t.Errorf("on the shirudo machine: %q, want %q", got, want)
 	}
 }
 

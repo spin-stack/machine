@@ -31,19 +31,29 @@ type Work struct {
 	dir string
 }
 
+// CanMake says why Make cannot run on the release tree out, or nil when it can: a release from
+// before shirudo ships no guest/shirudo, and one unpacked without its second tarball has no
+// operator half.
+func CanMake(out string) error {
+	if _, err := os.Stat(filepath.Join(out, build.ShirudoBinary)); err != nil {
+		return fmt.Errorf("the release ships no shirudo: %w", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, build.ShirudoOperator, "install")); err != nil {
+		return fmt.Errorf("the release ships no operator half for its shirudo (%s, its second tarball): %w", build.ShirudoOperator, err)
+	}
+	return nil
+}
+
 // Make runs the operator in a guest of the release tree out, bounded by ctx, and reads back what it
 // made. dir holds the guest's disks as well as what it made. It returns what the guest's console
 // said too.
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func Make(ctx context.Context, out, dir string) (Work, string, error) {
+	if err := CanMake(out); err != nil {
+		return Work{}, "", err
+	}
 	shirudo := filepath.Join(out, build.ShirudoBinary)
-	if _, err := os.Stat(shirudo); err != nil {
-		return Work{}, "", fmt.Errorf("the release ships no shirudo: %w", err)
-	}
 	operator := filepath.Join(out, build.ShirudoOperator)
-	if _, err := os.Stat(filepath.Join(operator, "install")); err != nil {
-		return Work{}, "", fmt.Errorf("the release ships no operator half for its shirudo: %w", err)
-	}
 	rel, err := machine.OpenRelease(out)
 	if err != nil {
 		return Work{}, "", err
@@ -54,13 +64,15 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 	}
 
 	// The operator's disk: the release's shirudo and operator half as they unpack, made by the
-	// release's own mkfs.ext4. The guest leaves what it made in /work on it.
+	// release's own mkfs.ext4. The guest leaves what it made in /work on it. Links are followed: a
+	// lab tree is a link a file into the release it starts from, and a link to a host's path is
+	// nothing in the guest.
 	stage := filepath.Join(dir, "stage")
 	if err := os.MkdirAll(filepath.Join(stage, "spin-stack", "guest"), 0o755); err != nil {
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 	}
 	for _, c := range [][]string{
-		{"cp", "-a", operator, filepath.Join(stage, "spin-stack", build.ShirudoOperator)},
+		{"cp", "-a", "-L", operator, filepath.Join(stage, "spin-stack", build.ShirudoOperator)},
 		{"cp", "-L", shirudo, filepath.Join(stage, "spin-stack", build.ShirudoBinary)},
 	} {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {

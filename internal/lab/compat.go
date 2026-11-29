@@ -43,7 +43,9 @@ type CompatRow struct {
 // every older release is past it. It stops as well at the first release OpenRelease refuses, which
 // no spin-machine since v20261119.02 boots, and every older release neither. For each release it also holds the other direction: a checkpoint written by here's
 // QEMU is one CanResume refuses on a release whose QEMU is older (QEMU loads what an older version
-// wrote, never the reverse).
+// wrote, never the reverse). Its machines are plain, not the probes' shirudo machine: no release
+// before v20261127.03 can boot that one, and spin's own resumes are plain until spin-machine's
+// default moves (#809, step 3).
 //
 // resume is ResumeHere on here with previous as the release before and previousCLI as its
 // spin-machine: the refusal when this machine refused the checkpoint, or the failure when it did

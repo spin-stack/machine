@@ -61,11 +61,11 @@ func (r *Root) MkdirParent(p string) {
 	}
 }
 
-// fsck is an error unless the release's e2fsck finds the root whole. debugfs exits 0 on an edit
+// Fsck is an error unless the release's e2fsck finds the root whole. debugfs exits 0 on an edit
 // that leaves the root broken, and a guest that reads the broken entry fails for that rather than
 // for what it checks (#808).
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
-func (r *Root) fsck() error {
+func (r *Root) Fsck() error {
 	e2fsck := filepath.Join(filepath.Dir(r.debugfs), "e2fsck")
 	if out, err := exec.Command(e2fsck, "-fn", r.Path).CombinedOutput(); err != nil {
 		return fmt.Errorf("the guest's root is not whole after its edits: %w\n%s", err, out)

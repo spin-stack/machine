@@ -137,7 +137,7 @@ func deepen(m *Measurement, overlay string, depth int) ([]string, error) {
 	if depth <= 1 {
 		return nil, nil
 	}
-	base, err := filepath.EvalSymlinks(filepath.Join(m.Tree.Dir, "image", "rootfs.qcow2"))
+	base, err := filepath.EvalSymlinks(m.base())
 	if err != nil {
 		return nil, fmt.Errorf("finding the tree's base image: %w", err)
 	}

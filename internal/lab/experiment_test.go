@@ -187,12 +187,15 @@ func TestAnOptionIsOneTheProbeTakesAndOfItsKind(t *testing.T) {
 		given Options
 		want  string
 	}{
-		{Options{"nope": "1"}, `takes no option "nope"; it takes: cpus, flags, hotplug-disks, login, max-cpus, max-memory, memory, n, on, plugged`},
+		{Options{"nope": "1"}, `takes no option "nope"; it takes: cpus, flags, hotplug-disks, login, machine, max-cpus, max-memory, memory, n, on, plugged`},
 		{Options{"n": "many"}, "is a number"},
 		{Options{"n": "-1"}, "is a number"},
 		{Options{"on": "maybe"}, "true or false"},
 		// A number whose default is 1 is a number, not a boolean.
 		{Options{"cpus": "true"}, "is a number"},
+		// A machine misspelled is refused, not booted as one of the two.
+		{Options{"machine": "plian"}, `recorder's option machine is shirudo or plain, not "plian"`},
+		{Options{"machine": ""}, `machine is shirudo or plain, not ""`},
 	} {
 		if _, err := settle(p, tc.given); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("settle(%v) = %v, want %q", tc.given, err, tc.want)
@@ -202,11 +205,28 @@ func TestAnOptionIsOneTheProbeTakesAndOfItsKind(t *testing.T) {
 		t.Errorf("settle(n=0) = %v, %v", o, err)
 	}
 	o, err := settle(p, Options{"n": "4", "on": "true", "flags": "--a b"})
-	if err != nil || o.Int("n") != 4 || !o.Bool("on") || !slices.Equal(o.Fields("flags"), []string{"--a", "b"}) || o["memory"] != "128" {
+	if err != nil || o.Int("n") != 4 || !o.Bool("on") || !slices.Equal(o.Fields("flags"), []string{"--a", "b"}) || o["machine"] != "shirudo" {
 		t.Errorf("settle = %v, %v", o, err)
 	}
 	if !slices.Equal(p.Rows(o), []string{"extra"}) {
 		t.Errorf("rows %v", p.Rows(o))
+	}
+	// The shirudo machine boots at 512 MiB, which its initrd needs, and the plain one at spin's 128,
+	// unless the run asks for another.
+	for _, tc := range []struct {
+		given  Options
+		memory string
+	}{
+		{nil, "512"},
+		{Options{"machine": "shirudo"}, "512"},
+		{Options{"machine": "plain"}, "128"},
+		{Options{"memory": "1024"}, "1024"},
+		{Options{"machine": "plain", "memory": "256"}, "256"},
+		{Options{"machine": "shirudo", "memory": "128"}, "128"},
+	} {
+		if o, err := settle(p, tc.given); err != nil || o["memory"] != tc.memory {
+			t.Errorf("settle(%v) = memory %s, %v; want %s", tc.given, o["memory"], err, tc.memory)
+		}
 	}
 }
 
@@ -214,22 +234,36 @@ func TestAnOptionIsOneTheProbeTakesAndOfItsKind(t *testing.T) {
 // trees of one interleaved run (#561). The rows and the login stay the run's.
 func TestATreesShapeOptionsReplaceTheRunsForItsBoots(t *testing.T) {
 	p := &shapes{recorder: recorder{phases: 1, rows: []string{"x"}}, seen: map[string]Options{}}
-	ts := trees("plug", "start")
+	ts := trees("plug", "start", "plain")
 	ts[1].Manifest.Options = Options{"memory": "2048", "plugged": "0", "n": "7"}
+	ts[2].Manifest.Options = Options{"machine": "plain"}
 	r, err := Experiment{Probe: p, Trees: ts, Reps: 1, Options: Options{"cpus": "2"}, Scratch: t.TempDir(), Log: io.Discard}.Run(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := p.seen["plug"]; o["memory"] != "128" || o["plugged"] != "2048" || o["cpus"] != "2" {
+	if o := p.seen["plug"]; o["memory"] != "512" || o["plugged"] != "2048" || o["cpus"] != "2" || o["machine"] != "shirudo" {
 		t.Errorf("the tree without options booted %v", o)
 	}
 	if o := p.seen["start"]; o["memory"] != "2048" || o["plugged"] != "0" || o["n"] != "7" || o["cpus"] != "2" {
 		t.Errorf("the tree with memory=2048 plugged=0 booted %v", o)
 	}
-	if r.Options["memory"] != "128" || !strings.Contains(r.Table(), "start: kernel release v1; qemu ; image ; spin-machine ; memory=2048; n=7; plugged=0;") {
+	// A tree of the plain machine in a run of the shirudo one boots the plain machine's memory.
+	if o := p.seen["plain"]; o["memory"] != "128" || o["machine"] != "plain" || o["cpus"] != "2" {
+		t.Errorf("the tree with machine=plain booted %v", o)
+	}
+	if r.Options["memory"] != "512" || !strings.Contains(r.Table(), "start: kernel release v1; qemu ; image ; spin-machine ; memory=2048; n=7; plugged=0;") {
 		t.Errorf("the run's options %v, table:\n%s", r.Options, r.Table())
 	}
-	for o, says := range map[string]string{"login=lane": "login is the run's", "on=true": "a table compares the trees row by row", "memory=lane": "is a number", "nope=1": "takes no option"} {
+	// And one of the shirudo machine in a run of the plain one, its.
+	ts = trees("plain", "shirudo")
+	ts[1].Manifest.Options = Options{"machine": "shirudo"}
+	if _, err := (Experiment{Probe: p, Trees: ts, Reps: 1, Options: Options{"machine": "plain"}, Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p.seen["plain"]["memory"] != "128" || p.seen["shirudo"]["memory"] != "512" {
+		t.Errorf("in a run of the plain machine, the plain tree booted %v and the shirudo one %v", p.seen["plain"], p.seen["shirudo"])
+	}
+	for o, says := range map[string]string{"login=lane": "login is the run's", "on=true": "a table compares the trees row by row", "memory=lane": "is a number", "nope=1": "takes no option", "machine=none": "machine is shirudo or plain"} {
 		name, value, _ := strings.Cut(o, "=")
 		ts := trees("A")
 		ts[0].Manifest.Options = Options{name: value}
@@ -269,22 +303,54 @@ func TestTheLoginOptionIsHowEveryMachineIsLoggedInto(t *testing.T) {
 }
 
 // A probe boots the machine spin boots a workspace in unless the run asks for another: one vCPU
-// of 16, 128 MiB of 8 GiB, four hotplug disks (spin-stack/spin internal/runner/vmm/vmm.go).
+// of 16, 128 MiB of 8 GiB, four hotplug disks (spin-stack/spin internal/runner/vmm/vmm.go), on
+// the shirudo machine at 512 MiB, with its initrd, a TPM of each boot's own, its lockdown and its
+// root under the disk, after every other flag. The plain machine has none of them.
 func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	spins, err := settle(Probes["ssh-first"], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Measurement{Tree: trees("A")[0], Options: spins}
-	want := []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "128", "--cpus", "1", "--max-memory", "8192",
-		"--max-cpus", "16", "--hotplug-disks", "16", "--vsock-cid", "9"}
+	m := &Measurement{Tree: trees("A")[0], Options: spins, Dir: "/m"}
+	want := []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "512", "--cpus", "1", "--max-memory", "8192",
+		"--max-cpus", "16", "--hotplug-disks", "16", "--vsock-cid", "9",
+		"--initrd", "/A/shirudo/initrd.img", "--tpm", "/m/tpm1", "--lockdown", "shirudo", "--disk-under", "/A/shirudo/rootfs.qcow2"}
 	if got := m.BootArgs("/o.qcow2", "--vsock-cid", "9"); !slices.Equal(got, want) {
 		t.Errorf("BootArgs = %v", got)
 	}
-	if got := shapeOf(spins); got != "1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login" {
+	// The restore of that boot has a TPM of its own, and so would a second machine beside it.
+	if got := m.BootArgs("/o.qcow2", "--restore"); !slices.Contains(got, "/m/tpm2") || slices.Contains(got, "/m/tpm1") {
+		t.Errorf("a second boot of one measurement: %v", got)
+	}
+	if got := shapeOf(spins); got != "1 of 16 vCPUs, 512 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login, a TPM and shirudo" {
 		t.Errorf("spin's shape is said %q", got)
 	}
-	m.Options, err = settle(Probes["ssh-first"], Options{"cpus": "2", "memory": "2048", "max-cpus": "0", "max-memory": "0",
+	if m.base() != "/A/shirudo/rootfs.qcow2" {
+		t.Errorf("the shirudo machine's overlays are over %s", m.base())
+	}
+	// The tree's flags come after the experiment's, and the shirudo machine's after them: a tree of a
+	// traceable kernel asks for --lockdown=kernel, which the shirudo machine's lockdown replaces.
+	traced := &Measurement{Tree: &Tree{Dir: "/T", Manifest: Manifest{Boot: []string{"--lockdown=kernel"}}}, Options: spins, Dir: "/m"}
+	if got := traced.BootArgs("/o.qcow2"); slices.Index(got, "--lockdown") < slices.Index(got, "--lockdown=kernel") {
+		t.Errorf("the shirudo machine's lockdown comes before a tree's: %v", got)
+	}
+
+	m.Options, err = settle(Probes["ssh-first"], Options{"machine": "plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "128", "--cpus", "1", "--max-memory", "8192",
+		"--max-cpus", "16", "--hotplug-disks", "16", "--vsock-cid", "9"}
+	if got := m.BootArgs("/o.qcow2", "--vsock-cid", "9"); !slices.Equal(got, want) {
+		t.Errorf("BootArgs of the plain machine = %v", got)
+	}
+	if got := shapeOf(m.Options); got != "1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login" {
+		t.Errorf("the plain machine's shape is said %q", got)
+	}
+	if m.base() != "/A/image/rootfs.qcow2" || m.diskUnder() != nil {
+		t.Errorf("the plain machine's overlays are over %s, opened with %v", m.base(), m.diskUnder())
+	}
+	m.Options, err = settle(Probes["ssh-first"], Options{"machine": "plain", "cpus": "2", "memory": "2048", "max-cpus": "0", "max-memory": "0",
 		"hotplug-disks": "0", "plugged": "0", "login": "lane", "flags": "--cpu host"})
 	if err != nil {
 		t.Fatal(err)
@@ -297,8 +363,8 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	if got := shapeOf(m.Options); got != shapeBefore+", --cpu host" {
 		t.Errorf("the shape asked for is said %q", got)
 	}
-	// A ceiling of one is a ceiling, and one hotplug disk is one.
-	if got := shapeOf(Options{"cpus": "1", "max-cpus": "1", "memory": "128", "max-memory": "1", "hotplug-disks": "1"}); got != "1 of 1 vCPUs, 128 of 1 MiB, 1 hotplug disks" {
+	// A ceiling of one is a ceiling, one hotplug disk is one, and a guest sized to one MiB is sized.
+	if got := shapeOf(Options{"cpus": "1", "max-cpus": "1", "memory": "128", "max-memory": "1", "hotplug-disks": "1", "plugged": "1"}); got != "1 of 1 vCPUs, 128 of 1 MiB, 1 hotplug disks, sized to 1 MiB" {
 		t.Errorf("ceilings of one are said %q", got)
 	}
 	// A tree's own boot flags come last, so a tree that names a CPU model is that model whatever
@@ -325,7 +391,7 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 func TestTheTableIsEachTreesP50AndP95AndItsDistanceFromTheFirst(t *testing.T) {
 	r := &Result{Probe: "p", About: "about", Reps: 3, Rows: []string{"x"}, Options: Options{"cpus": "2", "memory": "2048", "flags": "", "top": "5"},
 		Metrics: []Metric{{"a", "ms", ""}, {"curve25519_in", "count", ""}},
-		Trees:   []Manifest{{Name: "release", Parts: map[string]Part{"kernel": {Source: "release v1"}}, Edits: []NamedEdit{{Name: "lane"}}, Append: "q"}, {Name: "kaslr", Boot: []string{"--cpu=Cascadelake-Server-v5"}}},
+		Trees:   []Manifest{{Name: "release", Parts: map[string]Part{"kernel": {Source: "release v1"}}, Edits: []NamedEdit{{Name: "lane"}}, Append: "q"}, {Name: "kaslr", Boot: []string{"--cpu=Cascadelake-Server-v5"}, Shirudo: &Part{Source: "made on d"}}},
 		Host:    Host{Name: "h", Instance: "c8id.4xlarge", CPU: "Xeon", CPUs: 16, Nested: true, ScratchDevice: "/dev/nvme1n1"}}
 	for i, v := range []float64{100, 110, 300} {
 		r.Samples = append(r.Samples, Sample{Tree: "release", Row: "x", Rep: i + 1, Values: map[string]float64{"a": v, "curve25519_in": 1}})
@@ -345,7 +411,7 @@ func TestTheTableIsEachTreesP50AndP95AndItsDistanceFromTheFirst(t *testing.T) {
 		"  kaslr      curve25519_in count -1.0, no interval from one boot\n",
 		"    release: kernel release v1; qemu ; image ; spin-machine ; edit lane; append \"q\";\n",
 		// A tree's own boot flag is said, even one alone: two trees of one release differ by it.
-		"; boot \"--cpu=Cascadelake-Server-v5\";\n",
+		"; boot \"--cpu=Cascadelake-Server-v5\"; shirudo made on d;\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the table has no %q:\n%s", want, got)
@@ -574,7 +640,7 @@ func TestSpinsLoginIsRootThroughAForwarderToSSHService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := shapeOf(o); got != "1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login" {
+	if got := shapeOf(o); got != "1 of 16 vCPUs, 512 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login, a TPM and shirudo" {
 		t.Errorf("spin's shape sized, logged into as spin does, is said %q", got)
 	}
 	if n := plugNeeds(o); !slices.Contains(n, Need{"memory", "to"}) || plugNeeds(Options{"plugged": "0"}) != nil {

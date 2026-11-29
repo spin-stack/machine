@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spin-stack/machine/internal/shirudo"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -124,6 +125,10 @@ func TestTheLabTalksToGitHub(t *testing.T) {
 		d, source, err := src.from("release")
 		if err != nil || source != "release "+tag || !fileExists(filepath.Join(d, partFiles["qemu"])) {
 			t.Fatalf("from(release) = %s, %q, %v", d, source, err)
+		}
+		// With its operator half, which a tree of it makes its shirudo machine with.
+		if err := shirudo.CanMake(d); err != nil {
+			t.Errorf("release %s, fetched: %v", tag, err)
 		}
 		// Its spin-machine, built from the commit its machine.env names.
 		env, err := readEnv(filepath.Join(d, "machine.env"))

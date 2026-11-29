@@ -169,13 +169,20 @@ func download(url, path string) error {
 // The first login is the one that stops the chart: its command signals the sampler, which stops at
 // once and writes the chart, so the chart ends where the login did, and chart_end says where that
 // is on the chart's own clock.
+//
+// It charts the plain machine, and takes no machine option (#809). The sampler is the root's PID 1,
+// which the shirudo machine runs after its initrd, ~2.9 s into a 3.1 s boot, and in a boot of
+// v20261127.03 there no sampler was running at the first login at all (laptop, 2026-11-28). A
+// chart of the shirudo machine needs a sampler that starts in its initrd.
 type bootchart struct{}
 
 func (bootchart) Name() string { return bootchartName }
 func (bootchart) About() string {
 	return "a boot drawn by systemd-bootchart to the first login, which stops it, and by systemd-analyze plot, with the login's critical chains and their ordering graph: kept beside result.json"
 }
-func (bootchart) Options() []Option     { return shape }
+func (bootchart) Options() []Option {
+	return slices.DeleteFunc(slices.Clone(shape), func(o Option) bool { return o.Name == "machine" })
+}
 func (bootchart) Rows(Options) []string { return []string{"boot"} }
 func (bootchart) Phases() int           { return 1 }
 

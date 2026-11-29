@@ -97,10 +97,14 @@ func (o Options) Fields(name string) []string { return strings.Fields(o[name]) }
 // spinsPath). Measured either way on 2026-11-20, the guest left at 128 MiB OOM-killed its way
 // through the boot (lab 44784196287), and spin's cold first login read 532 ms where the probes'
 // own read 445 (lab 44785179901): neither is a number spin's users get.
+//
+// The machine is shirudo's (shirudo.go) unless a run asks for the plain one: a TPM, shirudo's
+// initrd and lockdown, and a root with shirudo installed, at 512 MiB, which its initrd needs.
 var shape = []Option{
+	{"machine", machineShirudo, "shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"},
 	{"cpus", "1", "vCPUs at boot"},
 	{"max-cpus", "16", "the vCPU hotplug ceiling (0: no hotplug)"},
-	{"memory", "128", "MiB of memory at boot"},
+	{"memory", "128", "MiB of memory at boot; " + shirudoMemory + " on the shirudo machine unless given"},
 	{"max-memory", "8192", "MiB the memory may grow to through virtio-mem (0: fixed)"},
 	{"hotplug-disks", "16", "targets on the hotplug controller"},
 	{"plugged", "2048", "MiB the guest is sized to through virtio-mem right after its start, as spin sizes a workspace (0: left at memory)"},
@@ -133,6 +137,9 @@ func shapeOf(o Options) string {
 	if o["login"] == "spin" {
 		s += ", spin's login"
 	}
+	if o["machine"] == machineShirudo {
+		s += ", a TPM and shirudo"
+	}
 	if f := strings.TrimSpace(o["flags"]); f != "" {
 		s += ", " + f
 	}
@@ -140,7 +147,8 @@ func shapeOf(o Options) string {
 }
 
 // settle is given with every option p takes filled in, refusing a name p does not take or a value
-// that is not what its default is: a typo fails here rather than being ignored.
+// that is not what its default is: a typo fails here rather than being ignored. The machine is one
+// of the two, and the shirudo machine's memory is its own unless given.
 func settle(p Probe, given Options) (Options, error) {
 	out := Options{}
 	known := map[string]Option{}
@@ -163,6 +171,18 @@ func settle(p Probe, given Options) (Options, error) {
 			}
 		}
 		out[name] = v
+	}
+	if _, ok := known["machine"]; !ok { // a probe that takes no machine option boots the plain one
+		return out, nil
+	}
+	switch out["machine"] {
+	case machinePlain:
+	case machineShirudo:
+		if _, ok := given["memory"]; !ok {
+			out["memory"] = shirudoMemory
+		}
+	default:
+		return nil, fmt.Errorf("%s's option machine is %s or %s, not %q", p.Name(), machineShirudo, machinePlain, out["machine"])
 	}
 	return out, nil
 }
@@ -195,6 +215,8 @@ type Measurement struct {
 	missed  string
 	cleanup []func()
 	log     io.Writer
+	// tpms are the boots that have been given a TPM of their own (shirudoFlags).
+	tpms int
 }
 
 // Record notes metric's value for this measurement.
@@ -217,12 +239,12 @@ func (m *Measurement) Logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(m.log, "%s, %s, repetition %d: %s\n", m.Tree.Name(), m.Row, m.Rep+1, fmt.Sprintf(format, args...))
 }
 
-// Overlay makes a fresh overlay of the tree at m.Dir/name with the tree's edits and those given,
-// and returns its path.
+// Overlay makes a fresh overlay of the machine's base at m.Dir/name with the tree's edits and those
+// given, and returns its path.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Overlay(name string, edits ...Edit) (string, error) {
 	path := m.Dir + "/" + name
-	if err := NewOverlay(m.Tree, path); err != nil {
+	if err := NewOverlay(m.Tree, m.base(), path); err != nil {
 		return "", err
 	}
 	for _, e := range m.Tree.Manifest.Edits {
@@ -237,14 +259,17 @@ func (m *Measurement) Overlay(name string, edits ...Edit) (string, error) {
 }
 
 // BootArgs are `spin-machine boot`'s flags for the tree in the experiment's shape, the given
-// ones after them.
+// ones after them, then the experiment's and the tree's. The shirudo machine's come last, so the
+// machine is shirudo's whatever lockdown a tree asks for: a tree of a traceable kernel asks for
+// kernel (keepUnlocked), and shirudo's leaves lockdown= off the command line as well.
 func (m *Measurement) BootArgs(overlay string, extra ...string) []string {
 	args := []string{"boot", "--release", m.Tree.Dir, "--disk", overlay,
 		"--memory", m.Options["memory"], "--cpus", m.Options["cpus"], "--max-memory", m.Options["max-memory"],
 		"--max-cpus", m.Options["max-cpus"], "--hotplug-disks", m.Options["hotplug-disks"]}
 	args = append(args, extra...)
 	args = append(args, m.Options.Fields("flags")...)
-	return append(args, m.Tree.Manifest.Boot...)
+	args = append(args, m.Tree.Manifest.Boot...)
+	return append(args, m.shirudoFlags()...)
 }
 
 // plugNeeds are what Plug runs, when the options size the guest.

@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/spin-stack/machine/internal/shirudo"
 )
 
 // Need is a command of a tree's spin-machine, and one of its flags, that a probe runs.
@@ -18,8 +20,27 @@ var bootNeeds = []Need{{"boot", "release"}, {"boot", "disk"}, {"boot", "memory"}
 
 // CanRun says why tree t's spin-machine cannot run probe p with options o, or nil when it can,
 // before anything boots: a release older than what the probe asks of it is a row that says so,
-// not an experiment that stops halfway.
-func CanRun(p Probe, o Options, t *Tree) error { return lacks(t, p.Needs(o)) }
+// not an experiment that stops halfway. On the shirudo machine that is also a tree that cannot
+// boot it, or has none and cannot make one, which is refused by name and not booted plain.
+func CanRun(p Probe, o Options, t *Tree) error {
+	needs := p.Needs(o)
+	if err := lacks(t, needs); err != nil {
+		return err
+	}
+	if !bootsShirudo(needs, o) {
+		return nil
+	}
+	if err := lacks(t, shirudoNeeds(needs)); err != nil {
+		return fmt.Errorf("%w, which the shirudo machine needs (machine=plain boots the one without it)", err)
+	}
+	if t.Manifest.Shirudo != nil {
+		return nil
+	}
+	if err := shirudo.CanMake(t.Dir); err != nil {
+		return fmt.Errorf("it cannot make the shirudo machine (machine=plain boots the one without it): %w", err)
+	}
+	return nil
+}
 
 // lacks says which of needs tree t's spin-machine has not, or nil when it has them all.
 func lacks(t *Tree, needs []Need) error {

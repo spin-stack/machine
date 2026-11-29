@@ -176,6 +176,9 @@ func (r *Result) Table() string {
 		for _, k := range slices.Sorted(maps.Keys(t.Options)) {
 			fmt.Fprintf(&b, " %s=%s;", k, t.Options[k])
 		}
+		if t.Shirudo != nil {
+			fmt.Fprintf(&b, " shirudo %s;", t.Shirudo.Source)
+		}
 		fmt.Fprintln(&b)
 	}
 	return b.String()
