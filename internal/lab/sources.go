@@ -16,6 +16,7 @@ import (
 
 	"github.com/spin-stack/go-tools/versions"
 
+	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/release"
 	"github.com/spin-stack/machine/machine"
 )
@@ -30,7 +31,10 @@ func (s Sources) from(from string) (dir, source string, err error) {
 			return "", "", err
 		}
 		dir, err := s.Release(tag)
-		return dir, "release " + tag, err
+		if err != nil {
+			return "", "", err
+		}
+		return dir, "release " + tag, s.operator(tag, dir)
 	default:
 		abs, err := filepath.Abs(from)
 		if err != nil {
@@ -72,6 +76,31 @@ func (s Sources) Release(tag string) (string, error) {
 		return "", fmt.Errorf("making %s: %w", cache, err)
 	}
 	return release.Fetch(context.Background(), pins, tag, cache)
+}
+
+// operator unpacks release tag's operator half, its second tarball, over the release at dir, the
+// first time a tree starts from it, when the release publishes one: a tree of the release makes
+// its shirudo machine with it (shirudo.go). A release that ships no guest/shirudo publishes none,
+// and a tree of a release without it is refused that machine by name.
+//
+// mutate-lane: TestTheLabTalksToGitHub
+func (s Sources) operator(tag, dir string) error {
+	if !fileExists(filepath.Join(dir, build.ShirudoBinary)) || fileExists(filepath.Join(dir, build.ShirudoOperator, "install")) {
+		return nil
+	}
+	published, err := release.Assets(context.Background(), tag)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(published, release.OperatorTarball(tag)) {
+		return nil
+	}
+	pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
+	if err != nil {
+		return fmt.Errorf("reading the pins release %s's operator half is verified with: %w", tag, err)
+	}
+	_, err = release.FetchOperator(context.Background(), pins, tag, filepath.Join(s.Cache, "releases", tag))
+	return err
 }
 
 // run is the artifacts of workflow run id that match pattern, downloaded the first time.

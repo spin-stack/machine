@@ -126,14 +126,23 @@ const spinHandoffInit = "/usr/local/sbin/spin-lab-handoff"
 //
 // The init is a shell that execs systemd, as vminitd does. It costs what vminitd does not do
 // in the same way, so it is kept to three execs: the key is read from a file the shell sources and
-// written by its printf, both builtins. The ledger gives it a window of its own (docs/measuring.md,
-// "The ledger"). vminitd's own work on spin's path is not measured here.
+// written by its printf, and whether /run is mounted is read from mountinfo, all builtins. The
+// ledger gives it a window of its own (docs/measuring.md, "The ledger"). vminitd's own work on
+// spin's path is not measured here.
+//
+// On the shirudo machine it runs after a systemd initrd, which has mounted /proc and /run and
+// switched to the root with them, and neither is mounted again: a /run mounted over the initrd's
+// hid what its units left there, and shirudo.service in the root never ran (laptop, 2026-11-28).
+// The initrd's systemd hands its state only to a systemd it execs itself, so the root's starts as
+// it would after vminitd, not knowing an initrd ran (systemd-analyze counts it as the kernel's).
 var spinHandoff = Edit{
 	Files: map[string]string{
 		"/etc/ssh/sshd_config.d/00-spin-host-key.conf": "HostKey /run/spin/ssh/ssh_host_ed25519_key\n",
 		spinHandoffInit: `#!/bin/sh
-mount -t proc proc /proc
-mount -t tmpfs -o mode=0755,nosuid,nodev,size=20%,nr_inodes=800k tmpfs /run
+[ -e /proc/self ] || mount -t proc proc /proc
+run=
+while read -r _ _ _ _ at _; do [ "$at" = /run ] && run=1; done < /proc/self/mountinfo
+[ -n "$run" ] || mount -t tmpfs -o mode=0755,nosuid,nodev,size=20%,nr_inodes=800k tmpfs /run
 mkdir -p -m 0700 /run/spin/ssh
 umask 077
 . /usr/local/lib/spin-lab/host-key

@@ -31,33 +31,56 @@ const OIDCIssuer = "https://token.actions.githubusercontent.com"
 // and its signature by Identity, unpacks it there and returns its usr/share/spin-stack. Nothing is
 // unpacked that did not pass: what a caller boots or reads is what was released.
 func Fetch(ctx context.Context, pins *versions.Versions, tag, dir string) (string, error) {
-	name := Name(tag) + ".tar.gz"
-	if err := download(ctx, tag, dir, name, name+".sha256", name+".sigstore.json"); err != nil {
+	if err := unpack(ctx, pins, tag, dir, Name(tag)+".tar.gz"); err != nil {
 		return "", err
-	}
-	tarball := filepath.Join(dir, name)
-	sum, err := os.ReadFile(tarball + ".sha256")
-	if err != nil {
-		return "", fmt.Errorf("reading release %s's published sha256: %w", tag, err)
-	}
-	got, err := build.FileSHA256(tarball)
-	if err != nil {
-		return "", err
-	}
-	if want, _, _ := strings.Cut(strings.TrimSpace(string(sum)), " "); want != got {
-		return "", fmt.Errorf("release %s: %s is %s, and its published sha256 says %q", tag, name, got, want)
-	}
-	if err := verify(ctx, pins, tarball); err != nil {
-		return "", err
-	}
-	if out, err := exec.CommandContext(ctx, "tar", "-xzf", tarball, "-C", dir).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("unpacking %s: %w: %s", tarball, err, bytes.TrimSpace(out))
 	}
 	share := filepath.Join(dir, Name(tag), "usr", "share", "spin-stack")
 	if _, err := os.Stat(share); err != nil {
 		return "", fmt.Errorf("release %s's tarball has no usr/share/spin-stack: %w", tag, err)
 	}
 	return share, nil
+}
+
+// FetchOperator downloads release tag's second tarball, shirudo's operator half (OperatorTarball),
+// into dir, where Fetch put the first, checks it as Fetch checks that one, and unpacks it over it.
+// It returns the operator half's directory in the release's usr/share/spin-stack.
+func FetchOperator(ctx context.Context, pins *versions.Versions, tag, dir string) (string, error) {
+	if err := unpack(ctx, pins, tag, dir, OperatorTarball(tag)); err != nil {
+		return "", err
+	}
+	operator := filepath.Join(dir, Name(tag), "usr", "share", "spin-stack", build.ShirudoOperator)
+	if _, err := os.Stat(filepath.Join(operator, "install")); err != nil {
+		return "", fmt.Errorf("release %s's %s has no %s/install: %w", tag, OperatorTarball(tag), build.ShirudoOperator, err)
+	}
+	return operator, nil
+}
+
+// unpack downloads the tarball name of release tag into dir and unpacks it there once it is the
+// sha256 published beside it and its signature is Identity's. Nothing is unpacked that did not
+// pass.
+func unpack(ctx context.Context, pins *versions.Versions, tag, dir, name string) error {
+	if err := download(ctx, tag, dir, name, name+".sha256", name+".sigstore.json"); err != nil {
+		return err
+	}
+	tarball := filepath.Join(dir, name)
+	sum, err := os.ReadFile(tarball + ".sha256")
+	if err != nil {
+		return fmt.Errorf("reading release %s's published sha256: %w", tag, err)
+	}
+	got, err := build.FileSHA256(tarball)
+	if err != nil {
+		return err
+	}
+	if want, _, _ := strings.Cut(strings.TrimSpace(string(sum)), " "); want != got {
+		return fmt.Errorf("release %s: %s is %s, and its published sha256 says %q", tag, name, got, want)
+	}
+	if err := verify(ctx, pins, tarball); err != nil {
+		return err
+	}
+	if out, err := exec.CommandContext(ctx, "tar", "-xzf", tarball, "-C", dir).CombinedOutput(); err != nil {
+		return fmt.Errorf("unpacking %s: %w: %s", tarball, err, bytes.TrimSpace(out))
+	}
+	return nil
 }
 
 // Signed downloads the file name published with release tag into dir and returns its path, once

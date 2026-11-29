@@ -58,6 +58,9 @@ type Manifest struct {
 	// two shapes are two trees of one interleaved run: two runs are two machines, and the bench
 	// moved ~8 ms between runs of one shape (#561).
 	Options Options `json:"options,omitempty"`
+	// Shirudo is the tree's shirudo machine (shirudo.go), from the first experiment that booted it
+	// on: where it came from, and its initrd's SHA256.
+	Shirudo *Part `json:"shirudo,omitempty"`
 }
 
 // Part is one part of a tree and where it came from.
@@ -150,6 +153,19 @@ func (t *Tree) check() error {
 		if sum != p.SHA256 {
 			return fmt.Errorf("tree %s: %s is %s, and its manifest says %s", t.Manifest.Name, file, sum, p.SHA256)
 		}
+	}
+	if t.Manifest.Shirudo == nil {
+		return nil
+	}
+	if _, err := os.Stat(t.ShirudoRoot()); err != nil {
+		return fmt.Errorf("tree %s's manifest says it has a shirudo machine, and it has no root for one: %w", t.Manifest.Name, err)
+	}
+	sum, err := fileSHA256(t.ShirudoInitrd())
+	if err != nil {
+		return fmt.Errorf("tree %s's manifest says it has a shirudo machine: %w", t.Manifest.Name, err)
+	}
+	if sum != t.Manifest.Shirudo.SHA256 {
+		return fmt.Errorf("tree %s: %s is %s, and its manifest says %s", t.Manifest.Name, t.ShirudoInitrd(), sum, t.Manifest.Shirudo.SHA256)
 	}
 	return nil
 }
@@ -335,14 +351,22 @@ func MakeTree(dir string, spec TreeSpec, src Sources) (*Tree, error) {
 		}
 		m.Parts[name] = p
 	}
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("writing tree %s's manifest: %w", spec.Name, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, manifestName), append(b, '\n'), 0o644); err != nil {
-		return nil, fmt.Errorf("writing tree %s's manifest: %w", spec.Name, err)
+	if err := writeManifest(dir, m); err != nil {
+		return nil, err
 	}
 	return OpenTree(dir)
+}
+
+// writeManifest writes m as the manifest of the tree at dir.
+func writeManifest(dir string, m Manifest) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("writing tree %s's manifest: %w", m.Name, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, manifestName), append(b, '\n'), 0o644); err != nil {
+		return fmt.Errorf("writing tree %s's manifest: %w", m.Name, err)
+	}
+	return nil
 }
 
 // addSystemd builds systemd with the experiment patch and adds the edit that installs it to m.
@@ -456,7 +480,7 @@ func (t *Tree) Edited(dir string) (string, error) {
 		return "", err
 	}
 	rootfs := filepath.Join(dir, "image", "rootfs.qcow2")
-	if err := NewOverlay(t, rootfs); err != nil {
+	if err := NewOverlay(t, t.Rootfs(), rootfs); err != nil {
 		return "", err
 	}
 	var edits []Edit
@@ -472,9 +496,11 @@ func (t *Tree) Edited(dir string) (string, error) {
 // keepUnlocked keeps a tree that boots a traceable kernel at lockdown none. That kernel forces
 // none, and a spin-machine from #734 on raises every machine to confidentiality with lockdown= on
 // its command line unless asked not to, which would take the trace away again: the boots then pass
-// --lockdown=kernel, which adds nothing and leaves the keyrings sealed. Not shirudo's, which also
-// leaves lockdown= out: nothing in a traced boot enrolls a key, and an unsealed .bpf keyring
-// changes which signed BPF programs the verifier accepts. A spin-machine from before #734 knows no
+// --lockdown=kernel, which adds nothing and leaves the keyrings sealed. That is the plain
+// machine's: on the plain machine nothing enrolls a key, and an unsealed .bpf keyring changes which
+// signed BPF programs the verifier accepts. The shirudo machine's own lockdown comes after it
+// (BootArgs), and leaves lockdown= out as well, for shirudo to enroll its keys and seal the
+// keyrings. A spin-machine from before #734 knows no
 // such flag and passes no lockdown=. Which one the tree has is read from the command line its
 // spin-machine prints (args), and that line is checked to have no lockdown= before anything boots.
 func keepUnlocked(m *Manifest, dir string) error {

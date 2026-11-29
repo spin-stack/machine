@@ -110,7 +110,7 @@ func bootAhead(m *Measurement) error {
 		return err
 	}
 	t0 := time.Now()
-	if err := m.SpinMachine("start", "--release", m.Tree.Dir, "--qmp", qmp, "--disk", overlay); err != nil {
+	if err := m.SpinMachine(append([]string{"start", "--release", m.Tree.Dir, "--qmp", qmp, "--disk", overlay}, m.diskUnder()...)...); err != nil {
 		return err
 	}
 	m.RecordMs("running", time.Since(t0))

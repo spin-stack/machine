@@ -333,6 +333,19 @@ flags). `--opt cpus=2 --opt memory=2048 --opt max-cpus=0 --opt max-memory=0 --op
 --opt plugged=0 --opt login=lane` is the shape the probes booted before they booted spin's. Every
 table and record says the shape it measured. A record that names none booted that older shape.
 
+The machine is shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
+on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lockdown, and a root
+with shirudo's images, certificate and units installed, at 512 MiB, since spin's 128 cannot unpack
+its initrd (spin-stack/spin#1708). A release cannot ship that machine: its images and initrd are
+signed with the operator's key. So each tree makes its own the first time an experiment boots it,
+in a guest of its release's operator half (`internal/shirudo`), keeps it under `shirudo/` and names
+it in its manifest, and every later boot of the tree reuses it. The lab unpacks a published
+release's operator half, its second tarball, beside the first. A tree that cannot make the machine
+is refused by name before anything boots: a release without an operator half, or a spin-machine
+without `boot --tpm`, `--initrd`, `--lockdown`, `--disk-under` and `pcrs`. It is never booted
+plain in its place. `bootchart` charts the plain machine. Its sampler is the root's PID 1, and on
+the shirudo machine that starts after the initrd.
+
 A tree takes the same `--opt` for its own boots, in place of the run's, so that two shapes are two
 trees of one interleaved run instead of two runs: `--tree 'plug=--from release' --tree
 'start=--from release --opt memory=2048 --opt plugged=0'`. It sets any of the probe's options but

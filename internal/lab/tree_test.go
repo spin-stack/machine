@@ -608,6 +608,11 @@ func TestAReleaseByItsTagIsTheOneInTheCache(t *testing.T) {
 	if err != nil || got != dir || source != "release v20260101.01" {
 		t.Errorf("from = %s, %q, %v", got, source, err)
 	}
+	// And one that ships shirudo, with its operator half unpacked over it.
+	withShirudo(t, dir, true)
+	if got, _, err := (Sources{Cache: cache}).from("release:v20260101.01"); err != nil || got != dir {
+		t.Errorf("from, with its operator half = %s, %v", got, err)
+	}
 	// A directory named like one is a directory: only "release" and "release:TAG" are releases.
 	wd, _ := os.Getwd()
 	if got, _, err := (Sources{Cache: cache}).from("releases-of-mine"); err != nil || got != filepath.Join(wd, "releases-of-mine") {

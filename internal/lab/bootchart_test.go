@@ -176,6 +176,23 @@ func TestBootchartRefusesATreeWithoutItsEdit(t *testing.T) {
 	}
 }
 
+// bootchart charts the plain machine, whose PID 1 is the sampler from the kernel's start, and is
+// never asked for the shirudo one, whose initrd runs before it.
+func TestBootchartChartsThePlainMachine(t *testing.T) {
+	p := Probes[bootchartName]
+	o, err := settle(p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Measurement{Tree: trees("A")[0], Options: o, Dir: "/m"}
+	if got := m.BootArgs("/o.qcow2"); slices.Contains(got, "--initrd") || o["memory"] != "128" || strings.Contains(shapeOf(o), "shirudo") {
+		t.Errorf("bootchart boots %v in %s", got, shapeOf(o))
+	}
+	if _, err := settle(p, Options{"machine": "shirudo"}); err == nil || !strings.Contains(err.Error(), `takes no option "machine"`) {
+		t.Errorf("bootchart asked for the shirudo machine: %v", err)
+	}
+}
+
 // A measurement's files are named for the person who downloads them: the chart, its samples beside
 // it under the chart's name, the plot, and the dependency view.
 func TestBootchartNamesTheFilesItKept(t *testing.T) {

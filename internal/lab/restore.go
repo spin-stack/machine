@@ -158,7 +158,7 @@ func (c *checkpoint) bootFlags(m *Measurement, qmp string, extra ...string) []st
 // overlay, the tree's record when the experiment read one (Measurement.Target), and the given
 // flags after them.
 func (c *checkpoint) restoreArgs(m *Measurement, qmp string, more ...string) []string {
-	args := []string{"restore", "--release", m.Tree.Dir, "--qmp", qmp, "--from", c.state, "--disk", c.overlay}
+	args := append([]string{"restore", "--release", m.Tree.Dir, "--qmp", qmp, "--from", c.state, "--disk", c.overlay}, m.diskUnder()...)
 	if m.Target != "" {
 		args = append(args, "--target", m.Target)
 	}

@@ -49,7 +49,7 @@ AccuracySec=100ms
 // written to it, and more are disks beside root, each at its serial.
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func Check(ctx context.Context, rel *machine.Release, root *Root, ok, failed string, shape func(*machine.Spec), said func(m *machine.QEMU, console string), more ...machine.DiskPath) (string, error) {
-	if err := root.fsck(); err != nil {
+	if err := root.Fsck(); err != nil {
 		return "", err
 	}
 	accel := "kvm"

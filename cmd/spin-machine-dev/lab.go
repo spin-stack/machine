@@ -266,7 +266,7 @@ several in one value. Exits 1 when a measurement was lost, 2 when the experiment
 		},
 	}
 	c.Flags().StringArrayVar(&specs, "tree", nil, "a tree made for this run, NAME=SPEC")
-	c.Flags().StringArrayVar(&opts, "opt", nil, "a probe option, NAME=VALUE (the shape, spin's unless given: cpus, max-cpus, memory, max-memory, hotplug-disks, flags; and the probe's own)")
+	c.Flags().StringArrayVar(&opts, "opt", nil, "a probe option, NAME=VALUE (the shape, spin's on the shirudo machine unless given: machine (shirudo or plain), cpus, max-cpus, memory, max-memory, hotplug-disks, flags; and the probe's own)")
 	c.Flags().IntVar(&reps, "reps", 10, "repetitions of each tree")
 	c.Flags().StringVar(&out, "out", "", "where result.json goes (default _output/lab/results/TIME-PROBE)")
 	return c

@@ -29,11 +29,11 @@ type Edit struct {
 	Setup string `json:"setup,omitempty"`
 }
 
-// NewOverlay makes path a fresh qcow2 overlay over the tree's base image. The base is its
-// backing file and is only ever read.
+// NewOverlay makes path a fresh qcow2 overlay over base, a base image of the tree: its own, or its
+// shirudo machine's. The base is its backing file and is only ever read.
 // mutate-lane: TestEveryProbeMeasuresATree
-func NewOverlay(t *Tree, path string) error {
-	return run(t.QEMUImg(), "create", "-f", "qcow2", "-F", "qcow2", "-b", t.Rootfs(), path)
+func NewOverlay(t *Tree, base, path string) error {
+	return run(t.QEMUImg(), "create", "-f", "qcow2", "-F", "qcow2", "-b", base, path)
 }
 
 // EditOverlay makes the edits in the overlay at path, in order, through an NBD device and a mount.

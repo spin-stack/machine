@@ -20,12 +20,20 @@ import (
 // files, the tarball's sha256 (sum, or the tarball's own when sum is "") and a bundle beside it.
 func published(t *testing.T, files map[string]string, sum string) string {
 	t.Helper()
+	pub := t.TempDir()
+	publish(t, pub, Name("v1")+".tar.gz", files, sum)
+	return pub
+}
+
+// publish puts the tarball name in pub, holding files under the release's top directory, with its
+// sha256 (sum, or the tarball's own when sum is "") and a bundle beside it.
+func publish(t *testing.T, pub, name string, files map[string]string, sum string) {
+	t.Helper()
 	tree := t.TempDir()
 	for name, body := range files {
 		put(t, filepath.Join(tree, Name("v1"), name), body, 0o644)
 	}
-	pub := t.TempDir()
-	tarball := filepath.Join(pub, Name("v1")+".tar.gz")
+	tarball := filepath.Join(pub, name)
 	if out, err := exec.Command("tar", "-czf", tarball, "-C", tree, Name("v1")).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -34,7 +42,54 @@ func published(t *testing.T, files map[string]string, sum string) string {
 	}
 	put(t, tarball+".sha256", sum+"  "+filepath.Base(tarball)+"\n", 0o644)
 	put(t, tarball+".sigstore.json", "{}", 0o644)
-	return pub
+}
+
+// A release's operator half is its second tarball, checked as the first is and unpacked over it,
+// beside the first's files; one that is not the release's is not unpacked, and one that holds no
+// operator half says so.
+func TestAReleasesOperatorHalfIsItsSecondTarballUnpackedOverTheFirst(t *testing.T) {
+	share := "usr/share/spin-stack/"
+	pub := published(t, map[string]string{share + "machine.env": "version=v1\n"}, "")
+	publish(t, pub, OperatorTarball("v1"), map[string]string{share + "shirudo-operator/install": "#!/bin/sh\n"}, "")
+	calls := github(t, pub, "", "")
+	dir := t.TempDir()
+	if _, err := Fetch(context.Background(), pins(t), "v1", dir); err != nil {
+		t.Fatal(err)
+	}
+	operator, err := FetchOperator(context.Background(), pins(t), "v1", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operator != filepath.Join(dir, Name("v1"), share, "shirudo-operator") || read(t, filepath.Join(operator, "install")) != "#!/bin/sh\n" ||
+		read(t, filepath.Join(dir, Name("v1"), share, "machine.env")) != "version=v1\n" {
+		t.Errorf("FetchOperator = %s", operator)
+	}
+	name := OperatorTarball("v1")
+	if got := read(t, calls); !strings.Contains(got, "gh release download v1 -R spin-stack/machine -D "+dir+" -p "+name+" -p "+name+".sha256 -p "+name+".sigstore.json\n") ||
+		!strings.Contains(got, " verify-blob --bundle "+filepath.Join(dir, name)+".sigstore.json") {
+		t.Errorf("asked\n%s", got)
+	}
+
+	for _, tc := range []struct {
+		name, sum, says string
+		files           map[string]string
+	}{
+		{"a sha256 that differs", "0000", "its published sha256 says \"0000\"", map[string]string{share + "shirudo-operator/install": ""}},
+		{"no operator half in it", "", "release v1's " + name + " has no shirudo-operator/install", map[string]string{share + "README": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pub := t.TempDir()
+			publish(t, pub, name, tc.files, tc.sum)
+			github(t, pub, "", "")
+			dir := t.TempDir()
+			if _, err := FetchOperator(context.Background(), pins(t), "v1", dir); err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("FetchOperator: %v, want an error saying %q", err, tc.says)
+			}
+			if _, err := os.Stat(filepath.Join(dir, Name("v1"), share, "shirudo-operator")); err == nil {
+				t.Error("unpacked what did not pass")
+			}
+		})
+	}
 }
 
 // github puts on the PATH a gh that serves release v1 from pub - each asset asked for that is
