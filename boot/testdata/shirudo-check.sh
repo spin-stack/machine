@@ -9,14 +9,12 @@ echo "cmdline: $(cat /proc/cmdline)"
 ls -l /dev/tpm0 /dev/tpmrm0
 
 # Both halves of init, each to its end: the initrd's, which enrols the certificate and seals the
-# keyrings, and the root file system's, which adopts it. init --check-only passes its pre-flight
-# checks when init itself fails, so what decides is init's own word and status, never those.
-journalctl -b -u shirudo-initrd.service -u shirudo.service --no-pager -o short-monotonic
-for unit in shirudo-initrd.service shirudo.service; do
-	journalctl -b -u "$unit" --no-pager -o cat | grep -q '^init: complete' ||
-		{ echo "$unit did not complete init"; exit 1; }
-done
-test "$(systemctl show -P Result shirudo.service)" = success
+# keyrings, and the root file system's, which adopts it (shirudo-root.sh). init --check-only passes
+# its pre-flight checks when init itself fails, so what decides is init's own word, never those.
+journalctl -b -u shirudo-initrd.service --no-pager -o cat | grep -q '^init: complete' ||
+	{ echo "shirudo-initrd.service did not complete init"; exit 1; }
+sh /shirudo-root.sh
+journalctl -b -u shirudo-initrd.service -u shirudo.service -u shirudo-handover.service --no-pager -o short-monotonic
 
 # PCR 11 holds systemd's boot phases, enter-initrd and leave-initrd at least, measured before
 # shirudo's init in the initrd reads it: the machine asks a guest with a TPM for a measured OS on

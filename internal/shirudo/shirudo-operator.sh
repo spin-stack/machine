@@ -52,7 +52,13 @@ cd "$work/packages"
 shirudo bpm build "$work/kernel-obs" --version 1.0.0 --keys-dir "$keys"
 ls -l "$work/packages"
 
-for unit in shirudo.service shirudo-initrd.service; do
+# A shirudo that ships shirudo-handover.service skips shirudo.service once the initrd's init has
+# completed, and checks the handover in it after the boot (internal/shirudo).
+units="shirudo.service shirudo-initrd.service"
+if [ -e "$share/systemd/shirudo-handover.service.in" ]; then
+	units="$units shirudo-handover.service"
+fi
+for unit in $units; do
 	sed 's|@bindir@|/usr/bin|g' "$share/systemd/$unit.in" >"$work/$unit"
 done
 shirudo-gen-initrd --kver "$(uname -r)" --no-kernel \
