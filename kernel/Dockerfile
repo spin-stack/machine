@@ -558,7 +558,7 @@ RUN <<EOT
             raw_pci_read raw_pci_write pci_setup_device early_quirks btf_vmlinux_defer \
             enable_IO_APIC pci_bus_add_device vp_modern_probe cgroup_attach_task cgroup_can_fork \
             bpf_lsm_task_cgroup_attach bpf_lsm_tpm_command bpf_lsm_mm_read_access mm_access \
-            tpm_common_write; do
+            tpm_common_write tpm_transmit; do
         dis "$f" | grep -q "<$f>:" || { echo "ERROR: no function $f in vmlinux; the check that names it reads nothing"; failed=1; }
     done
 
@@ -711,6 +711,11 @@ RUN <<EOT
     # tpm2_auto_startup probes with TPM2_Startup. Both are static and inlined, so read in the source.
     ! grep -qF 'tpm2_do_selftest' drivers/char/tpm/tpm2-cmd.c && grep -qF '	rc = tpm2_startup(chip);' drivers/char/tpm/tpm2-cmd.c ||
         lost 0032 "tpm2_auto_startup self-tests the TPM"
+
+    # 0033: a command's first millisecond is polled 50-100 us apart, not 700-1000. tpm_try_transmit
+    # is static and inlined into tpm_transmit, which loads usleep_range's 50 just before the call.
+    dis tpm_transmit | grep -B3 '<usleep_range_state>' | grep -qE 'mov +\$0x32,%edi' ||
+        lost 0033 "tpm_transmit sleeps 700-1000 us between a command's first polls"
 
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"

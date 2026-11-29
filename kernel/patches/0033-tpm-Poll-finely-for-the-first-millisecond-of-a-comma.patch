@@ -1,0 +1,111 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Sun, 29 Nov 2026 10:30:00 -0300
+Subject: [PATCH] tpm: Poll finely for the first millisecond of a command
+
+tpm_try_transmit() reads the status once after send() and then sleeps
+tpm_msleep(TPM_TIMEOUT_POLL), usleep_range(700, 1000), between reads
+until the command completes. A command is never complete at the first
+read, so every command waits at least one sleep, and on an idle CPU
+the hrtimer fires at the end of the range: a millisecond per command,
+however soon the TPM answers.
+
+swtpm behind QEMU's tpm-crb answers most commands in about 0.1 ms. A
+guest that talks to it through /dev/tpmrm0 sends several commands for
+many of its own, the resource manager's ContextLoad, ContextSave and
+FlushContext around each, and a boot that seals and extends through it
+sent 306 to 551 commands. Traced in one such boot, 547 of its 551
+commands slept exactly once, for 1009 us at the median.
+
+Sleep usleep_range(50, 100) between reads for as long as one coarse
+sleep would have lasted, then fall back to it. A command that takes
+longer than a millisecond is found no later than before. tpm_crb's
+crb_wait_for_reg_32() already polls its registers at this interval,
+and tpm_tis' wait_for_tpm_stat() reads the same status 100-500 us
+apart.
+
+Measured in a nested KVM guest (Xeon 6975P-C, one vCPU, QEMU 11.2
+tpm-crb, swtpm and libtpms 0.10.2), against the same kernel without
+this patch, 2026-11-29: ContextSave took 0.59 ms instead of 1.39 at
+the median and FlushContext 0.47 instead of 1.28. The 549 commands of
+a boot that take under 20 ms took 744 ms instead of 1091, and the CPU
+idled 103 ms of that instead of 458 (5 boots each). The status was read
+about 340 more times a boot. The boot's first SSH login came 351 ms
+sooner at the median of 20 boots each, 95% interval [252, 504], and
+186 ms sooner [141, 238] with 306 commands a boot. A guest restored
+from a checkpoint logged in as soon as before.
+
+What it costs: a TPM that takes longer than a millisecond is read up
+to about twenty more times for each command, ten when the sleeps run
+to the end of their range. For a discrete TPM polled without an
+interrupt each read is a bus transaction, and some parts have failed
+when their status was read too often, as the Atmel TPM 1.2 that
+commit 79ca6f74dae0 ("tpm: fix Atmel TPM crash caused by too frequent
+queries") slows tpm_tis down for.
+
+Local patch for this machine. Not upstream. Commit 59f5a6b07f64
+("tpm: reduce poll sleep time in tpm_transmit()") took this sleep from
+5 ms to 1 ms in 2018, and its author kept it in milliseconds to balance
+short commands against long ones; the fine phase ends after a
+millisecond for that reason.
+
+Assisted-by: LLM
+---
+ drivers/char/tpm/tpm-interface.c | 14 +++++++++++++-
+ drivers/char/tpm/tpm.h           |  2 ++
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/char/tpm/tpm-interface.c b/drivers/char/tpm/tpm-interface.c
+index e0385b166..23edf055c 100644
+--- a/drivers/char/tpm/tpm-interface.c
++++ b/drivers/char/tpm/tpm-interface.c
+@@ -106,6 +106,7 @@ static ssize_t tpm_try_transmit(struct tpm_chip *chip, void *buf, size_t bufsiz)
+ 	ssize_t len = 0;
+ 	u32 count, ordinal;
+ 	unsigned long stop;
++	ktime_t fine_stop;
+ 
+ 	if (bufsiz < TPM_HEADER_SIZE)
+ 		return -EINVAL;
+@@ -167,6 +168,7 @@ static ssize_t tpm_try_transmit(struct tpm_chip *chip, void *buf, size_t bufsiz)
+ 		goto out_recv;
+ 
+ 	stop = jiffies + tpm_calc_ordinal_duration(chip, ordinal);
++	fine_stop = ktime_add_ms(ktime_get(), TPM_TIMEOUT_POLL);
+ 	do {
+ 		u8 status = tpm_chip_status(chip);
+ 		if (tpm_transmit_completed(status, chip))
+@@ -177,7 +179,17 @@ static ssize_t tpm_try_transmit(struct tpm_chip *chip, void *buf, size_t bufsiz)
+ 			return -ECANCELED;
+ 		}
+ 
+-		tpm_msleep(TPM_TIMEOUT_POLL);
++		/*
++		 * A TPM that answers in a fraction of a millisecond, as a
++		 * virtual one does, would wait out a whole sleep for each
++		 * command. Poll finely for as long as that sleep would have
++		 * lasted, then fall back to it.
++		 */
++		if (ktime_before(ktime_get(), fine_stop))
++			usleep_range(TPM_TIMEOUT_POLL_FINE_MIN,
++				     TPM_TIMEOUT_POLL_FINE_MAX);
++		else
++			tpm_msleep(TPM_TIMEOUT_POLL);
+ 		rmb();
+ 	} while (time_before(jiffies, stop));
+ 
+diff --git a/drivers/char/tpm/tpm.h b/drivers/char/tpm/tpm.h
+index fa554c5ad..d19c8e0b6 100644
+--- a/drivers/char/tpm/tpm.h
++++ b/drivers/char/tpm/tpm.h
+@@ -41,6 +41,8 @@ enum tpm_timeout {
+ 	TPM_TIMEOUT_RETRY = 100, /* msecs */
+ 	TPM_TIMEOUT_RANGE_US = 300,	/* usecs */
+ 	TPM_TIMEOUT_POLL = 1,	/* msecs */
++	TPM_TIMEOUT_POLL_FINE_MIN = 50,	/* usecs */
++	TPM_TIMEOUT_POLL_FINE_MAX = 100,	/* usecs */
+ 	TPM_TIMEOUT_USECS_MIN = 100,      /* usecs */
+ 	TPM_TIMEOUT_USECS_MAX = 500      /* usecs */
+ };
+-- 
+2.56.1
+
