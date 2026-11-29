@@ -83,7 +83,14 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   module, and so does its udev rule, which gave `/dev/tpm0` and `/dev/tpmrm0` to `tss`. The kernel
   binds the TPM before PID 1 runs, and the nodes stay root's in the root, as on a plain machine
   with a TPM, whose coldplug does not replay the tpm subsystem (docs/image.md, "udev").
-- systemd, journald, udevd and dracut's other modules, whose closure and costs #851 gives.
+- What shirudo's dracut module depends on, and no other of dracut's modules
+  (`shirudo-gen-initrd -- --modules shirudo`): systemd and its initrd units, journald, tmpfiles,
+  sysctl, udevd and its rules, and the phase measurement. `--no-hostonly` alone took every module
+  whose check passes in the guest: dracut's shell hooks (`dracut-cmdline` and five more units,
+  which udevd waited ~70 ms for), its root, fsck, virtiofs, NVDIMM, resume, LUN-mask and terminfo
+  modules, a shell and coreutils. What goes with them: dracut's `rd.*` options and its emergency
+  shell, which nobody reads on a VM's console, and the root's fsck in the initrd, which the plain
+  machine, whose kernel mounts the root, never ran either.
 
 The composition by component, before and after, is #851's.
 
