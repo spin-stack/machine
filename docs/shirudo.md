@@ -87,6 +87,33 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
 
 The composition by component, before and after, is #851's.
 
+## What a shirudo machine gives up
+
+**Docker runs no container.** dockerd and containerd start on their sockets, and `docker info`,
+`docker import` and the default bridge's setup work. Every container start then fails in runc:
+
+```
+docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error setting cgroup config for procHooks process: failed to call BPF_PROG_LOAD: bpf: permission denied
+```
+
+On cgroup v2, a container's device rules are a `BPF_PROG_TYPE_CGROUP_DEVICE` program that runc
+loads for each container. Once shirudo's init has run, a program load from userspace that is not a
+signed loader is refused and counted as `LoadNotLoader`. One `docker run` moved that counter by 4.
+`--privileged`, the default bridge and a `RUN` in `docker build` fail the same way, and the plain
+machine runs all four (measured 2026-11-29 on v20261127.03, Docker 29.10.1, runc 1.5.3;
+spin-stack/spin#1715). shirudo has no upatch attach kind for cgroup device programs (its
+interoperability page, "systemd's BPF-based settings"), so no signed upatch can load the program in
+runc's place. Rootless Docker would skip the program, but the image has no `newuidmap` and no
+user-mode network (`slirp4netns`, `pasta`). A shirudo workspace offers no Docker and says so
+(spin-stack/spin#1876).
+
+**systemd's BPF settings do not hold.** A unit with `DevicePolicy=strict` reads `/dev/zero`, and one
+with `IPAddressDeny=any` reaches 127.0.0.1. The plain machine refuses both (same run). shirudo's
+interoperability page lists the other settings.
+
+`boot:shirudo` asserts the container refusal, its counter and the unit's device policy, so it fails
+once a container starts or the policy holds.
+
 ## Size
 
 The operator tarball is 127 MB, measured 2026-11-26. It holds clang, `llvm-objcopy` and clang's

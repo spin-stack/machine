@@ -67,5 +67,25 @@ echo "AF_UNIX with the upatch: $allowed"
 test "$blocked" = "Operation not permitted"
 test "$allowed" = created
 
+# What a shirudo machine gives up (docs/shirudo.md), asserted so that the page stays true in either
+# direction. runc enforces a container's device rules with a cgroup device program, a BPF load that
+# is no signed loader: shirudo refuses it and counts it as LoadNotLoader, so dockerd starts and no
+# container does (spin-stack/spin#1715). systemd's DevicePolicy= is the same program, and does not hold.
+loads() { n=$($shirudo status | awk '$1 == "LoadNotLoader" { print $2 }'); echo "${n:-0}"; }
+echo "dockerd: $(docker info --format '{{.ServerVersion}}')"
+d=$(mktemp -d) && cp /usr/local/bin/task "$d/" && tar -C "$d" -c . | docker import - shirudo-check >/dev/null
+before=$(loads)
+if ran=$(docker run --rm --network none shirudo-check /task --version 2>&1); then
+	echo "docker ran a container, which docs/shirudo.md says a shirudo machine cannot: $ran"
+	exit 1
+fi
+after=$(loads)
+echo "docker run: $ran"
+echo "LoadNotLoader: $before before the container, $after after"
+case $ran in *"failed to call BPF_PROG_LOAD: bpf: permission denied"*) ;; *) echo "docker failed, but not at runc's device program"; exit 1 ;; esac
+test "$after" -gt "$before" || { echo "shirudo counted no refused load"; exit 1; }
+systemd-run --wait --pipe --quiet -p DevicePolicy=strict -p 'DeviceAllow=/dev/null rw' head -c1 /dev/zero >/dev/null ||
+	{ echo "a unit's DevicePolicy=strict held, which docs/shirudo.md says it does not"; exit 1; }
+
 trap - EXIT
 echo SHIRUDO_CHECK_OK

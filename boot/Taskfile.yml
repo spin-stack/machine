@@ -286,7 +286,8 @@ tasks:
       and dm-verity runtime images, two signed upatches and a systemd initrd around the shipped
       binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
       and in the root file system's unit the initrd's mark names, status is ok with the keyrings
-      sealed, and a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone; and such a
+      sealed, a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone, and Docker runs no
+      container and a unit's DevicePolicy= does not hold (docs/shirudo.md); and such a
       machine at spin's shape is ok at its first login over SSH (#848), and a checkpoint of it
       once its boot has finished, resumed onto an empty TPM state, is the same guest, logs in
       over SSH and stays ok and sealed (#809) (shirudo_test.go). Needs a release tree with
