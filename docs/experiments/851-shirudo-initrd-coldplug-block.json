@@ -1,0 +1,17 @@
+{
+  "decision": "carried",
+  "order": 585,
+  "change": "shirudo's initrd replays the block devices alone at its coldplug, an operator's drop-in for systemd-udev-trigger.service in place of `--type=all`: sysroot.mount waits only for the root's device unit, and the root's own coldplug replays its subsystems after the switch (#851)",
+  "where": "internal/shirudo/shirudo-operator.sh",
+  "result": "the shirudo machine's first login −53.5 [−63.8, −37.8], p50/p95 1081/1112 to 1027/1053, against the initrd from shirudo's dracut module alone (lab 46288783448, 20 a side); udevd to sysroot.mount 54.8 to 12.2 ms and the initrd's PID 1 to udevd 107.8 to 87.0 (ledger, lab 46288791493, 5 a side). The restored login −1.4 [−5.3, +3.7] evicted and −0.9 [−32.8, +20.1] cached, within noise (lab 46288799007)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 46288783448, 46288791493, 46288799007",
+  "issues": [
+    851
+  ],
+  "runs": [
+    46288783448,
+    46288791493,
+    46288799007
+  ]
+}
