@@ -199,6 +199,55 @@ the flag it checks is set only after the sleep. sshd logs both at `LogLevel DEBU
 44980029214). On a cold boot the vCPU still has boot work to run while sshd sleeps. ("Open
 experiments", #457.)
 
+### The shirudo machine's initrd
+
+*The budget entry, written before the runs (#851).* The shirudo machine boots a systemd initrd
+that dracut builds in the operator's guest (docs/shirudo.md, "The initrd"). On today's machine
+(v20261127.03's parts, main's kernel with 0033, QEMU with 0012, shirudo 88f9888), spin's shape at
+512 MiB, its phases are cut at exec and exit events of the ledger's scheduler trace, p50 of 5 (lab
+46286708452):
+
+| Phase | p50 | What runs |
+|---|---|---|
+| The kernel's clock to the initrd's PID 1 | 196.2 | a kworker's 112.8 ms of CPU unpacking 76.2 MB of cpio from 26.7 MB of zstd; the plain machine has no such kworker |
+| The initrd's PID 1 to udevd's exec | 133.9 | generators, dracut's `dracut-cmdline` hooks (~70 ms of shell forks, which udevd waits for; bootchart, lab 46286668841), journald, `enter-initrd`, tmpfiles |
+| udevd to `sysroot.mount` | 95.0 | the coldplug of every device, the root's device unit, the root's fsck |
+| `sysroot.mount` to shirudo's exec | 15.3 | the remount read-write |
+| shirudo's exit to the root's PID 1 | 47.5 | the initrd's cleanup, `leave-initrd`, the switch |
+| shirudo's init | 430.6 | not this entry's |
+
+The ceiling is ~405 ms of the first login's 1222: the unpack's ~113 and the initrd's systemd
+outside shirudo, 292. Each change is decided by ssh-first against the one before it, 20 a side
+interleaved, with restore-first no worse, and the ledger shows the phase it moved. Prior art:
+
+- Fedora split libtss2-fapi out of tpm2-tss in 2023 because FAPI's libcurl went into every
+  initrd that took tpm2-tss for systemd, which does not use FAPI
+  ([bugzilla 2252535](https://bugzilla.redhat.com/show_bug.cgi?id=2252535)). Ubuntu's dracut
+  `tpm2-tss` module needs the `tpm2` binary, which systemd does not pull in
+  ([Launchpad 2069290](https://bugs.launchpad.net/bugs/2069290)). Neither measured a boot.
+- shirudo's own test VM builds its initrd from an explicit `--modules` list (its
+  `testing/vm/run.sh`). Fedora's dracut host-only mode shrank an initrd from 23 to 5.5 MB in 2013
+  and its testers saw no clear boot-time gain
+  ([Features/DracutHostOnly](https://www.fedoraproject.org/wiki/Features/DracutHostOnly)).
+- Decompression is most of `populate_rootfs`'s time, for a 6 MB lz4 initrd on ppc and a 26 MB xz
+  one on a laptop, with no absolute numbers
+  ([LKML, 2021-03-09](https://lkml.iu.edu/2103.1/02781.html)). The kernel's own help puts zstd's
+  decompression near LZO's and below LZ4's (`usr/Kconfig`).
+- Nothing found measured an initrd's units or its coldplug in a VM (searched: dracut's and
+  systemd's trackers, Fedora's and Ubuntu's lists, LKML).
+
+*Measured* (bench, spin's shape at 512 MiB, today's machine as above, each change a shirudo commit
+of `exp/851-initrd-slim` that does inside `shirudo-gen-initrd` what the machine does from outside,
+20 a side interleaved, lab 46288783448; the ledger, 5 a side, lab 46288791493):
+
+- **No tpm2-tools in the operator's guest.** dracut's `tpm2-tss` module stays out, and with it
+  tpm2-tools, libtss2-fapi and the libcurl, GnuTLS, Kerberos and LDAP they link: 40 files, 16.5 MB
+  unpacked, 5.9 MB compressed. shirudo's dracut module brings the libraries `systemd-pcrextend`
+  loads instead (spin-stack/shirudo c1118d6f), and PCR 11 after the boot is the value an initrd
+  with tpm2-tools leaves (laptop, one boot each). The first login −38.2 [−50.3, −23.4], p50/p95
+  1195/1229 to 1157/1185; the kernel's clock to the initrd's PID 1 193.6 to 168.7 ms; QEMU's
+  anonymous RSS at the second login −22.6 MiB. Carried.
+
 ### A machine with a TPM
 
 spin gives a workspace that runs shirudo a TPM (`machine.Spec.TPM`, #719): swtpm beside QEMU,

@@ -638,8 +638,9 @@ explains it.
   in all. `tpm-udev` makes the `tss` user at build time, gives `/dev/tpm*` to it with a udev rule
   and a tmpfiles rule, and enables `tpm-udev.path`, which is `ConditionVirtualization=container`
   and never starts in a VM. TPM2 alone, these packages and libsystemd-shared built with TPM2, moved
-  the cold first login −1.0 [−7.2, +7.6] (lab 45837372412). tpm2-tools stays out: dracut's
-  `tpm2-tss` module wants it, and a guest that builds an initrd installs both.
+  the cold first login −1.0 [−7.2, +7.6] (lab 45837372412). tpm2-tools stays out, and a guest that builds
+  shirudo's initrd no longer installs it: shirudo's dracut module asks for the libraries
+  `systemd-pcrextend` loads (docs/shirudo.md, "The initrd").
 - **GNU coreutils**: mkosi installs the essential set, uutils' included, before the list, so the
   list swaps them with apt's trailing `-` (remove). `rust-coreutils` is named too, since the
   essential set installed it as asked for and autoremove would leave it.

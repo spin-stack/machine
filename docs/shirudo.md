@@ -20,7 +20,7 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
 | `libexec/shirudo/llvm/` | LLVM's own clang and `llvm-objcopy` (`llvm-strip`) of the release `guest/shirudo` is compiled with (versions.yaml, `llvm`), stripped, and clang's headers |
 | `libexec/shirudo/gen-image/`, `libexec/shirudo/gen-initrd/` | shirudo's `shirudo-gen-image`, `-verity`, `-runtime` and `-initrd`, and its dracut module |
 | `share/shirudo/` | the BPF headers, the `vmlinux.h` of the release's kernel, the systemd units (`*.in`) and shirudo's `upatches/`, `kernel-obs` among them |
-| `debs/` | the Ubuntu packages the guest's image lacks for this, as a flat apt repository: dracut, tpm2-tools, cryptsetup's `veritysetup`, binutils' `readelf`, `zstd`, `cpio`, and python3 for `kernel-obs`'s generator |
+| `debs/` | the Ubuntu packages the guest's image lacks for this, as a flat apt repository: dracut, cryptsetup's `veritysetup`, binutils' `readelf`, `zstd`, `cpio`, and python3 for `kernel-obs`'s generator. Not tpm2-tools ("The initrd") |
 | `licenses.txt` | the licences of what `shirudo-build` links, and LLVM's. Each package's own is inside its `.deb` |
 
 The layout is shirudo's own `make install-operator` layout under `/usr/local`. That is where
@@ -60,6 +60,32 @@ runs `shirudo init` before `sysinit.target`. `shirudo-handover.service`, which s
 `/run/shirudo/initrd-complete`, and `shirudo.service` is then skipped (#851). A root without the
 second unit would check no handover. `boot:shirudo` fails unless the unit the mark names ran init
 to its end and the other did not run.
+
+## The initrd
+
+`shirudo-gen-initrd` builds it with dracut in the operator's guest, from the guest's own systemd
+and udev, around `guest/shirudo`. qboot measures it into PCR 9, and `shirudo init` binds the
+register from it, so what it holds and every unit it runs before `shirudo-initrd.service` completes
+are in shirudo's trusted computing base (shirudo's threat model, "Trust boundaries"). It holds:
+
+- shirudo's dracut module: the binary, 14.3 MB and static (OpenSSL, libcurl, tpm2-tss, LuaJIT,
+  libbpf and its two BPF objects), the certificate, the bootstrap settings and
+  `shirudo-initrd.service`.
+- `systemd-pcrextend` and `systemd-pcrphase-initrd.service`, which extend PCR 11 with
+  `enter-initrd` before init and `leave-initrd` after it, and what `systemd-pcrextend` loads with
+  `dlopen()`: tpm2-tss's esys, mu, rc, sys and tcti-device, and libcrypto. shirudo's dracut module
+  asks dracut for them (spin-stack/shirudo c1118d6f), and `shirudo-gen-initrd --check` refuses an
+  initrd without them: the unit runs `systemd-pcrextend --graceful`, which without them measures
+  nothing and exits 0. dracut's own `tpm2-tss` module would bring them only where tpm2-tools is
+  installed, and with them tpm2-tools and libtss2-fapi, whose libcurl brings GnuTLS, Kerberos,
+  LDAP and libssh2: 16.5 MB unpacked, 5.9 MB compressed, that nothing in the initrd runs. So the
+  operator's guest has no tpm2-tools (#851). `tpm2.target` and the TPM generator go with that
+  module, and so does its udev rule, which gave `/dev/tpm0` and `/dev/tpmrm0` to `tss`. The kernel
+  binds the TPM before PID 1 runs, and the nodes stay root's in the root, as on a plain machine
+  with a TPM, whose coldplug does not replay the tpm subsystem (docs/image.md, "udev").
+- systemd, journald, udevd and dracut's other modules, whose closure and costs #851 gives.
+
+The composition by component, before and after, is #851's.
 
 ## Size
 
