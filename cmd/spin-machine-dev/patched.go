@@ -111,8 +111,8 @@ it did not read is not a clean one.`,
 		Short: "Build QEMU's patched tree under ASan and UBSan, as a QEMU a lab tree takes, and print its environment",
 		Long: `Build QEMU from <out>/patched/qemu/src, which tree made, with the release's configuration (qemu/Dockerfile's
 QEMU_FLAGS, less what the sanitizers cannot take) under AddressSanitizer and UndefinedBehaviorSanitizer,
-into <out>/patched/qemu/sanitized: bin/qemu-system-x86_64, and in qemu/ the firmware of <out>/qemu,
-which fetch qemu puts there. A lab build, dynamically linked against this host's libraries; nothing
+into <out>/patched/qemu/sanitized: bin/qemu-system-x86_64 beside <out>/bin's swtpm and passt, and
+in qemu/ the firmware of <out>/qemu, all of which fetch qemu puts there. A lab build, dynamically linked against this host's libraries; nothing
 ships it (sanitize.yml, #653).
 
 Prints, a line each, SPIN_SANITIZED (the directory, for lab tree's --qemu) and the ASAN_OPTIONS and
@@ -124,7 +124,7 @@ emptied here: lines a workflow appends to GITHUB_ENV. reports reads them.`,
 			if err != nil {
 				return err
 			}
-			laid, err := patched.Sanitized(c.Context(), w.root, dir, filepath.Join(w.out, "qemu"), c.ErrOrStderr())
+			laid, err := patched.Sanitized(c.Context(), w.root, dir, w.out, c.ErrOrStderr())
 			if err != nil {
 				return couldNot(err)
 			}
