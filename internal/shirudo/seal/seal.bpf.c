@@ -153,9 +153,14 @@ int spin_seal_uplink(struct __sk_buff *ctx)
 	if (want == tos)
 		return TCX_PASS;
 
-	old = *(__u16 *)ip;
+	/*
+	 * The header's first 16-bit word is the version/IHL byte over the TOS. Built from the bytes,
+	 * not loaded through a __u16 pointer: the compiler may take that load to be untouched by the
+	 * byte store between, and it did, so the checksum went out unchanged.
+	 */
+	old = bpf_htons((__u16)(*(__u8 *)ip) << 8 | tos);
+	new = bpf_htons((__u16)(*(__u8 *)ip) << 8 | want);
 	ip->tos = want;
-	new = *(__u16 *)ip;
 	if (bpf_l3_csum_replace(ctx, ETH_HLEN + offsetof(struct iphdr, check), old, new, 2))
 		return TCX_DROP;
 	return TCX_PASS;

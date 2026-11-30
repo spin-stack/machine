@@ -33,7 +33,11 @@ capture() {
 			next unless unpack("n", substr($f, 12, 2)) == 0x0800;
 			my $ihl = (ord(substr($f, 14, 1)) & 15) * 4;
 			next unless ord(substr($f, 23, 1)) == 17 && inet_ntoa(substr($f, 30, 4)) eq $ARGV[0];
-			printf "%d 0x%02x\n", unpack("n", substr($f, 14 + $ihl + 2, 2)), ord(substr($f, 15, 1));
+			my $sum = 0;
+			$sum += $_ for unpack("n*", substr($f, 14, $ihl));
+			$sum = ($sum & 0xffff) + ($sum >> 16) while $sum >> 16;
+			printf "%d 0x%02x %s\n", unpack("n", substr($f, 14 + $ihl + 2, 2)), ord(substr($f, 15, 1)),
+				$sum == 0xffff ? "checksum-ok" : "checksum-bad";
 		}' "$dst" "$seen.ready" >>"$seen" &
 	capture=$!
 	until grep -q capturing "$seen.ready"; do sleep 0.1; done
@@ -49,18 +53,18 @@ send() {
 		socket(my $s, AF_INET, SOCK_DGRAM, 0) or die "socket: $!";
 		setsockopt($s, IPPROTO_IP, IP_TOS, pack("i", oct($ARGV[1]))) or die "IP_TOS: $!" if $ARGV[1] ne "-";
 		send($s, "seal", 0, sockaddr_in($ARGV[0], inet_aton($ARGV[2]))) or die "send: $!";
-	' "$port" "$tos" "$dst"
+	' "$port" "$tos" "$dst" || { echo "the datagram to $port was not sent: a drop is a failure"; exit 1; }
 }
 agent="setpriv --reuid 61000 --regid 61000 --clear-groups"
 # wire PORT TOS: the datagram to PORT left eth0 with TOS, said either way.
 wire() {
 	for _ in $(seq 30); do
-		got=$(awk -v p="$1" '$1 == p { print $2; exit }' "$seen")
+		got=$(awk -v p="$1" '$1 == p { print $2, $3; exit }' "$seen")
 		[ -n "$got" ] && break
 		sleep 0.1
 	done
 	echo "port $1: wanted TOS $2, the wire says ${got:-nothing}"
-	test "$got" = "$2"
+	test "$got" = "$2 checksum-ok"
 }
 refused() {
 	if said=$("$@" 2>&1); then
@@ -135,7 +139,8 @@ $agent --inh-caps +net_raw --ambient-caps +net_raw perl -MSocket -e '
 	socket(my $s, 17, SOCK_RAW, 0) or die "packet socket: $!";
 	my $frame = ("\xff" x 6) . ("\x02" x 6) . pack("n", 0x0800) . $ip . $udp;
 	send($s, $frame, 0, pack("S n i S C C a8", 17, 0x0806, $if, 1, 0, 6, "\xff" x 6)) or die "send: $!";
-' 2701 "$dst" && wire 2701 0x54
+' 2701 "$dst" || { echo "the agent's frame was not sent: a drop is a failure"; exit 1; }
+wire 2701 0x54
 echo "No transport sends an agent's bytes from a socket the kernel made: none is in the kernel."
 for fam in "AF_INET SOCK_STREAM 262 MPTCP" "21 SOCK_SEQPACKET 0 RDS" "43 SOCK_STREAM 0 SMC" "33 SOCK_DGRAM 2 RXRPC" "30 SOCK_RDM 0 TIPC" "41 SOCK_DGRAM 0 KCM"; do
 	set -- $fam
@@ -228,9 +233,13 @@ refused sh -c "echo 1 >/sys/bus/pci/rescan"
 refused sh -c "echo virtio-pci >/sys/bus/pci/devices/$pci/driver_override"
 cat /sys/class/net/eth0/ifindex
 
-$shirudo upatch map spin-seal seal_refused
+# Each refusal above is the seal's, not another policy's: its counters, by enum seal_refusal (tc,
+# qdisc bypass, AF_XDP, socket chown, device rebind), are the attempts this check made.
+counts=$($shirudo upatch map spin-seal seal_refused | awk '/-> / { printf "%s ", $2 }')
+echo "seal_refused: $counts"
+test "$counts" = "6 1 1 1 4 "
 
-echo "The uplink moved to another namespace keeps its program."
+echo "The uplink moved to another namespace keeps its program, with no reconcile."
 probe() {
 	where=$1
 	shift
@@ -238,12 +247,10 @@ probe() {
 		socket(my $s, AF_INET, SOCK_DGRAM, 0) or die "socket: $!";
 		setsockopt($s, IPPROTO_IP, IP_TOS, pack("i", 0x54)) or die "IP_TOS: $!";
 		send($s, "seal", 0, sockaddr_in($ARGV[0], inet_aton($ARGV[1]))) or die "send: $!";
-	' "$where" "$dst" || true
+	' "$where" "$dst" || { echo "the datagram to $where was not sent: a drop is a failure"; exit 1; }
 }
 ip netns add sealup
 ip link set eth0 netns sealup
-$shirudo upatch reconcile >/dev/null 2>&1 || true
-$shirudo status | grep -i covered || true
 ip -n sealup link set eth0 up
 ip -n sealup addr add 10.0.2.15/24 dev eth0
 ip -n sealup route add default via 10.0.2.2
