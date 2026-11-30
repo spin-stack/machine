@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 )
 
 // Goal is the first login a cold boot and a restore are measured against (AGENTS.md, "The goal").
@@ -40,6 +41,9 @@ func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, log
 	for _, t := range trees {
 		l.Releases = append(l.Releases, t.Name())
 	}
+	// unmade is why a tree's shirudo machine could not be made, so that no later probe makes it
+	// again: one cut short leaves a tree that would make it again, for up to a quarter of an hour.
+	unmade := map[*Tree]string{}
 	for _, name := range ladderProbes {
 		p := Probes[name]
 		opts, err := settle(p, nil)
@@ -48,11 +52,17 @@ func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, log
 		}
 		var can []*Tree
 		for _, t := range trees {
+			why := ""
 			if err := CanRun(p, opts, t); err != nil {
+				why = err.Error()
+			} else if bootsShirudo(p.Needs(opts), opts) {
+				why = l.makeShirudo(ctx, t, unmade, scratch, log)
+			}
+			if why != "" {
 				if l.Cannot[name] == nil {
 					l.Cannot[name] = map[string]string{}
 				}
-				l.Cannot[name][t.Name()] = err.Error()
+				l.Cannot[name][t.Name()] = why
 				continue
 			}
 			can = append(can, t)
@@ -68,6 +78,24 @@ func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, log
 		l.Results = append(l.Results, r)
 	}
 	return l, nil
+}
+
+// makeShirudo makes t's shirudo machine before an experiment boots it, and is why it could not, as
+// a cell says it: the refusal's first line, with the whole of it, the guest's console, in log once.
+// A release whose machine cannot be made is a cell, as one whose spin-machine lacks a flag is, and
+// never a ladder lost with it (#882).
+func (l *Ladder) makeShirudo(ctx context.Context, t *Tree, unmade map[*Tree]string, scratch string, log io.Writer) string {
+	if why, ok := unmade[t]; ok {
+		return why
+	}
+	err := t.makeShirudo(ctx, scratch, log)
+	if err == nil {
+		return ""
+	}
+	_, _ = fmt.Fprintf(log, "ladder: %s's shirudo machine could not be made: %v\n", t.Name(), err)
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	unmade[t] = "its shirudo machine could not be made: " + first
+	return unmade[t]
 }
 
 // FloorSuffix names the no-systemd floor's tree after the release it is made of: the release with no
