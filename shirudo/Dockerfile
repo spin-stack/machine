@@ -54,8 +54,21 @@ RUN apt-get install -y --no-install-recommends curl zstd && \
     tar -I 'zstd -d --long=31' -xf llvm.tar.zst -C /opt/llvm --strip-components=1 --wildcards \
         '*/bin/clang' '*/bin/clang-[0-9]*' '*/bin/llvm-strip' '*/bin/llvm-objcopy' '*/bin/llvm-symbolizer' '*/lib/clang/*'
 
-FROM ubuntu AS build
+FROM ubuntu AS source
 ARG SHIRUDO_SOURCE
+ARG SHIRUDO_COMMIT
+ARG LLVM_VERSION
+RUN apt-get install -y --no-install-recommends curl git
+WORKDIR /src/shirudo
+RUN git init -q . && git fetch -q --depth 1 "${SHIRUDO_SOURCE}" "${SHIRUDO_COMMIT}" && git checkout -q FETCH_HEAD && \
+    test "$(git rev-parse HEAD)" = "${SHIRUDO_COMMIT}"
+RUN grep -qx "LLVM=${LLVM_VERSION%%.*}" .github/scripts/install-clang.sh || \
+      { echo "shirudo ${SHIRUDO_COMMIT} does not build with LLVM ${LLVM_VERSION}, which versions.yaml pins:"; grep '^LLVM=' .github/scripts/install-clang.sh; exit 1; }
+
+# The packages shirudo lists come in by their list's content, not by the commit: a pin that leaves
+# testing/container/packages as it was installs nothing again. snapshot.ubuntu.com answers a
+# runner's burst of fetches with 503s (#888), which apt rides out only with retries.
+FROM ubuntu AS build
 ARG SHIRUDO_COMMIT
 ARG OPENSSL_VERSION
 ARG OPENSSL_SHA256
@@ -66,13 +79,11 @@ ARG TPM2_TSS_VERSION
 ARG TPM2_TSS_COMMIT
 ARG LLVM_VERSION
 RUN apt-get install -y --no-install-recommends curl git
-WORKDIR /src/shirudo
-RUN git init -q . && git fetch -q --depth 1 "${SHIRUDO_SOURCE}" "${SHIRUDO_COMMIT}" && git checkout -q FETCH_HEAD && \
-    test "$(git rev-parse HEAD)" = "${SHIRUDO_COMMIT}"
-RUN grep -qx "LLVM=${LLVM_VERSION%%.*}" .github/scripts/install-clang.sh || \
-      { echo "shirudo ${SHIRUDO_COMMIT} does not build with LLVM ${LLVM_VERSION}, which versions.yaml pins:"; grep '^LLVM=' .github/scripts/install-clang.sh; exit 1; }
-RUN apt-get install -y --no-install-recommends $(cat testing/container/packages) && \
+COPY --from=source /src/shirudo/testing/container/packages /tmp/shirudo-packages
+RUN apt-get -o Acquire::Retries=10 install -y --no-install-recommends $(cat /tmp/shirudo-packages) && \
     rm -rf /var/lib/apt/lists/*
+COPY --from=source /src/shirudo /src/shirudo
+WORKDIR /src/shirudo
 COPY --from=llvm /opt/llvm /opt/llvm
 RUN for tool in clang llvm-strip llvm-objcopy llvm-symbolizer; do ln -sf "/opt/llvm/bin/$tool" "/usr/bin/$tool"; done && \
     test "$(clang -dumpversion)" = "${LLVM_VERSION}"
