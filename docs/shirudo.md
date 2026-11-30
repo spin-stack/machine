@@ -11,6 +11,13 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
   record of what an installation's control plane may sign: each object's upatch name, its path under
   `usr/share/spin-stack` and its sha256, written by `spin-machine-dev release` from the files it packs
   (spin-stack/spin#2043). See "The objects".
+- **The signing subset**, `usr/share/spin-stack/shirudo/libexec/` in the main tarball:
+  `shirudo-build`, and `gen-image/` beside it with `shirudo-gen-image`, `shirudo-gen-runtime`,
+  `shirudo-gen-verity`, `common.sh` and the `runtime-service*.conf.in` they read, copied from the
+  operator half. It is the layout `shirudo-build` looks for its gen tools in, regular files only
+  because spin's install drops links, and no clang: an installation's control plane signs the
+  objects and makes the config and runtime images with it, and compiles nothing. `readelf`,
+  `llvm-strip`, `veritysetup` and `mkfs.ext4` come from the control plane's image (spin-stack/ami#257).
 - **The operator half**, `usr/share/spin-stack/shirudo-operator/` in the second tarball,
   `spin-machine-VERSION-linux-x86_64.shirudo-operator.tar.gz`. It makes what a shirudo machine boots
   with around the guest half: the operator's key, the signed config image, the dm-verity runtime
@@ -177,7 +184,8 @@ a socket the kernel made, and finds none.
 The operator tarball is 127 MB, measured 2026-11-26. It holds clang, `llvm-objcopy` and clang's
 headers (93 MB), `debs/` (28 MB), `shirudo-build` (4.8 MB) and `share/` (1.6 MB). The objects add
 about 285 KB to the main tarball, nearly all of it `spin-seal.o` (746 KB before compression, its BTF
-and DWARF), measured 2026-11-30.
+and DWARF), and the signing subset about 4.8 MB, nearly all of it `shirudo-build` (12.4 MB before
+compression): about 5.1 MB on v20261130.02's 367 MB, measured 2026-11-30.
 
 ## Checked
 

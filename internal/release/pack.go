@@ -215,6 +215,30 @@ func shipped(o Options, top, share string) ([]file, error) {
 	for _, p := range objects {
 		files = append(files, file{p, at(build.ShirudoObjects + "/" + filepath.Base(p)), "the shirudo object " + filepath.Base(p), 0o644})
 	}
+	// shirudo's signing subset (build.ShirudoSigning): shirudo-build, and every file the operator
+	// half's gen-image holds, each a regular file because spin's install drops links. No clang: the
+	// control plane signs the objects above and compiles nothing.
+	op := fromOut(build.ShirudoOperator)
+	files = append(files, file{filepath.Join(op, build.ShirudoBuild), at(build.ShirudoSigning + "/shirudo-build"), "shirudo-build", 0o755})
+	gen := filepath.Join(op, build.ShirudoGenImage)
+	entries, err := os.ReadDir(gen)
+	if err != nil {
+		return nil, fmt.Errorf("missing shirudo's gen-image tools (spin-machine-dev build shirudo makes them): %w", err)
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", gen, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular file, and spin's install places only those", filepath.Join(gen, e.Name()))
+		}
+		mode := os.FileMode(0o644)
+		if info.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+		files = append(files, file{filepath.Join(gen, e.Name()), at(build.ShirudoSigning + "/gen-image/" + e.Name()), "shirudo's " + e.Name(), mode})
+	}
 	// mkfs.ext4 and the configuration it reads together: what an ext4 is made with is what both
 	// default to. debugfs, e2fsck and dumpe2fs from the same build: the probes edit a copy of the
 	// base image with this debugfs, because an older one refuses features it does not know.
@@ -579,6 +603,7 @@ func BOM(o Options, share string) (*cdx.BOM, error) {
 	}
 	each = append(each,
 		struct{ path, version string }{build.ShirudoBinary, shirudo.Pin},
+		struct{ path, version string }{build.ShirudoSigning + "/shirudo-build", shirudo.Pin},
 		struct{ path, version string }{"qemu/qboot.bin", qboot.Pin},
 		struct{ path, version string }{"kernel/vmlinux", version("kernel")},
 		struct{ path, version string }{"image/rootfs.qcow2", o.Version},
