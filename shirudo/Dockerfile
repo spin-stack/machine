@@ -54,21 +54,26 @@ RUN apt-get install -y --no-install-recommends curl zstd && \
     tar -I 'zstd -d --long=31' -xf llvm.tar.zst -C /opt/llvm --strip-components=1 --wildcards \
         '*/bin/clang' '*/bin/clang-[0-9]*' '*/bin/llvm-strip' '*/bin/llvm-objcopy' '*/bin/llvm-symbolizer' '*/lib/clang/*'
 
+# Every ARG a stage declares is in the environment of each RUN after it, so in each RUN's cache key:
+# the installs come before the ARGs, or a new pin would install every package again. The packages
+# shirudo lists come in by their list's content, not by its commit. snapshot.ubuntu.com answers a
+# runner's burst of fetches with 503s (#888), which apt rides out only with retries.
 FROM ubuntu AS source
+RUN apt-get -o Acquire::Retries=10 install -y --no-install-recommends curl git
 ARG SHIRUDO_SOURCE
 ARG SHIRUDO_COMMIT
 ARG LLVM_VERSION
-RUN apt-get install -y --no-install-recommends curl git
 WORKDIR /src/shirudo
 RUN git init -q . && git fetch -q --depth 1 "${SHIRUDO_SOURCE}" "${SHIRUDO_COMMIT}" && git checkout -q FETCH_HEAD && \
     test "$(git rev-parse HEAD)" = "${SHIRUDO_COMMIT}"
 RUN grep -qx "LLVM=${LLVM_VERSION%%.*}" .github/scripts/install-clang.sh || \
       { echo "shirudo ${SHIRUDO_COMMIT} does not build with LLVM ${LLVM_VERSION}, which versions.yaml pins:"; grep '^LLVM=' .github/scripts/install-clang.sh; exit 1; }
 
-# The packages shirudo lists come in by their list's content, not by the commit: a pin that leaves
-# testing/container/packages as it was installs nothing again. snapshot.ubuntu.com answers a
-# runner's burst of fetches with 503s (#888), which apt rides out only with retries.
 FROM ubuntu AS build
+RUN apt-get -o Acquire::Retries=10 install -y --no-install-recommends curl git
+COPY --from=source /src/shirudo/testing/container/packages /tmp/shirudo-packages
+RUN apt-get -o Acquire::Retries=10 install -y --no-install-recommends $(cat /tmp/shirudo-packages) && \
+    rm -rf /var/lib/apt/lists/*
 ARG SHIRUDO_COMMIT
 ARG OPENSSL_VERSION
 ARG OPENSSL_SHA256
@@ -78,10 +83,6 @@ ARG TPM2_TSS_SOURCE
 ARG TPM2_TSS_VERSION
 ARG TPM2_TSS_COMMIT
 ARG LLVM_VERSION
-RUN apt-get install -y --no-install-recommends curl git
-COPY --from=source /src/shirudo/testing/container/packages /tmp/shirudo-packages
-RUN apt-get -o Acquire::Retries=10 install -y --no-install-recommends $(cat /tmp/shirudo-packages) && \
-    rm -rf /var/lib/apt/lists/*
 COPY --from=source /src/shirudo /src/shirudo
 WORKDIR /src/shirudo
 COPY --from=llvm /opt/llvm /opt/llvm
