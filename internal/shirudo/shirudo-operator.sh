@@ -25,13 +25,6 @@ df -h / "$op"
 "$release/shirudo-operator/install"
 command -v shirudo shirudo-build shirudo-gen-image shirudo-gen-runtime shirudo-gen-initrd llvm-strip
 
-# This guest runs at confidentiality, which withholds bpf_probe_read_kernel() from shirudo's
-# programs (#734): the pre-flight names the lockdown level, and fails, before an init would.
-echo "lockdown: $(cat /sys/kernel/security/lockdown)"
-preflight=$(shirudo init --check-only 2>&1) || true
-echo "$preflight"
-echo "$preflight" | grep -Eq '^[[:space:]]+FAIL[[:space:]]+kernel_lockdown: lockdown is at confidentiality'
-
 keys=$work/keys
 chmod 0700 "$keys"
 shirudo genkey --keys-dir="$keys"
@@ -63,6 +56,16 @@ shirudo-gen-runtime --binary "$release/guest/shirudo" --bootstrap-conf "$work/ru
 	--unit-output "$work/runtime-service.conf"
 printf 'runtime.image = /var/lib/shirudo/images/runtime\nruntime.root_hash = %s\n' \
 	"$(cat runtime.roothash)" >"$work/uki-bootstrap.conf"
+
+# This guest runs at confidentiality, which withholds bpf_probe_read_kernel() from shirudo's
+# programs (#734): the pre-flight names the lockdown level, and fails, before an init would.
+# init reads the runtime image's settings from /etc/shirudo/shirudo.conf before its checks.
+echo "lockdown: $(cat /sys/kernel/security/lockdown)"
+install -D -m 0644 "$work/uki-bootstrap.conf" /etc/shirudo/shirudo.conf
+preflight=$(shirudo init --check-only 2>&1) || true
+rm /etc/shirudo/shirudo.conf
+echo "$preflight"
+echo "$preflight" | grep -Eq '^[[:space:]]+FAIL[[:space:]]+kernel_lockdown: lockdown is at confidentiality'
 
 share=/usr/local/share/shirudo
 shirudo build "$share/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" \
