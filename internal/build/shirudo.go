@@ -272,6 +272,17 @@ func compileObjects(o Options) error {
 // key. An installation's control plane signs these and compiles nothing (spin-stack/spin#2043).
 const ShirudoObjects = "shirudo/objects"
 
+// ShirudoSigning is where the release's main tarball carries shirudo's signing subset, under
+// usr/share/spin-stack: shirudo-build, and gen-image/ beside it with shirudo-gen-image,
+// shirudo-gen-runtime and shirudo-gen-verity and what they source, as shirudo-build looks for them
+// beside itself. With it, an installation's control plane signs ShirudoObjects and makes the config
+// and runtime images from the main tarball alone, without the operator half's clang (#886).
+const ShirudoSigning = "shirudo/libexec"
+
+// ShirudoGenImage is the operator half's gen-image directory, under ShirudoOperator, which the
+// signing subset carries whole.
+const ShirudoGenImage = "libexec/shirudo/gen-image"
+
 // A shirudoObject is one object an installation signs: the upatch name it is signed under, and the
 // C file it is compiled from.
 type shirudoObject struct{ name, source string }
@@ -409,6 +420,8 @@ func VerifyShirudo(o Options) error {
 		filepath.Join(ShirudoOperator, "install"), filepath.Join(ShirudoOperator, "licenses.txt"),
 		filepath.Join(ShirudoOperator, "debs", "Packages"), filepath.Join(ShirudoOperator, "debs", "wanted"),
 		filepath.Join(ShirudoOperator, "libexec/shirudo/gen-initrd/shirudo-gen-initrd"),
+		filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-image"), filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-runtime"),
+		filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-verity"), filepath.Join(ShirudoOperator, ShirudoGenImage, "common.sh"),
 		filepath.Join(ShirudoOperator, "share/shirudo/vmlinux.h")} {
 		if _, err := os.Stat(filepath.Join(o.Out, f)); err != nil {
 			return fmt.Errorf("missing %s: %w", f, err)

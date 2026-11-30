@@ -187,7 +187,9 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		op("install"): []byte("#!/bin/sh\n"), op("licenses.txt"): []byte("licences"),
 		op("debs/Packages"): []byte("Package: dracut-core\n"), op("debs/wanted"): []byte("dracut-core\n"),
 		op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"): []byte("#!/bin/sh\n"),
-		op("share/shirudo/vmlinux.h"):                       []byte("struct x;\n"),
+		op(ShirudoGenImage + "/shirudo-gen-image"):          []byte("#!/bin/sh\n"), op(ShirudoGenImage + "/shirudo-gen-runtime"): []byte("#!/bin/sh\n"),
+		op(ShirudoGenImage + "/shirudo-gen-verity"): []byte("#!/bin/sh\n"), op(ShirudoGenImage + "/common.sh"): []byte("x=1\n"),
+		op("share/shirudo/vmlinux.h"): []byte("struct x;\n"),
 		op("share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"): []byte("af-alg-block\n"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, f)), 0o755); err != nil {
@@ -236,11 +238,12 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		ShirudoLicenses: "missing " + ShirudoLicenses, ShirudoPackages: "missing " + ShirudoPackages,
-		ShirudoOperatorPackages:                       "missing " + ShirudoOperatorPackages,
-		filepath.Join(ShirudoOperator, "install"):     "missing " + filepath.Join(ShirudoOperator, "install"),
-		filepath.Join(ShirudoOperator, "debs/wanted"): "missing " + filepath.Join(ShirudoOperator, "debs/wanted"),
-		filepath.Join(ShirudoOperator, ShirudoClang):  "missing clang",
-		filepath.Join(ShirudoOperator, ShirudoBuild):  "missing shirudo-build",
+		ShirudoOperatorPackages:                                                "missing " + ShirudoOperatorPackages,
+		filepath.Join(ShirudoOperator, "install"):                              "missing " + filepath.Join(ShirudoOperator, "install"),
+		filepath.Join(ShirudoOperator, "debs/wanted"):                          "missing " + filepath.Join(ShirudoOperator, "debs/wanted"),
+		filepath.Join(ShirudoOperator, ShirudoClang):                           "missing clang",
+		filepath.Join(ShirudoOperator, ShirudoBuild):                           "missing shirudo-build",
+		filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-runtime"): "missing " + filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-runtime"),
 	} {
 		out := t.TempDir()
 		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
