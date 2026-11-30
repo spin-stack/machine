@@ -126,15 +126,21 @@ the head of the tcx chain of every device of its classes (spin-stack/shirudo#7).
 A shirudo from before spin-stack/shirudo#7 refuses the section, and the operator then makes no `tcx-dscp`: a ladder
 makes an earlier release's shirudo machine with today's operator script.
 
-**spin's egress seal holds against root** (spin-stack/spin#1901). `internal/shirudo/seal/seal.bpf.c` is
-one upatch the operator signs. On the VM adapter (class 8), its `tcx/egress` program writes every
+**spin's egress seal holds against root** (spin-stack/spin#1901). `seal/bpf/seal.bpf.c` is one
+upatch, exported as package `seal` so that spin holds its agent range and DSCP to its own and an
+installation signs the source spin checked (spin-stack/spin#1913). The operator signs it with a key
+of its own, not with shirudo's: its key vouches for the seal's in the config image's
+`keys/trusted/`, which is what puts the seal's key in the `.bpf` keyring (spin-stack/spin#1876). A
+seal signed by a key nothing vouches for is refused. On the VM adapter (class 8), its `tcx/egress` program writes every
 IPv4 packet's DSCP after nftables: 21 when the socket that built it is an agent's (uid 61000-61999,
 the kernel's uid), and when no socket says whose it is. It never writes 21 otherwise. It returns
 `TCX_PASS`, so no tc filter runs after it. Its `tcx/ingress` program on the virtual devices stamps
 `skb->tc_index` on what enters with a socket that is not an agent's, which is how a container's
 forwarded traffic leaves as root's. Its LSM programs refuse every tc change in every namespace, a
 packet socket's qdisc bypass, AF_XDP, a socket's chown, and the sysfs files that unbind, remove
-or rescan a device. A rebound uplink is a new device that runs no program until shirudo's reconcile
+or rescan a device. They also refuse an agent's connect to dockerd's, containerd's or buildkitd's
+socket, judged by the address the listener bound, whatever the socket's mode
+(spin-stack/spin#1911). A rebound uplink is a new device that runs no program until shirudo's reconcile
 reaches it. Those are the ways left to act after the mark or send around it. An uplink moved to
 another namespace keeps the program, since tcx is uninstalled only when a device unregisters. spin's network page has the rest.
 
@@ -145,7 +151,10 @@ any of them changes. For the seal (`boot/testdata/seal-check.sh`), the machine h
 and the check reads each datagram's TOS off eth0 with a packet socket, after the qdisc. It covers
 an agent's and root's datagrams, nftables rewriting either, the tc refusals, an agent's packet
 socket claiming ARP, a namespace that launders an agent's packets, and containers run as root and
-as an agent's uid. It also asks the kernel for each transport that would send an owner's bytes from
+as an agent's uid, with the time from `docker run` to the seal on the container's veth, which the
+image's udev rule puts there (docs/image.md, "shirudo's reconcile"). It covers the seal's key and
+a stranger's, an agent's `docker ps` and connects to the daemons' sockets refused while root's work,
+and an agent in a user namespace of its own, as rootless Docker's processes are, still marked. It also asks the kernel for each transport that would send an owner's bytes from
 a socket the kernel made, and finds none.
 
 ## Size

@@ -23,15 +23,11 @@ import (
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/rawroot"
 	"github.com/spin-stack/machine/machine"
+	"github.com/spin-stack/machine/seal"
 )
 
 //go:embed shirudo-operator.sh
 var operatorScript []byte
-
-// sealSource is spin's egress seal (spin-stack/spin#1901), which the operator signs as an upatch.
-//
-//go:embed seal/seal.bpf.c
-var sealSource []byte
 
 // Work is what the operator's guest made, read back from its disk: shirudo-operator.sh's /work.
 type Work struct {
@@ -86,7 +82,7 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(stage, "spin-stack", "seal.bpf.c"), sealSource, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(stage, "spin-stack", "seal.bpf.c"), seal.Source, 0o644); err != nil {
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 	}
 	opDisk := filepath.Join(dir, "op.img")
@@ -128,8 +124,9 @@ func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
 // target: the images, the certificate and the root file system's units, each with the runtime
 // image's drop-in and enabled; the af-alg-block and tcx-dscp upatches at /af-alg-block.upatch
 // and /tcx-dscp.upatch, for `shirudo upatch load`; and tcx-dscp's program unsigned at
-// /tcx-dscp.o, for tc to load itself; and spin's egress seal at /seal.upatch. tcx-dscp and the
-// seal are there only where the shirudo accepts tcx sections (spin-stack/shirudo#7 on): the
+// /tcx-dscp.o, for tc to load itself; and spin's egress seal at /seal.upatch, signed by the seal's
+// key, and at /seal-stranger.upatch, signed by a key nothing vouches for. tcx-dscp and the seal are
+// there only where the shirudo accepts tcx sections (spin-stack/shirudo#7 on): the
 // operator makes them only then (shirudo-operator.sh).
 //
 // The root file system's units are shirudo.service, before sysinit.target, and, where the shirudo
@@ -189,7 +186,7 @@ func (w Work) Install(root *rawroot.Root) error {
 	}
 	switch _, err := os.Stat(filepath.Join(w.dir, "tcx-dscp.upatch")); {
 	case err == nil:
-		for _, f := range []string{"tcx-dscp.upatch", "tcx-dscp.o", "seal.upatch"} {
+		for _, f := range []string{"tcx-dscp.upatch", "tcx-dscp.o", "seal.upatch", "seal-stranger.upatch"} {
 			if err := put(f, "/"+f); err != nil {
 				return err
 			}

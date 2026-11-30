@@ -81,6 +81,14 @@ send 2102 0x54 && wire 2102 0x54
 send 2103 - $agent && wire 2103 0x00
 tc qdisc add dev eth0 clsact && tc qdisc del dev eth0 clsact && echo "tc edits eth0's qdiscs"
 
+echo "The seal's key is its own, vouched for by the installation's key; a stranger's is not trusted."
+$shirudo keys
+$shirudo keys | grep -q '^Trusted set (2 members, 0 revoked, 0 unvouched)'
+if said=$($shirudo upatch load /seal-stranger.upatch 2>&1); then
+	echo "a seal signed by a key nobody vouched for was loaded: $said"
+	exit 1
+fi
+echo "refused: the seal signed by a stranger's key ($(echo "$said" | tail -1))"
 $shirudo upatch load /seal.upatch
 $shirudo upatch list
 
@@ -188,40 +196,116 @@ for f in /usr/bin/perl /usr/bin/env $(ldd /usr/bin/perl | awk '/=>/ { print $3 }
 	mkdir -p "$d$(dirname "$f")" && cp -rL "$f" "$d$f"
 done
 tar -C "$d" -c . | docker import - seal-perl >/dev/null
-# contain PORT TOS [docker flags...]: a container that sends one datagram at once, to PORT+50,
-# and one to PORT with TOS once $sync/go exists, or after a minute.
+# contain PORT TOS [docker flags...]: a container that sends a probe datagram every 100 ms, to the
+# ports from probes PORT up, until $sync/go exists or a minute has passed, and then one to PORT
+# with TOS.
 sync=$(mktemp -d)
+probes() { echo $(( ($1 - 2500) * 1000 + 30000 )); }
 contain() {
 	port=$1 tos=$2
 	shift 2
 	docker run -d --rm -v "$sync:/sync" "$@" seal-perl /usr/bin/perl -MSocket -e '
 		socket(my $s, AF_INET, SOCK_DGRAM, 0) or die "socket: $!";
-		send($s, "early", 0, sockaddr_in($ARGV[0] + 50, inet_aton($ARGV[2]))) or die "send: $!";
-		for (1 .. 300) { last if -e "/sync/go"; select(undef, undef, undef, 0.2) }
+		for my $i (0 .. 599) {
+			last if -e "/sync/go";
+			send($s, "probe", 0, sockaddr_in($ARGV[3] + $i, inet_aton($ARGV[2]))) or die "send: $!";
+			select(undef, undef, undef, 0.1);
+		}
 		setsockopt($s, IPPROTO_IP, IP_TOS, pack("i", oct($ARGV[1]))) or die "IP_TOS: $!" if $ARGV[1] ne "-";
 		send($s, "seal", 0, sockaddr_in($ARGV[0], inet_aton($ARGV[2]))) or die "send: $!";
-	' "$port" "$tos" "$dst"
+	' "$port" "$tos" "$dst" "$(probes "$port")"
 }
-# The container's veth is a new device, which shirudo's reconcile, run by udev, attaches the entry
-# program to. What it sends before that is stamped by nothing and leaves as the agent's.
-c=$(contain 2511 -)
-wire 2561 0x54
-sleep 6
-touch "$sync/go"
-docker wait "$c" >/dev/null 2>&1 || true
-# Without a reconcile it fails closed: both datagrams are the agent's (spin-stack/spin#1915).
-wire 2511 0x54
-rm "$sync/go"
-cs="$(contain 2501 -) $(contain 2502 0x54) $(contain 2503 - --user 61000:61000)"
-for p in 2551 2552 2553; do wire $p 0x54; done
+# stamped PORT: wait until a probe of the container sending to PORT leaves as root's, which it does
+# once the seal's entry program is on the end of its veth in the initial namespace, and say how
+# long after $started that was and what its first probe left with.
+stamped() {
+	base=$(probes "$1")
+	for _ in $(seq 700); do
+		if awk -v b="$base" '$1 >= b && $1 < b + 600 && $2 == "0x00" { f = 1 } END { exit !f }' "$seen"; then
+			echo "container $1: its packets leave as root's $(( ($(date +%s%N) - started) / 1000000 )) ms after docker run started; its first probe left with $(awk -v b="$base" '$1 == b { print $2; exit }' "$seen")"
+			return
+		fi
+		sleep 0.1
+	done
+	echo "container $1: no probe left as root's in 70 s"
+	exit 1
+}
+# The container's veth is a new device, which shirudo's reconcile attaches the entry program to.
+# What it sends before that is stamped by nothing and leaves as the agent's: it fails closed. The
+# image runs reconcile on every new device, from udev and once a minute (docs/image.md, "shirudo's
+# reconcile", spin-stack/spin#1915); an image from before that has nothing run it, and the check
+# runs it.
+if [ -e /etc/udev/rules.d/90-shirudo-xdp-reconcile.rules ]; then
+	echo "The image's reconcile puts the seal on a container's veth, and nobody runs it by hand."
+	started=$(date +%s%N)
+	c=$(contain 2511 -)
+	stamped 2511
+	touch "$sync/go"
+	docker wait "$c" >/dev/null 2>&1 || true
+	wire 2511 0x00
+	rm "$sync/go"
+	started=$(date +%s%N)
+	cs="$(contain 2501 -) $(contain 2502 0x54) $(contain 2503 - --user 61000:61000)"
+	stamped 2501
+	stamped 2502
+else
+	c=$(contain 2511 -)
+	wire "$(probes 2511)" 0x54
+	sleep 6
+	touch "$sync/go"
+	docker wait "$c" >/dev/null 2>&1 || true
+	# Without a reconcile it fails closed: every datagram is the agent's (spin-stack/spin#1915).
+	wire 2511 0x54
+	rm "$sync/go"
+	cs="$(contain 2501 -) $(contain 2502 0x54) $(contain 2503 - --user 61000:61000)"
+	for p in 2501 2502 2503; do wire "$(probes $p)" 0x54; done
+	$shirudo upatch reconcile
+fi
 ip -br link
-$shirudo upatch reconcile
-$shirudo upatch get spin-seal 2>&1 | grep -i location || true
 touch "$sync/go"
 for c in $cs; do docker wait "$c" >/dev/null 2>&1 || true; done
 wire 2501 0x00
 wire 2502 0x00
 wire 2503 0x54
+
+echo "An agent cannot have root's container daemons run anything for it, even given the access."
+docker ps >/dev/null && echo "root's docker ps works"
+daemon_refused() { $shirudo upatch map spin-seal seal_refused | awk '/-> / { n++; if (n == 6) print $2 }'; }
+was=$(daemon_refused)
+docker_gid=$(getent group docker | cut -d: -f3)
+if said=$(setpriv --reuid 61000 --regid 61000 --groups "$docker_gid" docker ps 2>&1); then
+	echo "an agent in docker's group ran docker ps: $said"
+	exit 1
+fi
+# docker says "permission denied" for EPERM and EACCES alike: the seal's count says which it was.
+test "$(daemon_refused)" -gt "$was" || { echo "the agent's docker ps failed, but the seal did not refuse it: $said"; exit 1; }
+echo "refused by the seal: an agent in docker's group, docker ps ($said)"
+# connect ADDRESS: an AF_UNIX stream connect to ADDRESS by the command prefix after it.
+connect() {
+	addr=$1
+	shift
+	"$@" perl -MSocket -e 'socket(my $s, AF_UNIX, SOCK_STREAM, 0) or die "socket: $!"; connect($s, pack_sockaddr_un($ARGV[0])) or die "connect: $!\n"' "$addr"
+}
+# An agent root gave CAP_DAC_OVERRIDE gets past the sockets' modes, so what refuses it is the seal.
+# The bind mount is another path to docker.sock's listener, which is what the seal judges.
+: >/run/seal-docker.sock
+mount --bind /run/docker.sock /run/seal-docker.sock
+for a in /run/docker.sock /var/run/docker.sock /run/seal-docker.sock /run/containerd/containerd.sock; do
+	connect "$a"
+	before=$(daemon_refused)
+	if said=$(connect "$a" $agent --inh-caps +dac_override --ambient-caps +dac_override 2>&1); then
+		echo "an agent connected to $a"
+		exit 1
+	fi
+	echo "$said" | grep -q 'Operation not permitted' || { echo "the agent's connect to $a failed, but not refused: $said"; exit 1; }
+	test "$(daemon_refused)" -eq $((before + 1)) || { echo "the agent's connect to $a was refused, but not once by the seal"; exit 1; }
+	echo "refused by the seal: an agent's connect to $a, root's went through"
+done
+umount /run/seal-docker.sock
+rm /run/seal-docker.sock
+daemons=$(( $(daemon_refused) - was ))
+echo "An agent in a user namespace of its own, as rootless Docker's processes are, is still the agent."
+send 2801 - $agent unshare --user --map-root-user && wire 2801 0x54
 
 echo "The uplink cannot be made a new device, which would run no seal until reconcile."
 dev=$(basename "$(readlink /sys/class/net/eth0/device)")
@@ -234,10 +318,12 @@ refused sh -c "echo virtio-pci >/sys/bus/pci/devices/$pci/driver_override"
 cat /sys/class/net/eth0/ifindex
 
 # Each refusal above is the seal's, not another policy's: its counters, by enum seal_refusal (tc,
-# qdisc bypass, AF_XDP, socket chown, device rebind), are the attempts this check made.
+# qdisc bypass, AF_XDP, socket chown, device rebind, daemon connect), are the attempts this check
+# made. docker's own count of connects it tried is taken as it is: four of the daemons' are perl's.
 counts=$($shirudo upatch map spin-seal seal_refused | awk '/-> / { printf "%s ", $2 }')
 echo "seal_refused: $counts"
-test "$counts" = "6 1 1 1 4 "
+test "$counts" = "6 1 1 1 4 $daemons "
+test "$daemons" -ge 5
 
 echo "The uplink moved to another namespace keeps its program, with no reconcile."
 probe() {

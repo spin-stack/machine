@@ -1,0 +1,2 @@
+# docs/image.md, "shirudo's reconcile"
+SUBSYSTEM=="net", ACTION!="remove", KERNEL!="lo", TAG+="systemd", ENV{SYSTEMD_WANTS}+="shirudo-xdp-reconcile.service"

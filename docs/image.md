@@ -612,6 +612,7 @@ and `basic.target`; each of these drop-ins keeps `Conflicts=shutdown.target` and
 | `tmp.mount.d/10-size.conf` | configuration | `/tmp` is a tmpfs capped at 25% of memory. It is in RAM, so a workspace that fills it takes memory, and a cap keeps one runaway from taking all of it. | function | `/tmp` larger than a quarter of memory. |
 | `lru-gen.conf` | configuration | MGLRU's `min_ttl_ms=1000`, so the kernel's OOM killer acts before a guest thrashes. | measured, memory (`47aa681`; docs/log/2026-09-28-f7cd1ab-47aa681-337c08d.md) | Nothing. |
 | `/etc/udev/rules.d/40-spin-hotadd.rules` | added | A hot-plugged CPU comes online. Without it, a core attached to a running workspace stays offline. | function; `boot:hotadd`, `boot:cpu-plug` | Nothing. |
+| `/etc/udev/rules.d/90-shirudo-xdp-reconcile.rules`, `shirudo-xdp-reconcile.service`, `shirudo-xdp-reconcile.timer`, `timers.target.wants/shirudo-xdp-reconcile.timer` | added | On a shirudo machine, every new network device gets the XDP and tcx upatches its class takes, a container's veth the egress seal's entry program among them ("shirudo's reconcile", spin-stack/spin#1915). | function; `boot:shirudo` (`seal-check.sh`) | Nothing. On a machine without shirudo the unit's condition fails and it does not run. |
 | `spin-machine-pressure.service`, `multi-user.target.wants/spin-machine-pressure.service` | added, deferred | The pressure probe's sender, started with `multi-user.target`, which the boot's rest starts after the first login's units (#581), at idle priority. | measured: neither number moved (labs 45120950183, 45120950314) | Deferred: the host gets no pressure reports for the boot's first ~0.3-0.4 s, which end before the first login. |
 
 ## Details of the deviations
@@ -984,6 +985,25 @@ first login −0.8 [−7.8, +4.8] (lab 45120950183), restored −0.8 [−2.9, +2
 first login: 2.6-3.3 ms more between sshd accepting and the login in three runs (labs 44921602512,
 44924252325, 44924755505), which is why it waited for a timer until #401. On a restore it is
 already running with its triggers armed and dials the host again by itself.
+
+### shirudo's reconcile
+
+A tcx or XDP upatch attaches to the devices that exist when it loads. A device that appears later
+runs none of it until `shirudo upatch reconcile` runs. A container's veth is such a device, and
+spin's egress seal tells a container's traffic from an agent's by the stamp its entry program sets
+on the veth, so until reconcile reaches it a container's packets leave as an agent's
+(spin-stack/spin#1915). The rule, the unit and the timer are shirudo's own (`systemd/90-shirudo-xdp-reconcile.rules`,
+`shirudo-xdp-reconcile.service.in` and `shirudo-xdp-reconcile.timer` in spin-stack/shirudo), with
+`ExecStart` naming the runtime image's binary, which is where a shirudo machine's shirudo runs from
+(`/run/shirudo/runtime`). The rule starts the unit through `SYSTEMD_WANTS` rather than `RUN+=`,
+because a child of udevd inherits its seccomp filter and gets no task mark from shirudo. They are in
+the image, not among the files an operator puts on a shirudo machine's root, so that every workspace
+has them. The timer runs a pass a minute after the last one ended. udev alone misses two cases.
+systemd merges a start that arrives while a pass runs into that pass, which read the devices
+before the new one existed. And while both ends of a veth are still in the initial namespace, a
+pass takes the end with the lower ifindex, which is the peer Docker then moves into the container.
+In both cases the container's packets leave as an agent's until the next pass. That fails closed.
+`boot:shirudo` measures the time from `docker run` to the entry program on the veth.
 
 ### Timers
 

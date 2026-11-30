@@ -293,7 +293,8 @@ tasks:
       sealed, a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone, Docker runs
       containers and a build with no load refused while a unit's DevicePolicy= does not hold, and a
       signed tcx/egress upatch drops a veth's DSCP 21 while tc's unsigned load of it is refused,
-      and spin's egress seal, signed, holds against root on eth0 (spin-stack/spin#1901)
+      and spin's egress seal, signed by its own key, holds against root on eth0 and refuses an
+      agent root's container daemons (spin-stack/spin#1901, #1911)
       (docs/shirudo.md); and such a
       machine at spin's shape is ok at its first login over SSH (#848), and a checkpoint of it
       once its boot has finished, resumed onto an empty TPM state, is the same guest, logs in

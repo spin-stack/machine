@@ -1,0 +1,12 @@
+# docs/image.md, "shirudo's reconcile"
+[Unit]
+Description=shirudo: periodically attach XDP and tcx upatches to new network devices
+
+[Timer]
+OnBootSec=5s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+Unit=shirudo-xdp-reconcile.service
+
+[Install]
+WantedBy=timers.target
