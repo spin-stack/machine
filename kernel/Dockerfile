@@ -22,7 +22,7 @@
 ARG DEBIAN_IMAGE
 ARG DEBIAN_SNAPSHOT
 
-FROM ${DEBIAN_IMAGE} AS kernel-build-base
+FROM ${DEBIAN_IMAGE} AS kernel-source
 
 ARG DEBIAN_SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
@@ -81,10 +81,6 @@ RUN --mount=type=cache,sharing=locked,id=kernel-aptlib,target=/var/lib/apt \
 # makes the SOURCES file in a release true.
 ARG KERNEL_VERSION
 ARG KERNEL_SHA256
-# The series, major.minor, which names the configuration: a stable release within it builds
-# from the same file (`spin-machine-dev build kernel` derives it from the version).
-ARG KERNEL_SERIES
-ARG KERNEL_ARCH="x86_64"
 
 # moby's check-config.sh, with the SELinux and AppArmor checks removed: they are host
 # policy, not kernel features this guest needs, and they fail a config that is correct.
@@ -117,6 +113,34 @@ RUN --mount=type=cache,sharing=locked,id=kernel-src-${KERNEL_VERSION},target=/va
     echo "${KERNEL_SHA256}  $tarball" | sha256sum -c - && \
     tar -xf "$tarball" -C /usr/src && \
     mv linux-${KERNEL_VERSION} linux
+
+# sparse, which the kernel's patches are checked with at the end of kernel-build. Built from
+# versions.yaml's `sparse`, not taken from trixie: the kernel's scripts/checker-valid.sh asks the
+# checker to parse __typeof_unqual__, which trixie's 0.6.4 cannot, and make then prints "sparse is
+# not available or not up to date", sets C=0 and checks nothing. The build is checked the way make
+# checks it, by that same script, from the tree before the patches, which none of them touches.
+#
+# A stage of its own from that tree: a change to a patch or the config, most of what changes here,
+# finds it cached, and a cold build makes it beside the kernel's compile instead of after it.
+FROM kernel-source AS sparse
+ARG SPARSE_VERSION
+ARG SPARSE_COMMIT
+ARG SPARSE_ARCHIVE_SHA256
+RUN git clone --quiet --branch "${SPARSE_VERSION}" https://git.kernel.org/pub/scm/devel/sparse/sparse.git /usr/src/sparse-git && \
+    git -C /usr/src/sparse-git archive "${SPARSE_COMMIT}" > /usr/src/sparse.tar && \
+    echo "${SPARSE_ARCHIVE_SHA256}  /usr/src/sparse.tar" | sha256sum -c - && \
+    mkdir /usr/src/sparse && tar -xf /usr/src/sparse.tar -C /usr/src/sparse && \
+    make -C /usr/src/sparse -j"$(nproc)" HAVE_LLVM=no HAVE_GTK=no HAVE_LIBXML=no PREFIX=/usr/local install && \
+    { test "$(sh /usr/src/linux/scripts/checker-valid.sh sparse)" = 1 || \
+        { echo "ERROR: the kernel's checker-valid.sh refuses sparse ${SPARSE_COMMIT}"; exit 1; }; }
+
+FROM kernel-source AS kernel-build-base
+
+ARG KERNEL_VERSION
+# The series, major.minor, which names the configuration: a stable release within it builds
+# from the same file (`spin-machine-dev build kernel` derives it from the version).
+ARG KERNEL_SERIES
+ARG KERNEL_ARCH="x86_64"
 
 # The patches this kernel carries, each of which says what it changes, why and what it was
 # measured to be worth. Applied with no fuzz: a patch that no longer applies exactly after a
@@ -800,23 +824,8 @@ EOT
 # side must show make checking every file, or a file that stopped building would compare
 # empty with empty. A file a patch adds (0017's arch/x86/boot/startup/kaslr.c) has no upstream
 # side, so every warning in it is new. arch/x86/tools is left out by name: host programs, which
-# C= never checks.
-#
-# sparse itself is built from versions.yaml's `sparse`, not taken from trixie: the kernel's
-# scripts/checker-valid.sh asks the checker to parse __typeof_unqual__, which trixie's 0.6.4
-# cannot, and make then prints "sparse is not available or not up to date", sets C=0 and
-# checks nothing. The build is checked the way make checks it, by that same script.
-ARG SPARSE_VERSION
-ARG SPARSE_COMMIT
-ARG SPARSE_ARCHIVE_SHA256
-RUN git clone --quiet --branch "${SPARSE_VERSION}" https://git.kernel.org/pub/scm/devel/sparse/sparse.git /usr/src/sparse-git && \
-    git -C /usr/src/sparse-git archive "${SPARSE_COMMIT}" > /usr/src/sparse.tar && \
-    echo "${SPARSE_ARCHIVE_SHA256}  /usr/src/sparse.tar" | sha256sum -c - && \
-    mkdir /usr/src/sparse && tar -xf /usr/src/sparse.tar -C /usr/src/sparse && \
-    make -C /usr/src/sparse -j"$(nproc)" HAVE_LLVM=no HAVE_GTK=no HAVE_LIBXML=no PREFIX=/usr/local install && \
-    { test "$(sh /usr/src/linux/scripts/checker-valid.sh sparse)" = 1 || \
-        { echo "ERROR: the kernel's checker-valid.sh refuses sparse ${SPARSE_COMMIT}"; exit 1; }; }
-
+# C= never checks. sparse is the sparse stage's.
+COPY --from=sparse /usr/local/bin/sparse /usr/local/bin/sparse
 RUN <<EOT
     set -eu
     cd /usr/src/linux
