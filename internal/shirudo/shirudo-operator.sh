@@ -128,8 +128,9 @@ fixtures)
 esac
 
 # shirudo writes what it refuses to syslog alone while its standard error is this unit's journal
-# stream, and journald forwards none of it to the console: a failure prints shirudo's log first.
-trap 'journalctl --sync || :; journalctl -b -t shirudo -o cat --no-pager || :; echo SHIRUDO_OPERATOR_FAILED' EXIT
+# stream, and journald forwards none of it to the console: a failure prints shirudo's log first,
+# and the journal's last lines, which hold what the signer's units said.
+trap 'journalctl --sync || :; journalctl -b -t shirudo -o cat --no-pager || :; journalctl -b -n 40 -o short-monotonic --no-pager || :; echo SHIRUDO_OPERATOR_FAILED' EXIT
 op=/run/op
 mkdir -p "$op"
 mount /dev/disk/by-id/virtio-op "$op"
@@ -144,7 +145,10 @@ mount -t overlay overlay -o "lowerdir=/usr,upperdir=$op/usr-upper,workdir=$op/us
 df -h / "$op"
 
 "$release/shirudo-operator/install"
-command -v shirudo shirudo-build shirudo-gen-image shirudo-gen-runtime shirudo-gen-initrd readelf llvm-strip
+# dash's command -v looks for its first name alone.
+for tool in shirudo shirudo-build shirudo-gen-image shirudo-gen-runtime shirudo-gen-initrd readelf llvm-strip; do
+	command -v "$tool" || { echo "no $tool on PATH"; exit 1; }
+done
 
 if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 	# genkey refuses a key directory below one another user owns or may write, which the disk's
@@ -154,18 +158,19 @@ if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 	useradd --system --user-group --no-create-home signer
 	install -d -o signer -g signer -m 0700 "$work/tmp"
 	chown signer:signer "$work"
+	# signer runs step $1 of this script as signer, with the rest as systemd-run's options.
 	signer() {
+		step=$1
+		shift
 		systemd-run --quiet --wait --pipe --collect --uid=signer --gid=signer \
 			-p LimitMEMLOCK=infinity -p WorkingDirectory="$work" \
-			-E TMPDIR="$work/tmp" -E work="$work" -E release="$release" "$@" /bin/sh /shirudo-operator.sh
+			-E TMPDIR="$work/tmp" -E work="$work" -E release="$release" "$@" /bin/sh /shirudo-operator.sh "$step"
 	}
 	sbin=$release/shirudo/libexec
-	signer -p InaccessiblePaths="/usr/local $release/shirudo-operator -/usr/bin/ldd" \
+	signer control-plane -p InaccessiblePaths="/usr/local $release/shirudo-operator -/usr/bin/ldd" \
 		-E PATH="$sbin:$sbin/gen-image:$release/guest:/usr/sbin:/usr/bin:/sbin:/bin" \
-		-E seal="$release/shirudo/objects/spin-seal.o" -E af_alg="$release/shirudo/objects/af-alg-block.o" \
-		control-plane
-	signer -E PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" fixtures
-	cert=$work/keys/cert.der
+		-E seal="$release/shirudo/objects/spin-seal.o" -E af_alg="$release/shirudo/objects/af-alg-block.o"
+	signer fixtures -E PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 else
 	seal=$release/seal.bpf.c
 	af_alg=/usr/local/share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c
