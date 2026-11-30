@@ -13,11 +13,12 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
   (spin-stack/spin#2043). See "The objects".
 - **The signing subset**, `usr/share/spin-stack/shirudo/libexec/` in the main tarball:
   `shirudo-build`, and `gen-image/` beside it with `shirudo-gen-image`, `shirudo-gen-runtime`,
-  `shirudo-gen-verity`, `common.sh` and the `runtime-service*.conf.in` they read, copied from the
-  operator half. It is the layout `shirudo-build` looks for its gen tools in, regular files only
+  `shirudo-gen-verity`, `common.sh` and the `runtime-service*.conf.in` they read, the operator
+  half's own, copied to `shirudo/libexec` by the shirudo part. It is the layout `shirudo-build` looks for its gen tools in, regular files only
   because spin's install drops links, and no clang: an installation's control plane signs the
   objects and makes the config and runtime images with it, and compiles nothing. `readelf`,
   `llvm-strip`, `veritysetup` and `mkfs.ext4` come from the control plane's image (spin-stack/ami#257).
+  See "Signing as the control plane does".
 - **The operator half**, `usr/share/spin-stack/shirudo-operator/` in the second tarball,
   `spin-machine-VERSION-linux-x86_64.shirudo-operator.tar.gz`. It makes what a shirudo machine boots
   with around the guest half: the operator's key, the signed config image, the dm-verity runtime
@@ -33,19 +34,38 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
 | `libexec/shirudo/llvm/` | LLVM's own clang and `llvm-objcopy` (`llvm-strip`) of the release `guest/shirudo` is compiled with (versions.yaml, `llvm`), stripped, and clang's headers |
 | `libexec/shirudo/gen-image/`, `libexec/shirudo/gen-initrd/` | shirudo's `shirudo-gen-image`, `-verity`, `-runtime` and `-initrd`, and its dracut module |
 | `share/shirudo/` | the BPF headers, the `vmlinux.h` of the release's kernel, the systemd units (`*.in`) and shirudo's `upatches/`, `kernel-obs` among them |
-| `debs/` | the Ubuntu packages the guest's image lacks for this, as a flat apt repository: dracut, cryptsetup's `veritysetup`, binutils' `readelf`, `zstd`, `cpio`, and python3 for `kernel-obs`'s generator. Not tpm2-tools ("The initrd") |
+| `debs/` | the Ubuntu packages the guest's image lacks for this, as a flat apt repository: dracut, cryptsetup's `veritysetup`, binutils' `readelf` and LLVM's `llvm-strip`, as the control plane's image has them (spin-stack/ami#259), `zstd`, `cpio`, and python3 for `kernel-obs`'s generator. Not tpm2-tools ("The initrd") |
 | `licenses.txt` | the licences of what `shirudo-build` links, and LLVM's. Each package's own is inside its `.deb` |
 
 The layout is shirudo's own `make install-operator` layout under `/usr/local`. That is where
 `guest/shirudo` looks for `shirudo-build`, and where `shirudo-build` looks for its clang, headers and
 `vmlinux.h`. `install` links those paths to the tree wherever it is unpacked.
 
-It runs in a guest of the release, as root, for two reasons. shirudo locks its memory, which a
-host's memlock limit (8 MiB) refuses a normal user. And the guest's image is the one system whose
-packages the operator half is built against. `install` installs the Ubuntu packages from `debs/`
+`install` runs in a guest of the release, as root, because the guest's image is the one system
+whose packages the operator half is built against. `install` installs the Ubuntu packages from `debs/`
 alone, with no network. It refuses any package that would replace one the image has, so the
 initrd is made of the image's own systemd (#777). The tree is 303 MB unpacked, clang alone 246 MB
-(measured 2026-11-26), which is more than the base image's root has free (116 MB). It goes on a disk of its own.
+(measured 2026-11-26), which is more than the base image's root has free (116 MB). It goes on a disk of its own,
+and so does `/usr`'s share of the packages, as an overlay: LLVM's alone is about 220 MB installed.
+
+## Signing as the control plane does
+
+An installation's control plane makes the keys and the config and runtime images, and signs the
+objects, with the main tarball alone (spin-stack/spin#2043). `internal/shirudo/shirudo-operator.sh`
+does the same in the operator's guest, after `install`, where the release ships the signing subset:
+
+- as a normal user, `signer`, in a unit with `LimitMEMLOCK=infinity`, as the control plane's unit
+  runs (spin-stack/spin#2008). shirudo and `shirudo-build` lock their memory on every run, which the
+  default memlock limit (8 MiB) refuses a normal user;
+- with `shirudo/libexec`, `shirudo/libexec/gen-image` and `guest/` on its `PATH`, and `/usr/local`,
+  the operator half and `ldd` inaccessible to it, so that it reaches no clang and `shirudo-gen-runtime`
+  needs no `ldd` for the static `guest/shirudo` (spin-stack/shirudo#11);
+- signing `shirudo/objects/spin-seal.o` with the seal's key and `af-alg-block.o` with the operator's.
+
+The images it makes hold its own files, owned by its uid, not root's. The same user then compiles
+and signs the upatches only `boot:shirudo` loads with the operator half's clang, and root makes
+the initrd. A release from before the subset is signed as root with the operator half's tools, from
+the sources, so that a ladder still makes its machine.
 
 ## The objects
 
@@ -182,7 +202,7 @@ a socket the kernel made, and finds none.
 ## Size
 
 The operator tarball is 127 MB, measured 2026-11-26. It holds clang, `llvm-objcopy` and clang's
-headers (93 MB), `debs/` (28 MB), `shirudo-build` (4.8 MB) and `share/` (1.6 MB). The objects add
+headers (93 MB), `debs/` (28 MB, before LLVM's packages, about 55 MB more), `shirudo-build` (4.8 MB) and `share/` (1.6 MB). The objects add
 about 285 KB to the main tarball, nearly all of it `spin-seal.o` (746 KB before compression, its BTF
 and DWARF), and the signing subset about 4.8 MB, nearly all of it `shirudo-build` (12.4 MB before
 compression): about 5.1 MB on v20261130.02's 367 MB, measured 2026-11-30.
@@ -190,7 +210,7 @@ compression): about 5.1 MB on v20261130.02's 367 MB, measured 2026-11-30.
 ## Checked
 
 Every release runs `boot:shirudo` on both tarballs before it publishes (release.yml, `shirudo`).
-It runs the operator half in a guest of the release, as above, then boots a machine with
+It makes the keys, images and upatches in a guest of the release, as above, then boots a machine with
 `--lockdown shirudo` and a TPM from what that made. compat runs the same check on a change that
 reaches shirudo, its pins, the kernel it hooks or the QEMU it boots on (compat.yml, `shirudo`). A
 change that reaches the base image runs it on the image that change built (parts.yml, `image-shirudo`).

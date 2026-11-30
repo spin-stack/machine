@@ -146,7 +146,8 @@ RUN set -e; \
 # The Ubuntu packages the operator half installs in a guest of the release that its image does
 # not carry (docs/shirudo.md, "The operator half"): dracut for the initrd, without tpm2-tools,
 # whose dracut module brings libcurl, GnuTLS and Kerberos into the initrd for nothing it runs (#851);
-# cryptsetup's veritysetup for the images, binutils' readelf for shirudo-gen-runtime, zstd and cpio,
+# cryptsetup's veritysetup for the images, binutils' readelf and LLVM's llvm-strip for
+# shirudo-gen-runtime, as the control plane's image has them (spin-stack/ami#259), zstd and cpio,
 # python3 for kernel-obs's rodata generator. From the same snapshot as the build, as a flat apt
 # repository: resolved against a bare Ubuntu, so a package the guest's image already has is in it
 # too, and apt in the guest keeps the image's own (shirudo/operator-install). The names asked for
@@ -154,7 +155,7 @@ RUN set -e; \
 FROM ubuntu AS operator-debs
 ENV LC_ALL=C
 WORKDIR /debs
-RUN echo dracut-core zstd cpio cryptsetup-bin binutils python3 > wanted && \
+RUN echo dracut-core zstd cpio cryptsetup-bin binutils llvm python3 > wanted && \
     apt-get install -y --download-only --no-install-recommends $(cat wanted) && \
     mv /var/cache/apt/archives/*.deb . && \
     for d in *.deb; do \
@@ -168,9 +169,10 @@ RUN echo dracut-core zstd cpio cryptsetup-bin binutils python3 > wanted && \
 # (docs/shirudo.md): shirudo-build, static as guest/shirudo is and from the same objects' commit and
 # dependencies, the scripts, dracut module, units, headers and upatch sources around it
 # (shirudo/operator.mk), the clang guest/shirudo's BPF objects are compiled with and its own
-# headers, which shirudo-build execs at the path compiled in, and llvm-strip, which
-# shirudo-gen-runtime strips guest/shirudo with. It runs in a guest of the release, as root
-# (shirudo/operator-install); the main tarball, and every file a machine boots, is untouched by it.
+# headers, which shirudo-build execs at the path compiled in. It runs in a guest of the release, as
+# root (shirudo/operator-install); every file a machine boots is untouched by it. Its shirudo-build
+# and gen-image are copied to shirudo/libexec too, the signing subset the main tarball ships: what
+# an installation's control plane signs the objects and makes the images with, without clang (#886).
 FROM build AS operator
 ARG LLVM_VERSION
 ARG LLVM_LICENSE_VERSION
@@ -188,7 +190,9 @@ RUN set -e; o=/out/shirudo-operator; l=$o/libexec/shirudo/llvm; \
     ln -s llvm-objcopy "$l/bin/llvm-strip"; \
     cp -R "/opt/llvm/lib/clang/${LLVM_VERSION%%.*}/include" "$l/lib/clang/${LLVM_VERSION%%.*}/include"; \
     test "$("$l/bin/clang" -dumpversion)" = "${LLVM_VERSION}"; \
-    install -m 0755 /spin/operator-install "$o/install"
+    install -m 0755 /spin/operator-install "$o/install"; \
+    mkdir -p /out/shirudo/libexec; \
+    cp -R "$o/libexec/shirudo/shirudo-build" "$o/libexec/shirudo/gen-image" /out/shirudo/libexec/
 COPY --from=operator-debs /debs /out/shirudo-operator/debs
 COPY --from=operator-debs /out/sbom /out/sbom
 # The licences of what the operator half carries beyond the debs, whose own are inside them: what

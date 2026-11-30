@@ -39,7 +39,6 @@ ln -sfn "$here/libexec/shirudo" /usr/local/libexec/shirudo
 ln -sfn "$here/share/shirudo" /usr/local/share/shirudo
 ln -sf "$here/../guest/shirudo" /usr/local/bin/shirudo
 ln -sf /usr/local/libexec/shirudo/shirudo-build /usr/local/bin/shirudo-build
-ln -sf /usr/local/libexec/shirudo/llvm/bin/llvm-objcopy /usr/local/bin/llvm-strip
 # The scripts find what they source beside themselves, so a link on PATH would not do.
 for s in gen-image/shirudo-gen-image gen-image/shirudo-gen-verity gen-image/shirudo-gen-runtime gen-initrd/shirudo-gen-initrd; do
 	printf '#!/bin/sh\nexec /usr/local/libexec/shirudo/%s "$@"\n' "$s" >"/usr/local/bin/${s#*/}"

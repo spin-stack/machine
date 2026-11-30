@@ -287,8 +287,8 @@ func shirudoPins(what string, pins *versions.Versions) (*versions.Versions, erro
 	return versions.Parse(raw)
 }
 
-// placeShirudo builds guest/shirudo and its operator half at the commit what names (shirudoPins),
-// as a release's are built, and puts both into the tree at dir in place of its release's: the
+// placeShirudo builds guest/shirudo, its operator half and shirudo/ at the commit what names
+// (shirudoPins), as a release's are built, and puts them into the tree at dir in place of its release's: the
 // tree's shirudo machine is made with them (Tree.makeShirudo). shirudo's BPF objects are compiled
 // against the BTF of the kernel they run on, so the build is handed the tree's kernel/vmlinux, after
 // --kernel has placed it. It reads main's BuildKit cache and writes none back.
@@ -338,12 +338,16 @@ func (s Sources) placeShirudo(what, dir string) (string, error) {
 	if err := replace(filepath.Join(out, build.ShirudoBinary), filepath.Join(dir, build.ShirudoBinary), 0o755); err != nil {
 		return "", err
 	}
-	operator := filepath.Join(dir, build.ShirudoOperator)
-	if err := os.RemoveAll(operator); err != nil {
-		return "", fmt.Errorf("removing the release's %s: %w", operator, err)
-	}
-	if b, err := exec.Command("cp", "-a", filepath.Join(out, build.ShirudoOperator), operator).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("placing shirudo %s's operator half: %w: %s", e.Pin, err, b)
+	// The operator half, and shirudo/: the objects and the signing subset a shirudo machine is made
+	// with (internal/shirudo), whole, so that none of the release's is left beside them.
+	for _, d := range []string{build.ShirudoOperator, filepath.Dir(build.ShirudoSigning)} {
+		to := filepath.Join(dir, d)
+		if err := os.RemoveAll(to); err != nil {
+			return "", fmt.Errorf("removing the release's %s: %w", to, err)
+		}
+		if b, err := exec.Command("cp", "-a", filepath.Join(out, d), to).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("placing shirudo %s's %s: %w: %s", e.Pin, d, err, b)
+		}
 	}
 	return "built from shirudo " + e.Pin, nil
 }

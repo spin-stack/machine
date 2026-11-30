@@ -235,7 +235,7 @@ const (
 var shirudoPins = strings.Fields("alpine ubuntu ubuntu-snapshot llvm llvm-license shirudo openssl curl tpm2-tss")
 
 func makeShirudo(ctx context.Context, o Options, p Part) error {
-	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects); err != nil {
+	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects, ShirudoSigning); err != nil {
 		return err
 	}
 	args, err := partArgs(o, p)
@@ -272,16 +272,13 @@ func compileObjects(o Options) error {
 // key. An installation's control plane signs these and compiles nothing (spin-stack/spin#2043).
 const ShirudoObjects = "shirudo/objects"
 
-// ShirudoSigning is where the release's main tarball carries shirudo's signing subset, under
-// usr/share/spin-stack: shirudo-build, and gen-image/ beside it with shirudo-gen-image,
-// shirudo-gen-runtime and shirudo-gen-verity and what they source, as shirudo-build looks for them
-// beside itself. With it, an installation's control plane signs ShirudoObjects and makes the config
-// and runtime images from the main tarball alone, without the operator half's clang (#886).
+// ShirudoSigning is shirudo's signing subset, under Out and under the main tarball's
+// usr/share/spin-stack: the operator half's shirudo-build, and gen-image/ beside it with
+// shirudo-gen-image, shirudo-gen-runtime and shirudo-gen-verity and what they source, as
+// shirudo-build looks for them beside itself. With it, an installation's control plane signs
+// ShirudoObjects and makes the config and runtime images from the main tarball alone, without the
+// operator half's clang (#886).
 const ShirudoSigning = "shirudo/libexec"
-
-// ShirudoGenImage is the operator half's gen-image directory, under ShirudoOperator, which the
-// signing subset carries whole.
-const ShirudoGenImage = "libexec/shirudo/gen-image"
 
 // A shirudoObject is one object an installation signs: the upatch name it is signed under, and the
 // C file it is compiled from.
@@ -376,15 +373,16 @@ func verifyObjects(o Options) error {
 
 // VerifyShirudo asserts the shirudo part left a static binary that says it is the pinned commit,
 // with its licences and the packages it links, and the operator half: a static shirudo-build of
-// the same commit, the pinned clang, the install and the packages it installs, and the objects an
-// installation signs, each the build of its source (verifyObjects).
+// the same commit, the pinned clang, the install and the packages it installs, the signing subset
+// with its own static shirudo-build, and the objects an installation signs, each the build of its
+// source (verifyObjects).
 func VerifyShirudo(o Options) error {
 	e, err := o.Pins.Get("shirudo")
 	if err != nil {
 		return err
 	}
 	op := filepath.Join(o.Out, ShirudoOperator)
-	for _, bin := range []string{filepath.Join(o.Out, ShirudoBinary), filepath.Join(op, ShirudoBuild)} {
+	for _, bin := range []string{filepath.Join(o.Out, ShirudoBinary), filepath.Join(op, ShirudoBuild), filepath.Join(o.Out, ShirudoSigning, "shirudo-build")} {
 		if err := executable(bin); err != nil {
 			return err
 		}
@@ -420,8 +418,8 @@ func VerifyShirudo(o Options) error {
 		filepath.Join(ShirudoOperator, "install"), filepath.Join(ShirudoOperator, "licenses.txt"),
 		filepath.Join(ShirudoOperator, "debs", "Packages"), filepath.Join(ShirudoOperator, "debs", "wanted"),
 		filepath.Join(ShirudoOperator, "libexec/shirudo/gen-initrd/shirudo-gen-initrd"),
-		filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-image"), filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-runtime"),
-		filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-verity"), filepath.Join(ShirudoOperator, ShirudoGenImage, "common.sh"),
+		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-image"), filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"),
+		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-verity"), filepath.Join(ShirudoSigning, "gen-image/common.sh"),
 		filepath.Join(ShirudoOperator, "share/shirudo/vmlinux.h")} {
 		if _, err := os.Stat(filepath.Join(o.Out, f)); err != nil {
 			return fmt.Errorf("missing %s: %w", f, err)

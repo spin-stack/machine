@@ -611,8 +611,9 @@ func packed(t *testing.T, dir string) string {
 	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal/bpf/seal.bpf.c", 0o644)
 	put(t, op("libexec/shirudo/llvm/bin/llvm-objcopy"), "llvm-objcopy", 0o755)
 	put(t, op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"), "#!/bin/sh\n", 0o755)
+	put(t, filepath.Join(out, build.ShirudoSigning, "shirudo-build"), string(staticELF())+"shirudo-build "+sh.Pin[:7], 0o755)
 	for _, f := range []string{"shirudo-gen-image", "shirudo-gen-runtime", "shirudo-gen-verity", "common.sh"} {
-		put(t, op(build.ShirudoGenImage+"/"+f), f, 0o755)
+		put(t, filepath.Join(out, build.ShirudoSigning, "gen-image", f), f, 0o755)
 	}
 	put(t, op("share/shirudo/vmlinux.h"), "struct x;\n", 0o644)
 	put(t, op("install"), "#!/bin/sh\n", 0o755)
