@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # shirudo's init in the root file system, run to its end by the one unit that should run it. A
 # shirudo whose initrd init completed leaves /run/shirudo/initrd-complete, skips shirudo.service and
-# checks the handover after the boot in shirudo-handover.service (spin-stack/shirudo 88f98882 on).
+# checks the handover after the boot in shirudo-handover.service (spin-stack/shirudo#1 on).
 # Without the mark, shirudo.service runs it before sysinit.target. A root with the mark and no
 # shirudo-handover.service would check no handover, and say nothing. init --check-only passes its
 # pre-flight checks when init itself fails, so what decides is init's own word and its unit's

@@ -56,7 +56,7 @@ what it made in a machine's root, with no person involved (#810), and `boot/shir
 
 The root gets two of shirudo's units, each with the runtime image's drop-in. `shirudo.service`
 runs `shirudo init` before `sysinit.target`. `shirudo-handover.service`, which shirudo ships from
-88f98882 on, runs it after the boot instead once the initrd's init has completed and left
+spin-stack/shirudo#1 on, runs it after the boot instead once the initrd's init has completed and left
 `/run/shirudo/initrd-complete`, and `shirudo.service` is then skipped (#851). A root without the
 second unit would check no handover. `boot:shirudo` fails unless the unit the mark names ran init
 to its end and the other did not run.
@@ -74,7 +74,7 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
 - `systemd-pcrextend` and `systemd-pcrphase-initrd.service`, which extend PCR 11 with
   `enter-initrd` before init and `leave-initrd` after it, and what `systemd-pcrextend` loads with
   `dlopen()`: tpm2-tss's esys, mu, rc, sys and tcti-device, and libcrypto. shirudo's dracut module
-  asks dracut for them (spin-stack/shirudo f7b8e934), and `shirudo-gen-initrd --check` refuses an
+  asks dracut for them (spin-stack/shirudo#2), and `shirudo-gen-initrd --check` refuses an
   initrd without them: the unit runs `systemd-pcrextend --graceful`, which without them measures
   nothing and exits 0. dracut's own `tpm2-tss` module would bring them only where tpm2-tools is
   installed, and with them tpm2-tools and libtss2-fapi, whose libcurl brings GnuTLS, Kerberos,
