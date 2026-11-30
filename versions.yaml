@@ -180,7 +180,7 @@
   kind: git
   source: https://github.com/spin-stack/shirudo.git
   version: spin
-  pin: c9b27b162ec075a69b8e44ff88850f2b24c8849c
+  pin: 27f4cc4ce79b56c97e6a8d05b4cf211c3fe13022
   track: branch
   bump: spin-machine-dev bump
   note: >-
