@@ -3,6 +3,8 @@
 package patched
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -11,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spin-stack/go-tools/versions"
 )
 
 // The sanitized QEMU is the release's configuration, read from qemu/Dockerfile, less only what the
@@ -223,17 +227,150 @@ func TestTheSanitizedQEMUIsLaidOutBesideTheReleasesFirmware(t *testing.T) {
 	}
 }
 
-// The fuzzer is QEMU's libFuzzer target, built with clang under both sanitizers.
+// A member is a file of an LLVM release, its name under the release's top directory.
+type member struct {
+	tar.Header
+	body string
+}
+
+// llvmLayout is a release laid out as LLVM's are, each tool saying it is says: clang a link to
+// clang-23 and clang++ one to clang, llvm-symbolizer, clang's headers, and clang-format and lld,
+// which the fuzzer does not use.
+func llvmLayout(says string) []member {
+	tool := "#!/bin/sh\necho " + says + "\n"
+	return []member{
+		{Header: tar.Header{Name: "bin/", Typeflag: tar.TypeDir, Mode: 0o755}},
+		{Header: tar.Header{Name: "bin/clang-23", Typeflag: tar.TypeReg, Mode: 0o755}, body: tool},
+		{Header: tar.Header{Name: "bin/clang", Typeflag: tar.TypeSymlink, Linkname: "clang-23"}},
+		{Header: tar.Header{Name: "bin/clang++", Typeflag: tar.TypeSymlink, Linkname: "clang"}},
+		{Header: tar.Header{Name: "bin/clang-format", Typeflag: tar.TypeReg, Mode: 0o755}, body: tool},
+		{Header: tar.Header{Name: "bin/lld", Typeflag: tar.TypeReg, Mode: 0o755}, body: tool},
+		{Header: tar.Header{Name: "bin/llvm-symbolizer", Typeflag: tar.TypeReg, Mode: 0o755}, body: tool},
+		{Header: tar.Header{Name: "lib/clang/23/include/", Typeflag: tar.TypeDir, Mode: 0o755}},
+		{Header: tar.Header{Name: "lib/clang/23/include/stddef.h", Typeflag: tar.TypeReg, Mode: 0o644}, body: "/* stddef */\n"},
+	}
+}
+
+// llvmRelease is an LLVM release tarball of version in dir/download, where the fuzzer fetches
+// one, holding members, and the entry that pins it.
+func llvmRelease(t *testing.T, dir, version string, members []member) versions.Entry {
+	t.Helper()
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for _, m := range members {
+		h := m.Header
+		h.Name = "LLVM-" + version + "-Linux-X64/" + h.Name
+		h.Size = int64(len(m.body))
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(m.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tarball := filepath.Join(dir, "download", "LLVM-"+version+"-Linux-X64.tar.zst")
+	if err := os.MkdirAll(filepath.Dir(tarball), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	zstd := exec.Command("zstd", "-q", "-f", "-o", tarball)
+	zstd.Stdin = &archive
+	if out, err := zstd.CombinedOutput(); err != nil {
+		t.Skipf("no zstd here: %v\n%s", err, out)
+	}
+	return pinned(t, version, tarball)
+}
+
+// pinned is the llvm entry of version pinned to file.
+func pinned(t *testing.T, version, file string) versions.Entry {
+	t.Helper()
+	return versions.Entry{Name: "llvm", Kind: versions.Download, Source: "https://llvm.invalid/LLVM-{version}-Linux-X64.tar.zst",
+		Version: version, Pin: sum(t, file)}
+}
+
+// The fuzzer is QEMU's libFuzzer target, built under both sanitizers with the clang of the LLVM
+// release versions.yaml pins, by its path, and named with that release's llvm-symbolizer. Only
+// what that build runs is unpacked, over nothing an earlier unpacking left.
 func TestTheFuzzerIsQEMUsLibFuzzerTargetUnderBothSanitizers(t *testing.T) {
 	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
-	bin, err := Fuzzer(context.Background(), dir, io.Discard)
+	llvm := llvmRelease(t, dir, "23.1.6", llvmLayout("23.1.6"))
+	tools := filepath.Join(dir, "llvm-23.1.6", "bin")
+	put(t, filepath.Join(tools, "stale"), "an earlier unpacking's\n")
+	bin, symbolizer, err := Fuzzer(context.Background(), dir, llvm, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := filepath.Join(dir, "build-fuzz", "qemu-fuzz-x86_64"); bin != want {
 		t.Errorf("the fuzzer is %s, want %s", bin, want)
 	}
-	if got := read(t, calls); !strings.Contains(got, "configure --cc=clang --cxx=clang++ --enable-fuzzing --enable-asan --enable-ubsan") {
+	if got := read(t, calls); !strings.Contains(got, "configure --cc="+tools+"/clang --cxx="+tools+"/clang++ --enable-fuzzing --enable-asan --enable-ubsan") {
 		t.Errorf("calls:\n%s", got)
+	}
+	if want := filepath.Join(tools, "llvm-symbolizer"); symbolizer != want || read(t, symbolizer) == "" {
+		t.Errorf("the symbolizer is %s, want %s, unpacked", symbolizer, want)
+	}
+	if got, err := os.Readlink(filepath.Join(tools, "clang++")); err != nil || got != "clang" {
+		t.Errorf("clang++ is %q, %v, want the release's link to clang", got, err)
+	}
+	if got := read(t, filepath.Join(dir, "llvm-23.1.6", "lib/clang/23/include/stddef.h")); got != "/* stddef */\n" {
+		t.Errorf("clang's headers hold %q", got)
+	}
+	for _, gone := range []string{"stale", "clang-format", "lld"} {
+		if _, err := os.Lstat(filepath.Join(tools, gone)); err == nil {
+			t.Errorf("%s is beside the tools the fuzzer runs", gone)
+		}
+	}
+}
+
+// A release whose clang says another version than the pin's builds no fuzzer.
+func TestTheFuzzerRefusesAClangOfAnotherVersion(t *testing.T) {
+	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+	llvm := llvmRelease(t, dir, "23.1.6", llvmLayout("21.1.8"))
+	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil || !strings.Contains(err.Error(), "clang is 21.1.8, not versions.yaml's llvm 23.1.6") {
+		t.Errorf("a clang 21.1.8: %v", err)
+	}
+	if _, err := os.Stat(calls); err == nil {
+		t.Errorf("configured with it: %s", read(t, calls))
+	}
+}
+
+// A release with a member the unpacking does not know, or one outside the release's directory,
+// or one that is not zstd at all, is refused, and refused promptly however much follows.
+func TestTheFuzzerRefusesAReleaseItCannotUnpack(t *testing.T) {
+	big := member{Header: tar.Header{Name: "lib/clang/23/lib/big.a", Typeflag: tar.TypeReg, Mode: 0o644}, body: strings.Repeat("\x00", 1<<20)}
+	for name, c := range map[string]struct {
+		members []member
+		want    string
+	}{
+		"a hard link": {append([]member{{Header: tar.Header{Name: "bin/clang", Typeflag: tar.TypeLink, Linkname: "bin/clang-23"}}, big}, llvmLayout("23.1.6")...), "of tar type"},
+		"a way out":   {append([]member{{Header: tar.Header{Name: "lib/clang/../../../out", Typeflag: tar.TypeReg, Mode: 0o644}, body: "x"}}, llvmLayout("23.1.6")...), "leaves the release's directory"},
+	} {
+		dir, _ := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+		llvm := llvmRelease(t, dir, "23.1.6", c.members)
+		if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "out")); err == nil {
+			t.Errorf("%s: a file was written outside the release's directory", name)
+		}
+	}
+	dir, _ := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+	tarball := filepath.Join(dir, "download", "LLVM-23.1.6-Linux-X64.tar.zst")
+	put(t, tarball, "not zstd\n")
+	if _, err := exec.LookPath("zstd"); err != nil {
+		t.Skip("no zstd here")
+	}
+	if _, _, err := Fuzzer(context.Background(), dir, pinned(t, "23.1.6", tarball), io.Discard); err == nil || !strings.Contains(err.Error(), "zstd: ") {
+		t.Errorf("a tarball that is not zstd: %v, want zstd's own words", err)
+	}
+}
+
+// With no tree to build there is nothing to fetch a clang for.
+func TestTheFuzzerNeedsATreeBeforeAClang(t *testing.T) {
+	llvm := versions.Entry{Name: "llvm", Kind: versions.Download, Source: "https://llvm.invalid/LLVM-{version}-Linux-X64.tar.zst", Version: "23.1.6", Pin: "0"}
+	if _, _, err := Fuzzer(context.Background(), t.TempDir(), llvm, io.Discard); err == nil || !strings.Contains(err.Error(), "no tree to build") {
+		t.Errorf("no tree: %v", err)
 	}
 }
