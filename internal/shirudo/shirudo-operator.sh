@@ -29,6 +29,17 @@ keys=$work/keys
 chmod 0700 "$keys"
 shirudo genkey --keys-dir="$keys"
 cert=$keys/cert.der
+# spin's egress seal is signed by a key of its own, not by this key (spin-stack/spin#1876). This key
+# vouches for it in the config image, which is what puts it in the .bpf keyring at init. A
+# stranger's key, which nothing vouches for, signs the same seal for the check that it is refused.
+seal_keys=$work/seal-keys
+stranger_keys=$TMPDIR/stranger-keys
+mkdir -m 0700 "$seal_keys" "$stranger_keys"
+shirudo genkey --keys-dir="$seal_keys"
+shirudo genkey --keys-dir="$stranger_keys"
+mkdir -p "$work/config-root/keys/trusted"
+cp "$seal_keys/cert.der" "$work/config-root/keys/trusted/spin-seal.der"
+shirudo keys vouch "$seal_keys/cert.der" -o "$work/config-root/keys/trusted/spin-seal.vouch" --keys-dir="$keys"
 
 echo 'eventlog.max_bytes = 0' >"$work/config-root/etc/shirudo/shirudo.conf"
 cat >"$work/runtime.conf" <<'EOF'
@@ -80,8 +91,9 @@ if shirudo build "$TMPDIR/tcx-dscp.bpf.c" -o "$work/tcx-dscp.upatch" --name tcx-
 	sed 's|SEC("tcx/egress/2")|SEC("tc")|' "$TMPDIR/tcx-dscp.bpf.c" >"$TMPDIR/tcx-dscp-tc.bpf.c"
 	/usr/local/libexec/shirudo/llvm/bin/clang -target bpf -mcpu=v4 -O2 -g -fno-jump-tables -Wno-missing-declarations \
 		-I"$share" -I"$share/bpf/include" -c "$TMPDIR/tcx-dscp-tc.bpf.c" -o "$work/tcx-dscp.o"
-	# spin's egress seal (spin-stack/spin#1901), tcx sections too.
-	shirudo build "$release/seal.bpf.c" -o "$work/seal.upatch" --name spin-seal --keys-dir "$keys"
+	# spin's egress seal (spin-stack/spin#1901), tcx sections too, signed by its own key.
+	shirudo build "$release/seal.bpf.c" -o "$work/seal.upatch" --name spin-seal --keys-dir "$seal_keys"
+	shirudo build "$release/seal.bpf.c" -o "$work/seal-stranger.upatch" --name spin-seal --keys-dir "$stranger_keys"
 elif grep -q "^unsupported section 'tcx/egress/2'" "$TMPDIR/tcx-dscp.err"; then
 	echo "shirudo refuses tcx sections: no tcx-dscp and no seal"
 else

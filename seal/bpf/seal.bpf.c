@@ -20,8 +20,14 @@
  * send without passing tcx; a socket's chown, which rewrites the uid the program reads; and the
  * sysfs files that make the uplink a new device, which runs no program until reconcile.
  *
- * The agent range and DSCP 21 are spin's agentname and netaddr.AgentDSCP, written here a second
- * time (spin-stack/spin#1913).
+ * An agent cannot have root's container daemons send for it either: a connect from an agent's
+ * uid to dockerd's, containerd's or buildkitd's socket is refused (spin-stack/spin#1911). Those
+ * daemons run what they are asked to as root, so a container an agent started through them would
+ * leave as root's.
+ *
+ * The agent range and DSCP 21 are spin's agentname and netaddr.AgentDSCP. spin's agentname test
+ * reads the three defines below out of this file (package seal's Source) and fails when they are
+ * not spin's (spin-stack/spin#1913).
  */
 #include "vmlinux.h"
 #include <bpf/bpf_core_read.h>
@@ -54,6 +60,7 @@ enum seal_refusal {
 	REFUSED_XDP_SOCKET,
 	REFUSED_SOCKET_CHOWN,
 	REFUSED_DEVICE_REBIND,
+	REFUSED_DAEMON_CONNECT,
 	REFUSED_MAX,
 };
 
@@ -326,5 +333,68 @@ int BPF_PROG(spin_seal_file_open, struct file *file, int ret)
 	for (int i = 0; i < sizeof(rebinds) / sizeof(rebinds[0]); i++)
 		if (same(name, rebinds[i]))
 			return refuse(REFUSED_DEVICE_REBIND);
+	return 0;
+}
+
+#define UNIX_PATH_MAX 108
+#define DAEMON_ADDR_MAX 24
+
+/*
+ * The addresses root's container daemons listen on: docker.socket's /run/docker.sock and the
+ * image's containerd.socket's /run/containerd/containerd.sock, containerd's shims and dockerd's
+ * own sockets under those directories, and buildkitd's. A daemon root starts with the /var/run
+ * spelling binds that one, so both are here. An entry that ends in '/' is every address under it.
+ *
+ * Not every socket of root's: an agent still reaches the system bus, journald's stream socket and
+ * systemd-resolved's, which glibc's nss-resolve asks for every name.
+ */
+static const char daemons[][DAEMON_ADDR_MAX] = {
+	"/run/docker.sock", "/var/run/docker.sock",
+	"/run/docker/", "/var/run/docker/",
+	"/run/containerd/", "/var/run/containerd/",
+	"/run/buildkit/", "/var/run/buildkit/",
+};
+
+static __always_inline bool listed(const char *addr, const char *entry)
+{
+	for (int i = 1; i < DAEMON_ADDR_MAX; i++) {
+		if (!entry[i])
+			return entry[i - 1] == '/' || !addr[i];
+		if (addr[i] != entry[i])
+			return false;
+	}
+	return false;
+}
+
+/*
+ * Judged by the address the listener bound, never the path the agent opened: a hard link, a bind
+ * mount or /proc/<pid>/fd/<n> reaches the same listener. An abstract address starts with a NUL
+ * and is none of these. SOCK_SEQPACKET's connect runs this hook too. The uid is the kernel's
+ * (bpf_get_current_uid_gid maps into the initial namespace), and the real one: a setuid program
+ * an agent runs is still the agent's.
+ */
+SEC("lsm/unix_stream_connect")
+int BPF_PROG(spin_seal_unix_stream_connect, struct sock *sock, struct sock *other,
+	     struct sock *newsk, int ret)
+{
+	char addr[UNIX_PATH_MAX] = {};
+	struct unix_address *bound;
+	__u32 uid = bpf_get_current_uid_gid();
+
+	if (ret)
+		return ret;
+	if (uid < AGENT_UID_FIRST || uid > AGENT_UID_LAST)
+		return 0;
+	bound = BPF_CORE_READ((struct unix_sock *)other, addr);
+	if (!bound)
+		return 0;
+	if (bpf_probe_read_kernel_str(addr, sizeof(addr),
+				      (const char *)bound->name + offsetof(struct sockaddr_un, sun_path)) < 0)
+		return refuse(REFUSED_DAEMON_CONNECT);
+	if (addr[0] != '/')
+		return 0;
+	for (int i = 0; i < sizeof(daemons) / sizeof(daemons[0]); i++)
+		if (listed(addr, daemons[i]))
+			return refuse(REFUSED_DAEMON_CONNECT);
 	return 0;
 }

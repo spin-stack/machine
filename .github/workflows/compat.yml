@@ -118,10 +118,10 @@ jobs:
         run: spin-machine-dev changed --base "$BASE" --part kernel go.mod cmd/spin-machine-dev internal/build
 
       # shirudo, its pins, the kernel it hooks, the QEMU it boots on (swtpm and qboot's measured
-      # boot are built there), the machine and the check itself.
+      # boot are built there), the machine, the check itself and spin's egress seal that it signs.
       - name: Does the change reach shirudo
         id: shirudo
-        run: spin-machine-dev changed --base "$BASE" --part shirudo --part kernel --part qemu machine cmd/spin-machine-dev internal/build boot/shirudo_test.go boot/testdata/shirudo-check.sh boot/testdata/shirudo-root.sh internal/shirudo internal/rawroot boot/harness_test.go boot/console_test.go boot/Taskfile.yml go.mod .github/workflows/compat.yml
+        run: spin-machine-dev changed --base "$BASE" --part shirudo --part kernel --part qemu machine cmd/spin-machine-dev internal/build boot/shirudo_test.go boot/testdata/shirudo-check.sh boot/testdata/shirudo-root.sh boot/testdata/seal-check.sh seal internal/shirudo internal/rawroot boot/harness_test.go boot/console_test.go boot/Taskfile.yml go.mod .github/workflows/compat.yml
 
   resume:
     needs: changed

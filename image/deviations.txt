@@ -45,6 +45,8 @@ unwanted /etc/systemd/system/multi-user.target.wants/docker.service
 added /etc/systemd/system/multi-user.target.wants/spin-machine-pressure.service
 added /etc/systemd/system/multi-user.target.wants/spin-machine-static-nodes.service
 added /etc/systemd/system/serial-getty@.service.d/term.conf
+added /etc/systemd/system/shirudo-xdp-reconcile.service
+added /etc/systemd/system/shirudo-xdp-reconcile.timer
 added /etc/systemd/system/sockets.target.wants/containerd.socket
 added /etc/systemd/system/ssh.service.d/10-lane.conf
 added /etc/systemd/system/ssh.service.d/20-no-config-test.conf
@@ -78,6 +80,7 @@ added /etc/systemd/system/systemd-udev-trigger.service.d/10-coldplug.conf
 added /etc/systemd/system/systemd-udev-trigger.service.d/20-startup.conf
 added /etc/systemd/system/systemd-udevd.service
 added /etc/systemd/system/systemd-udevd.service.d/20-startup.conf
+added /etc/systemd/system/timers.target.wants/shirudo-xdp-reconcile.timer
 added /etc/systemd/system/tmp.mount.d/10-size.conf
 added /etc/systemd/system/user-runtime-dir@.service.d/10-lane.conf
 added /etc/systemd/system/user@.service.d/10-lane.conf
@@ -91,6 +94,7 @@ masked /etc/tmpfiles.d/systemd-nologin.conf
 masked /etc/tmpfiles.d/systemd-pstore.conf
 masked /etc/tmpfiles.d/x11.conf
 added /etc/udev/rules.d/40-spin-hotadd.rules
+added /etc/udev/rules.d/90-shirudo-xdp-reconcile.rules
 deleted /etc/update-motd.d/00-header
 deleted /etc/update-motd.d/10-help-text
 deleted /etc/update-motd.d/50-motd-news

@@ -1,0 +1,13 @@
+# docs/image.md, "shirudo's reconcile"
+[Unit]
+Description=shirudo: attach XDP and tcx upatches to new network devices
+After=shirudo.service
+ConditionPathExists=/run/shirudo/bpffs/lsm_link
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+SyslogIdentifier=shirudo
+LimitMEMLOCK=infinity
+TimeoutStartSec=2min
+ExecStart=/run/shirudo/runtime/usr/bin/shirudo upatch reconcile

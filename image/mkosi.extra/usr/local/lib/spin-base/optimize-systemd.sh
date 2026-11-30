@@ -142,6 +142,10 @@ ln -sf /usr/lib/systemd/system/spin-machine-pressure.service \
 # docs/image.md, "Kernel modules"
 ln -sf /usr/lib/systemd/system/spin-machine-static-nodes.service \
     /etc/systemd/system/multi-user.target.wants/spin-machine-static-nodes.service
+# docs/image.md, "shirudo's reconcile"
+mkdir -p /etc/systemd/system/timers.target.wants
+ln -sf /etc/systemd/system/shirudo-xdp-reconcile.timer \
+    /etc/systemd/system/timers.target.wants/shirudo-xdp-reconcile.timer
 
 # docs/image.md, "The first login's target"
 log "Setting default target to the first login's..."
