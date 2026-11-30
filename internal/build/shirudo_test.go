@@ -3,6 +3,7 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"debug/elf"
 	"os"
@@ -157,9 +158,6 @@ func TestAKernelPatchHasASubjectAndADiff(t *testing.T) {
 	}
 }
 
-// shirudoTree lays out what the shirudo part leaves in out: bin as the guest's shirudo and the
-// operator's shirudo-build, their licences and packages, a clang of the pinned LLVM and the rest of
-// the operator half.
 func mustCopy(t *testing.T, from, to string) {
 	t.Helper()
 	b, err := os.ReadFile(from)
@@ -171,6 +169,9 @@ func mustCopy(t *testing.T, from, to string) {
 	}
 }
 
+// shirudoTree lays out what the shirudo part leaves in out: bin as the guest's shirudo and the
+// operator's shirudo-build, their licences and packages, a clang of the pinned LLVM, the rest of
+// the operator half and the objects that clang compiles.
 func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 	t.Helper()
 	b, err := os.ReadFile(bin)
@@ -182,11 +183,12 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 	for f, content := range map[string][]byte{
 		ShirudoBinary: b, ShirudoLicenses: []byte("licences"), ShirudoPackages: []byte("libc6-dev 2.43 amd64\n"),
 		ShirudoOperatorPackages: []byte("dracut-core 110 amd64\n"),
-		op(ShirudoBuild):        b, op(ShirudoClang): []byte("#!/bin/sh\necho " + llvm.Version + "\n"),
+		op(ShirudoBuild):        b, op(ShirudoClang): []byte(fakeClang(llvm.Version)),
 		op("install"): []byte("#!/bin/sh\n"), op("licenses.txt"): []byte("licences"),
 		op("debs/Packages"): []byte("Package: dracut-core\n"), op("debs/wanted"): []byte("dracut-core\n"),
 		op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"): []byte("#!/bin/sh\n"),
 		op("share/shirudo/vmlinux.h"):                       []byte("struct x;\n"),
+		op("share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"): []byte("af-alg-block\n"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, f)), 0o755); err != nil {
 			t.Fatal(err)
@@ -195,6 +197,18 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 			t.Fatal(err)
 		}
 	}
+	if err := compileObjects(Options{Root: repo, Out: out}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// repo is the repository, from this package's directory: the seal's source is in it.
+var repo = filepath.Join("..", "..")
+
+// fakeClang is a clang of version whose object is its source, written where -o says.
+func fakeClang(version string) string {
+	return "#!/bin/sh\n[ \"$1\" = -dumpversion ] && { echo " + version + "; exit 0; }\n" +
+		"while [ $# -gt 1 ]; do case $1 in -c) src=$2;; -o) obj=$2;; esac; shift; done\ncat \"$src\" >\"$obj\"\n"
 }
 
 // The shirudo a release ships is a static binary that names the pinned commit, with its licences
@@ -216,7 +230,7 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	load := []elf.Prog64{{Type: uint32(elf.PT_LOAD)}}
 	out := t.TempDir()
 	shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
-	o := Options{Out: out, Pins: v}
+	o := Options{Root: repo, Out: out, Pins: v}
 	if err := VerifyShirudo(o); err != nil {
 		t.Errorf("a static shirudo of the pin: %v", err)
 	}
@@ -231,7 +245,7 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		out := t.TempDir()
 		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
 		_ = os.Remove(filepath.Join(out, name))
-		if err := VerifyShirudo(Options{Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), want) {
+		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no %s: %v", name, err)
 		}
 	}
@@ -246,14 +260,14 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		if _, err := os.Stat(c.bin); err == nil {
 			shirudoTree(t, out, c.bin, v)
 		}
-		if err := VerifyShirudo(Options{Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", what, err, c.want)
 		}
 	}
 	dynamic := t.TempDir()
 	shirudoTree(t, dynamic, named(t, load, e.Pin[:7]), v)
 	mustCopy(t, named(t, append(load, elf.Prog64{Type: uint32(elf.PT_INTERP)}), e.Pin[:7]), filepath.Join(dynamic, ShirudoOperator, ShirudoBuild))
-	if err := VerifyShirudo(Options{Out: dynamic, Pins: v}); err == nil || !strings.Contains(err.Error(), "is linked dynamically") {
+	if err := VerifyShirudo(Options{Root: repo, Out: dynamic, Pins: v}); err == nil || !strings.Contains(err.Error(), "is linked dynamically") {
 		t.Errorf("a dynamic shirudo-build: %v", err)
 	}
 	other := t.TempDir()
@@ -261,19 +275,94 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, ShirudoOperator, ShirudoClang), []byte("#!/bin/sh\necho 22.1.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyShirudo(Options{Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "is clang 22.1.0") {
+	if err := VerifyShirudo(Options{Root: repo, Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "is clang 22.1.0") {
 		t.Errorf("another clang: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(other, ShirudoOperator, ShirudoClang), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyShirudo(Options{Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "clang -dumpversion") {
+	if err := VerifyShirudo(Options{Root: repo, Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "clang -dumpversion") {
 		t.Errorf("a clang that does not run: %v", err)
 	}
-	if err := VerifyShirudo(Options{Out: out, Pins: pinsWithout(t, "llvm")}); err == nil {
+	if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: pinsWithout(t, "llvm")}); err == nil {
 		t.Error("no llvm pin gave no error")
 	}
-	if err := VerifyShirudo(Options{Out: out, Pins: pinsWithout(t, "shirudo")}); err == nil {
+	if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: pinsWithout(t, "shirudo")}); err == nil {
 		t.Error("no shirudo pin gave no error")
 	}
+}
+
+// The objects an installation signs are each the build of its source in this tree, and the
+// directory holds nothing else: a stale object, a missing one, one nothing compiles and a source
+// that no longer compiles are each refused, naming it.
+func TestShirudoObjectsAreTheBuildOfTheirSource(t *testing.T) {
+	v := pins(t)
+	e, _ := v.Get("shirudo")
+	bin := writeELF(t, []elf.Prog64{{Type: uint32(elf.PT_LOAD)}})
+	f, err := os.OpenFile(bin, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("shirudo version " + e.Pin[:7] + "\n")
+	_ = f.Close()
+	objects := func(t *testing.T) string {
+		out := t.TempDir()
+		shirudoTree(t, out, bin, v)
+		return out
+	}
+	out := objects(t)
+	seal, err := os.ReadFile(filepath.Join(out, ShirudoObjects, "spin-seal.o"))
+	if err != nil || !bytes.Equal(seal, mustReadFile(t, filepath.Join(repo, "seal/bpf/seal.bpf.c"))) {
+		t.Fatalf("the seal's object is not its build: %v", err)
+	}
+	for what, c := range map[string]struct {
+		change func(out string) error
+		want   string
+	}{
+		"a stale object": {func(out string) error {
+			return os.WriteFile(filepath.Join(out, ShirudoObjects, "spin-seal.o"), []byte("old"), 0o644)
+		}, ShirudoObjects + "/spin-seal.o is not the build of"},
+		"a missing object": {func(out string) error {
+			return os.Remove(filepath.Join(out, ShirudoObjects, "af-alg-block.o"))
+		}, "holds [spin-seal.o], and the shirudo part compiles [af-alg-block.o spin-seal.o]"},
+		"an object nothing compiles": {func(out string) error {
+			return os.WriteFile(filepath.Join(out, ShirudoObjects, "other.o"), nil, 0o644)
+		}, "holds [af-alg-block.o other.o spin-seal.o]"},
+		"no objects": {func(out string) error {
+			return os.RemoveAll(filepath.Join(out, ShirudoObjects))
+		}, "missing the shirudo objects"},
+		"a source that does not compile": {func(out string) error {
+			clang := filepath.Join(out, ShirudoOperator, ShirudoClang)
+			return os.WriteFile(clang, []byte("#!/bin/sh\n[ \"$1\" = -dumpversion ] && { echo "+mustVersion(t, v)+"; exit 0; }\necho refused; exit 1\n"), 0o755)
+		}, "compiling the spin-seal object from"},
+		"a source that is not there": {func(out string) error {
+			return os.Remove(filepath.Join(out, ShirudoOperator, "share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"))
+		}, "reading the af-alg-block object's source"},
+	} {
+		out := objects(t)
+		if err := c.change(out); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", what, err, c.want)
+		}
+	}
+}
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func mustVersion(t *testing.T, v *versions.Versions) string {
+	t.Helper()
+	llvm, err := v.Get("llvm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return llvm.Version
 }

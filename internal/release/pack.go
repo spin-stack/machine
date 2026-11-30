@@ -12,6 +12,7 @@ package release
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -101,6 +102,9 @@ func Pack(ctx context.Context, o Options) (Packed, error) {
 		}
 	}
 	say(o.Stderr, "packed %d files into %s", len(files), name)
+	if err := writeObjects(share); err != nil {
+		return Packed{}, err
+	}
 
 	manifest, err := Manifest(o, share)
 	if err != nil {
@@ -202,6 +206,15 @@ func shipped(o Options, top, share string) ([]file, error) {
 	files = append(files,
 		file{fromOut(build.ShirudoBinary), at(build.ShirudoBinary), "the shirudo binary", 0o755},
 		file{fromOut(build.ShirudoLicenses), at(build.ShirudoLicenses), "shirudo's licence texts", 0o644})
+	// The objects an installation signs, each the build of its source (build.ShirudoObjects), every
+	// one the directory holds: ObjectsRecord names what is packed, and a list here could leave one out.
+	objects, _ := filepath.Glob(fromOut(build.ShirudoObjects + "/*.o"))
+	if len(objects) == 0 {
+		return nil, fmt.Errorf("missing every shirudo object in %s (spin-machine-dev build shirudo makes them)", fromOut(build.ShirudoObjects))
+	}
+	for _, p := range objects {
+		files = append(files, file{p, at(build.ShirudoObjects + "/" + filepath.Base(p)), "the shirudo object " + filepath.Base(p), 0o644})
+	}
 	// mkfs.ext4 and the configuration it reads together: what an ext4 is made with is what both
 	// default to. debugfs, e2fsck and dumpe2fs from the same build: the probes edit a copy of the
 	// base image with this debugfs, because an older one refuses features it does not know.
@@ -251,6 +264,42 @@ func shipped(o Options, top, share string) ([]file, error) {
 		file{fromOut("licenses.txt"), at("licenses.txt"), "the image's licence texts", 0o644},
 	)
 	return files, nil
+}
+
+// ObjectsRecord is the release's record of what an installation may sign, under
+// usr/share/spin-stack: one Object for each file in build.ShirudoObjects, which an installation's
+// control plane signs and nothing else (spin-stack/spin#2043). The tarball's provenance covers it.
+const ObjectsRecord = "shirudo/objects.json"
+
+// An Object is one entry of ObjectsRecord: the upatch name the object is signed under, its path
+// under usr/share/spin-stack and its sha256.
+type Object struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+// writeObjects writes ObjectsRecord under share from the objects packed there, each named by its
+// file.
+func writeObjects(share string) error {
+	packed, _ := filepath.Glob(filepath.Join(share, build.ShirudoObjects, "*.o"))
+	var objects []Object
+	for _, p := range packed {
+		sum, err := build.FileSHA256(p)
+		if err != nil {
+			return err
+		}
+		objects = append(objects, Object{Name: strings.TrimSuffix(filepath.Base(p), ".o"),
+			Path: build.ShirudoObjects + "/" + filepath.Base(p), SHA256: sum})
+	}
+	b, err := json.MarshalIndent(objects, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding %s: %w", ObjectsRecord, err)
+	}
+	if err := os.WriteFile(filepath.Join(share, ObjectsRecord), append(b, '\n'), 0o644); err != nil { //nolint:gosec // shipped, read by everyone
+		return fmt.Errorf("writing %s: %w", ObjectsRecord, err)
+	}
+	return nil
 }
 
 // packOperator packs shirudo's operator half into OperatorTarball beside the main tarball, with its

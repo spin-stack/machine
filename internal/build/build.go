@@ -93,8 +93,9 @@ var Parts = []Part{
 		make: makeQEMU, check: checkQEMU},
 	{Name: "kernel", Paths: []string{"kernel"}, Pins: strings.Fields("debian debian-snapshot kernel moby-check-config sparse"),
 		make: makeKernel, check: VerifyKernel},
-	// shirudo's BPF objects are compiled against the kernel's BTF, so it is made with the kernel.
-	{Name: "shirudo", Needs: []string{"kernel"}, Paths: []string{"shirudo"}, Pins: shirudoPins,
+	// shirudo's BPF objects are compiled against the kernel's BTF, so it is made with the kernel,
+	// and so are the objects an installation signs, the seal among them (ShirudoObjects).
+	{Name: "shirudo", Needs: []string{"kernel"}, Paths: []string{"shirudo", "seal/bpf"}, Pins: shirudoPins,
 		make: makeShirudo, check: VerifyShirudo},
 	{Name: "e2fsprogs", Paths: []string{"e2fsprogs"}, Pins: strings.Fields("e2fsprogs-builder e2fsprogs"),
 		make: makeE2fsprogs, check: VerifyE2fsprogs},

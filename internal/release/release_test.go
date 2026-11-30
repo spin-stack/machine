@@ -6,6 +6,9 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -88,6 +91,8 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(out, "sbom/qemu.apk"), apkDB("glib-static,pcre2-static,libffi-dev,pixman-static,zlib-static,libseccomp-static,libcap-ng-static,liburing-dev,libaio-dev,gettext-static,openssl-libs-static,jemalloc-static,musl-dev,gcc"), 0o644)
 	put(t, filepath.Join(out, build.ShirudoBinary), "shirudo", 0o755)
 	put(t, filepath.Join(out, build.ShirudoLicenses), "shirudo's licences", 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal", 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
 	put(t, filepath.Join(out, build.ShirudoPackages), "libc6-dev 2.43-2ubuntu2.7 amd64\nlibelf-dev 0.194-4 amd64\n", 0o644)
 	op := filepath.Join(out, build.ShirudoOperator)
 	put(t, filepath.Join(op, "install"), "#!/bin/sh\n", 0o755)
@@ -153,6 +158,7 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 	got := listing(t, packed.Tarball)
 	want := map[string]int64{"LICENSE": 0o644, "NOTICE": 0o644, share + "image/rootfs.qcow2": 0o444, share + "bin/qemu-img": 0o755, share + "bin/swtpm": 0o755, share + "bin/passt": 0o755, share + "bin/spin-machine": 0o755, share + "go-licenses.txt": 0o644, share + "alpine-licenses.txt": 0o644,
 		share + "guest/shirudo": 0o755, share + "shirudo-licenses.txt": 0o644,
+		share + "shirudo/objects/spin-seal.o": 0o644, share + "shirudo/objects/af-alg-block.o": 0o644, share + "shirudo/objects.json": 0o644,
 		share + "bin/debugfs": 0o755, share + "qemu/qboot.bin": 0o644, share + "qemu/qboot-mtrr.patch": 0o644, share + "qemu/qboot-pam.patch": 0o644,
 		share + "qemu/swtpm-s.patch": 0o644,
 		share + "qemu/qboot-COPYING": 0o644, share + "qemu/patches/0001-a.patch": 0o644, share + "kernel/patches/0001-k.patch": 0o644,
@@ -163,8 +169,8 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 			t.Errorf("%s: in the tarball %v, mode %o; want %o", f, ok, m, mode)
 		}
 	}
-	if len(got) != 41 {
-		t.Errorf("the tarball holds %d files, want 41: %v", len(got), slices.Sorted(func(yield func(string) bool) {
+	if len(got) != 44 {
+		t.Errorf("the tarball holds %d files, want 44: %v", len(got), slices.Sorted(func(yield func(string) bool) {
 			for k := range got {
 				if !yield(k) {
 					return
@@ -244,6 +250,66 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 	}
 	if !pedigree["openssh-source"] {
 		t.Error("the SBOM's openssh-source has no pedigree")
+	}
+}
+
+// The release's record of what an installation may sign names each object the tarball ships, by
+// its upatch name, its path under usr/share/spin-stack and the sha256 of the file shipped there,
+// and a build without the objects is not packed.
+func TestTheObjectsRecordNamesTheShippedObjects(t *testing.T) {
+	root, out := tree(t)
+	o := options(t, root, out)
+	packed, err := Pack(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := Name(o.Version) + "/usr/share/spin-stack/"
+	files := contents(t, packed.Tarball)
+	var objects []Object
+	if err := json.Unmarshal(files[share+ObjectsRecord], &objects); err != nil {
+		t.Fatalf("%s: %v", ObjectsRecord, err)
+	}
+	var names []string
+	for _, obj := range objects {
+		names = append(names, obj.Name)
+		body, ok := files[share+obj.Path]
+		if sum := sha256.Sum256(body); !ok || obj.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Errorf("%s names %s at %s with sha256 %s, and the tarball has %v there", ObjectsRecord, obj.Name, obj.Path, obj.SHA256, ok)
+		}
+	}
+	if !slices.Equal(names, []string{"af-alg-block", "spin-seal"}) {
+		t.Errorf("%s names %v", ObjectsRecord, names)
+	}
+	if err := os.RemoveAll(filepath.Join(out, build.ShirudoObjects)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pack(context.Background(), o); err == nil || !strings.Contains(err.Error(), "missing every shirudo object") {
+		t.Errorf("a build without the objects packed: %v", err)
+	}
+}
+
+// contents is every regular file in the tarball at path, by its name.
+func contents(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+	z, err := gzip.NewReader(mustOpen(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := tar.NewReader(z)
+	files := map[string][]byte{}
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return files
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if files[h.Name], err = io.ReadAll(r); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 
