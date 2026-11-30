@@ -224,3 +224,36 @@ func TestAWithdrawnReleaseIsNeverTheOneMeasuredAgainst(t *testing.T) {
 		t.Errorf("Tags = %v", got)
 	}
 }
+
+// A release whose shirudo machine cannot be made is a cell that says why, in every probe that
+// boots it, and the ladder measures the others: v20261129.01's report lost its whole ladder to
+// v20261127.03's (#882).
+func TestALadderMeasuresTheOthersWhenAReleasesShirudoMachineCannotBeMade(t *testing.T) {
+	Probes["booter"] = booter{&recorder{phases: 1, rows: []string{"r"}}}
+	Probes["booter2"] = booter{&recorder{phases: 1, rows: []string{"r"}}}
+	t.Cleanup(func() { delete(Probes, "booter"); delete(Probes, "booter2") })
+	saved := ladderProbes
+	ladderProbes = []string{"booter", "booter2"}
+	t.Cleanup(func() { ladderProbes = saved })
+	unmade, _ := shirudoTree(t, "v1", false)
+	made, _ := shirudoTree(t, "v2", true)
+	var log strings.Builder
+	l, err := RunLadder(t.Context(), []*Tree{unmade, made}, 1, t.TempDir(), &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Results) != 2 {
+		t.Fatalf("results %+v", l.Results)
+	}
+	for i, p := range ladderProbes {
+		if r := l.Results[i]; len(r.Samples) != 1 || r.Samples[0].Tree != "v2" {
+			t.Errorf("%s measured %+v", p, r.Samples)
+		}
+		if why := l.Cannot[p]["v1"]; !strings.HasPrefix(why, "its shirudo machine could not be made: ") || strings.Contains(why, "\n") {
+			t.Errorf("%s: why %q", p, why)
+		}
+	}
+	if n := strings.Count(log.String(), "ladder: v1's shirudo machine could not be made: "); n != 1 {
+		t.Errorf("the log says the whole refusal %d times:\n%s", n, log.String())
+	}
+}
