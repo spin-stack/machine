@@ -25,6 +25,13 @@ df -h / "$op"
 "$release/shirudo-operator/install"
 command -v shirudo shirudo-build shirudo-gen-image shirudo-gen-runtime shirudo-gen-initrd llvm-strip
 
+# This guest runs at confidentiality, which withholds bpf_probe_read_kernel() from shirudo's
+# programs (#734): the pre-flight names the lockdown level, and fails, before an init would.
+echo "lockdown: $(cat /sys/kernel/security/lockdown)"
+preflight=$(shirudo init --check-only 2>&1) || true
+echo "$preflight"
+echo "$preflight" | grep -Eq '^[[:space:]]+FAIL[[:space:]]+kernel_lockdown: lockdown is at confidentiality'
+
 keys=$work/keys
 chmod 0700 "$keys"
 shirudo genkey --keys-dir="$keys"
