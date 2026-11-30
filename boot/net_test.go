@@ -37,22 +37,7 @@ func TestAGuestOnPasstReachesTheInternet(t *testing.T) {
 	if err != nil {
 		t.Skipf("the tree has no passt (%v): a QEMU built without it, as sanitize.yml's is", err)
 	}
-	// passt sandboxes itself in a user namespace of its own, and dies when it cannot make one: a
-	// host that refuses is said here, before a guest boots with no network. Asked of passt itself,
-	// run as Start runs it on a socket whose other end is already closed, since what decides is the
-	// AppArmor profile passt runs under, its own once it is installed, and not this test's.
-	// The host's restriction is logged either way: compat's pass is worth something only with it on.
-	var sysctls []string
-	for _, k := range []string{"kernel/apparmor_restrict_unprivileged_userns", "kernel/apparmor_restrict_unprivileged_unconfined", "user/max_user_namespaces"} {
-		v, _ := os.ReadFile("/proc/sys/" + k)
-		sysctls = append(sysctls, k+"="+strings.TrimSpace(string(v)))
-	}
-	t.Logf("this host: %s", strings.Join(sysctls, " "))
-	if said, err := passtSandboxes(passt); err != nil {
-		t.Fatalf("passt could not make its sandbox on this host: %v: %s(%s). Where AppArmor refuses an unprivileged process a user namespace, passt's own profile lets it make one: "+
-			"spin-machine apparmor --release %s | sudo tee /etc/apparmor.d/%s && sudo apparmor_parser -r /etc/apparmor.d/%s (docs/machine.md, \"A network without root\")",
-			err, said, strings.Join(sysctls, " "), out, machine.PasstProfileName, machine.PasstProfileName)
-	}
+	requirePasstSandbox(t, passt, out)
 	t.Run("on passt", func(t *testing.T) {
 		root := newRawRoot(t, out, base)
 		oneshotAtBoot(t, root, "net-check", "Environment=NET=passt")
@@ -65,6 +50,28 @@ func TestAGuestOnPasstReachesTheInternet(t *testing.T) {
 		oneshotAtBoot(t, root, "net-check", "Environment=NET=none")
 		t.Log(checkOnConsole(t, rel, root, "NET_CHECK_OK", "NET_CHECK_FAILED"))
 	})
+}
+
+// requirePasstSandbox fails t unless passt makes its user namespace on this host. passt sandboxes
+// itself in one of its own and dies when it cannot: a host that refuses is said here, before a
+// guest boots with no network, whose first sign was a datagram that never left (run
+// 46336169430). Asked of passt itself, run as Start runs it on a socket whose other end is
+// already closed, since what decides is the AppArmor profile passt runs under, its own once it is
+// installed, and not this test's. The host's restriction is logged either way: a pass in CI is
+// worth something only with it on.
+func requirePasstSandbox(t *testing.T, passt, out string) {
+	t.Helper()
+	var sysctls []string
+	for _, k := range []string{"kernel/apparmor_restrict_unprivileged_userns", "kernel/apparmor_restrict_unprivileged_unconfined", "user/max_user_namespaces"} {
+		v, _ := os.ReadFile("/proc/sys/" + k)
+		sysctls = append(sysctls, k+"="+strings.TrimSpace(string(v)))
+	}
+	t.Logf("this host: %s", strings.Join(sysctls, " "))
+	if said, err := passtSandboxes(passt); err != nil {
+		t.Fatalf("passt could not make its sandbox on this host: %v: %s(%s). Where AppArmor refuses an unprivileged process a user namespace, passt's own profile lets it make one: "+
+			"spin-machine apparmor --release %s | sudo tee /etc/apparmor.d/%s && sudo apparmor_parser -r /etc/apparmor.d/%s (docs/machine.md, \"A network without root\")",
+			err, said, strings.Join(sysctls, " "), out, machine.PasstProfileName, machine.PasstProfileName)
+	}
 }
 
 // passtSandboxes runs passt with a socket whose other end is closed: it makes its user namespace

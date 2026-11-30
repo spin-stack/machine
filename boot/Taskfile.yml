@@ -50,12 +50,16 @@ tasks:
       passt's AppArmor profile for the tree's passt, installed and loaded with the commands
       docs/machine.md gives a reader ("A network without root"): what lets passt make its user
       namespace on a host whose AppArmor refuses one to an unprivileged process, as the runners'
-      Ubuntu 26.04 image does (run 45798835676). compat.yml runs it before boot:net, with the
-      restriction left on. Needs sudo.
+      Ubuntu 26.04 image does (run 45798835676). compat.yml runs it before boot:net and
+      boot:shirudo-here, parts.yml before boot:shirudo-here, and boot:shirudo-packed on the tree
+      it unpacked (TREE), since each boots a NIC on passt. The restriction stays on (run
+      46336169430: without the profile passt died and eth0 carried nothing). Needs sudo.
     cmds:
       - |
         set -euo pipefail
-        "$SPIN_MACHINE_OUTPUT/bin/spin-machine" apparmor --release "$SPIN_MACHINE_OUTPUT" | sudo tee /etc/apparmor.d/spin-machine-passt > /dev/null
+        tree="{{.TREE}}"
+        tree="${tree:-$SPIN_MACHINE_OUTPUT}"
+        "$tree/bin/spin-machine" apparmor --release "$tree" | sudo tee /etc/apparmor.d/spin-machine-passt > /dev/null
         sudo apparmor_parser -r /etc/apparmor.d/spin-machine-passt
 
   net:
@@ -319,7 +323,8 @@ tasks:
     desc: >-
       boot:shirudo on a packed release, TARBALL, and the operator tarball beside it, each checked
       against its .sha256 and unpacked there, the second over the first: release.yml's shirudo
-      job, which runs it on what the release job packed before anything is published.
+      job, which runs it on what the release job packed before anything is published. The tree's
+      passt gets its AppArmor profile (passt-apparmor), so it needs sudo.
     requires:
       vars: [TARBALL]
     vars:
@@ -327,11 +332,16 @@ tasks:
         sh: dirname "{{.TARBALL}}"
       NAME:
         sh: basename "{{.TARBALL}}" .tar.gz
+      TREE:
+        sh: realpath -m "{{.DIR}}/{{.NAME}}/usr/share/spin-stack"
     cmds:
       - cd "{{.DIR}}" && sha256sum -c "{{.NAME}}.tar.gz.sha256" "{{.NAME}}.shirudo-operator.tar.gz.sha256"
       - tar -xzf "{{.TARBALL}}" -C "{{.DIR}}"
       - tar -xzf "{{.DIR}}/{{.NAME}}.shirudo-operator.tar.gz" -C "{{.DIR}}"
-      - SPIN_MACHINE_OUTPUT="$(realpath "{{.DIR}}/{{.NAME}}/usr/share/spin-stack")" SPIN_SHIRUDO_TEST=1 go test ./boot/ -run '^TestTheShippedShirudoRunsOnTheRelease$' -count=1 -v -timeout 45m
+      - task: passt-apparmor
+        vars:
+          TREE: '{{.TREE}}'
+      - SPIN_MACHINE_OUTPUT="{{.TREE}}" SPIN_SHIRUDO_TEST=1 go test ./boot/ -run '^TestTheShippedShirudoRunsOnTheRelease$' -count=1 -v -timeout 45m
 
   modules:
     desc: >-
