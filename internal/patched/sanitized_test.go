@@ -374,3 +374,73 @@ func TestTheFuzzerNeedsATreeBeforeAClang(t *testing.T) {
 		t.Errorf("no tree: %v", err)
 	}
 }
+
+// What a workflow exports for the sanitizers: each process's log under logs and, once the fuzzer
+// names one, the llvm-symbolizer that gives a frame its file and line.
+func TestTheSanitizersOptionsNameTheirLogsAndTheSymbolizer(t *testing.T) {
+	logs := filepath.Join("/w", "logs")
+	if got, want := SanitizerOptions(logs, ""), []string{
+		"ASAN_OPTIONS=log_path=/w/logs/sanitizer:verbosity=1:detect_leaks=0",
+		"UBSAN_OPTIONS=log_path=/w/logs/sanitizer:print_stacktrace=1",
+	}; !slices.Equal(got, want) {
+		t.Errorf("no symbolizer: %q, want %q", got, want)
+	}
+	if got, want := SanitizerOptions(logs, "/l/bin/llvm-symbolizer"), []string{
+		"ASAN_OPTIONS=log_path=/w/logs/sanitizer:external_symbolizer_path=/l/bin/llvm-symbolizer:verbosity=1:detect_leaks=0",
+		"UBSAN_OPTIONS=log_path=/w/logs/sanitizer:external_symbolizer_path=/l/bin/llvm-symbolizer:print_stacktrace=1",
+	}; !slices.Equal(got, want) {
+		t.Errorf("a symbolizer: %q, want %q", got, want)
+	}
+}
+
+// A release whose clang does not run builds no fuzzer, and says it could not ask its version.
+func TestTheFuzzerRefusesAClangThatDoesNotRun(t *testing.T) {
+	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+	members := llvmLayout("23.1.6")
+	for i := range members {
+		if members[i].Name == "bin/clang-23" {
+			members[i].body = "#!/bin/sh\nexit 3\n"
+		}
+	}
+	llvm := llvmRelease(t, dir, "23.1.6", members)
+	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil || !strings.Contains(err.Error(), "its version") {
+		t.Errorf("a clang that exits 3: %v", err)
+	}
+	if _, err := os.Stat(calls); err == nil {
+		t.Errorf("configured with it: %s", read(t, calls))
+	}
+}
+
+// A tarball that is not the one versions.yaml pins is not unpacked: it is fetched again from the
+// pin's source, which here answers nothing.
+func TestTheFuzzerUnpacksOnlyThePinnedRelease(t *testing.T) {
+	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+	llvm := llvmRelease(t, dir, "23.1.6", llvmLayout("23.1.6"))
+	llvm.Pin = strings.Repeat("0", 64)
+	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil {
+		t.Error("a tarball that is not the pinned one built a fuzzer")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "llvm-23.1.6")); err == nil {
+		t.Error("it was unpacked")
+	}
+	if _, err := os.Stat(calls); err == nil {
+		t.Errorf("configured with it: %s", read(t, calls))
+	}
+}
+
+// A configure that fails builds nothing.
+func TestTheFuzzerStopsWhereConfigureFails(t *testing.T) {
+	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+	configure := filepath.Join(dir, "src/configure")
+	put(t, configure, "#!/bin/sh\necho configure >> "+calls+"\nexit 1\n")
+	if err := os.Chmod(configure, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	llvm := llvmRelease(t, dir, "23.1.6", llvmLayout("23.1.6"))
+	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil {
+		t.Error("a failed configure built a fuzzer")
+	}
+	if got := read(t, calls); strings.Contains(got, "ninja") {
+		t.Errorf("ninja ran after configure failed:\n%s", got)
+	}
+}

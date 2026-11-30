@@ -265,3 +265,13 @@ func TestPatchedSanitizedAndFuzzerNeedTheTree(t *testing.T) {
 		}
 	}
 }
+
+// fuzzer builds with versions.yaml's llvm, and a checkout that pins none says so before it builds.
+func TestPatchedFuzzerNeedsTheLLVMPin(t *testing.T) {
+	root := checkout(t)
+	raw := read(t, filepath.Join(root, "versions.yaml"))
+	put(t, filepath.Join(root, "versions.yaml"), strings.NewReplacer("- name: llvm\n", "- name: llvm-unpinned\n", "track: with llvm\n", "track: with llvm-unpinned\n").Replace(raw), 0o644)
+	if stdout, stderr, status := verb(t, "patched", "fuzzer"); status != 2 || stdout != "" || !strings.Contains(stderr, "llvm") {
+		t.Errorf("no llvm pin: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+}
