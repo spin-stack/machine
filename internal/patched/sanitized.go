@@ -252,6 +252,12 @@ func untarTools(r io.Reader, root string) error {
 		case tar.TypeDir:
 			err = os.MkdirAll(to, 0o755)
 		case tar.TypeSymlink:
+			// LLVM links a tool to its sibling (clang++ to clang). A target that is a name in the
+			// same directory keeps every link, and every member written through one, inside root,
+			// where a target with a directory in it can lead out through the links before it.
+			if h.Linkname != filepath.Base(h.Linkname) || !filepath.IsLocal(h.Linkname) {
+				return fmt.Errorf("%s links to %s, which is not a name beside it", h.Name, h.Linkname)
+			}
 			err = os.Symlink(h.Linkname, to)
 		case tar.TypeReg:
 			err = writeFile(to, tr, h.FileInfo().Mode().Perm())
