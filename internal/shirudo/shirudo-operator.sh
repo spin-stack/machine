@@ -65,7 +65,11 @@ install -D -m 0644 "$work/uki-bootstrap.conf" /etc/shirudo/shirudo.conf
 preflight=$(shirudo init --check-only 2>&1) || true
 rm /etc/shirudo/shirudo.conf
 echo "$preflight"
-echo "$preflight" | grep -Eq '^[[:space:]]+FAIL[[:space:]]+kernel_lockdown: lockdown is at confidentiality'
+# A shirudo from before shirudo-dev/shirudo#420 has no such check, and a later ladder makes an
+# earlier release's machine with this script.
+case $preflight in
+*kernel_lockdown*) echo "$preflight" | grep -Eq '^[[:space:]]+FAIL[[:space:]]+kernel_lockdown: lockdown is at confidentiality' ;;
+esac
 
 share=/usr/local/share/shirudo
 shirudo build "$share/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" \

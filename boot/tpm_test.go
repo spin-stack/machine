@@ -226,8 +226,7 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 	// shirudo's initrd is ~62 MB, and QEMU puts an initrd at the top of the memory below 4 GiB.
 	// Under SeaBIOS one that size covered the ACPI tables, the kernel ran without ACPI and no TPM
 	// was enumerated (#719). qboot puts the tables below 1 MiB, and the kernel's own log says where
-	// each went. 512 MiB and not spin's 128: at 128 the kernel runs out of memory unpacking 62 MB
-	// into its rootfs and panics before userspace, whatever the tables (spin-stack/spin#1708).
+	// each went.
 	t.Run("a shirudo-sized initrd leaves the TPM where the guest finds it", func(t *testing.T) {
 		pad := make([]byte, 62<<20)
 		if _, err := rand.Read(pad); err != nil {
@@ -240,7 +239,6 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 		s, mac := r.next(t, "/bin/sh")
 		s.Initrd = initrd
 		tpm(t.TempDir())(&s)
-		s.Memory.BaseMB = 512
 		g := startGuest(t, s, mac, nil)
 		if err := g.Boot(ctx, disk(t)); err != nil {
 			t.Fatalf("booting: %v\n%s", err, g.said())

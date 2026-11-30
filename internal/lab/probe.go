@@ -83,7 +83,7 @@ func (o Options) Fields(name string) []string { return strings.Fields(o[name]) }
 
 // shape is the machine every probe boots unless a run asks for another: the one spin boots a
 // workspace in, so that the goal is measured on the machine its users get. spin-stack/spin at
-// c12bd87 (2026-11-20): internal/runner/vmm/vmm.go's canonicalBootCPUs, canonicalMemory,
+// 7d4abdf03 (2026-11-23): internal/runner/vmm/vmm.go's canonicalBootCPUs, canonicalMemory,
 // defaultMaxCPUs and defaultMaxMemory. The hotplug controller's targets are spin's
 // controllerTargets (internal/runner/qemu/spec.go, 16 since c0ffbc0, 2026-11-20): 4 for disks
 // attached at run time and the rest for extensions. 16 against the 4 the probes booted before read
@@ -92,22 +92,26 @@ func (o Options) Fields(name string) []string { return strings.Fields(o[name]) }
 // workspace does not. Its ceilings cost the boot: the kernel took 86.6 ms to "Freeing" in it
 // against 62 in the 2 vCPUs and 2 GiB with no hotplug the probes booted before (lab 44587603255).
 //
-// It is spin's after the start as well: spin sizes every workspace to 2048 MiB right after it
-// starts (Plug), and logs in as root through its supervisor's forwarder to ssh.service (login.go,
-// spinsPath). Measured either way on 2026-11-20, the guest left at 128 MiB OOM-killed its way
-// through the boot (lab 44784196287), and spin's cold first login read 532 ms where the probes'
-// own read 445 (lab 44785179901): neither is a number spin's users get.
+// Nothing is plugged at boot. canonicalMemory is the least a workspace holds
+// (installconfig.MinMemoryMB), and spin plugs right after the start only what a workspace holds
+// above it (resize), which the least one does not (spin-stack/spin#1660). Before that, spin booted
+// 128 MiB and plugged 2048 right after the start. Booting the 2048 read −5.5 [−10.9, −0.7] ms on
+// the cold first login, nested at 80 a side (lab 45111507862, #561).
+//
+// It logs in as spin does too: as root, through its supervisor's forwarder to ssh.service
+// (login.go, spinsPath). spin's cold first login read 532 ms where the probes' own read 445 (lab
+// 44785179901, 2026-11-20), a number spin's users do not get.
 //
 // The machine is shirudo's (shirudo.go) unless a run asks for the plain one: a TPM, shirudo's
-// initrd and lockdown, and a root with shirudo installed, at 512 MiB, which its initrd needs.
+// initrd and lockdown, and a root with shirudo installed, at the plain one's memory.
 var shape = []Option{
 	{"machine", machineShirudo, "shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"},
 	{"cpus", "1", "vCPUs at boot"},
 	{"max-cpus", "16", "the vCPU hotplug ceiling (0: no hotplug)"},
-	{"memory", "128", "MiB of memory at boot; " + shirudoMemory + " on the shirudo machine unless given"},
+	{"memory", "2048", "MiB of memory at boot"},
 	{"max-memory", "8192", "MiB the memory may grow to through virtio-mem (0: fixed)"},
 	{"hotplug-disks", "16", "targets on the hotplug controller"},
-	{"plugged", "2048", "MiB the guest is sized to through virtio-mem right after its start, as spin sizes a workspace (0: left at memory)"},
+	{"plugged", "0", "MiB the guest is sized to through virtio-mem right after its start, as spin sizes a workspace that holds more than memory (0: left at memory, as spin leaves the least workspace)"},
 	{"login", "spin", "spin: as root, through a forwarder to ssh.service on 127.0.0.1:22, spin's path; lane: as spin, through systemd's vsock sshd, an sshd@ a connection"},
 	{"flags", "", "more spin-machine boot flags for every boot"},
 }
@@ -148,7 +152,7 @@ func shapeOf(o Options) string {
 
 // settle is given with every option p takes filled in, refusing a name p does not take or a value
 // that is not what its default is: a typo fails here rather than being ignored. The machine is one
-// of the two, and the shirudo machine's memory is its own unless given.
+// of the two.
 func settle(p Probe, given Options) (Options, error) {
 	out := Options{}
 	known := map[string]Option{}
@@ -175,14 +179,8 @@ func settle(p Probe, given Options) (Options, error) {
 	if _, ok := known["machine"]; !ok { // a probe that takes no machine option boots the plain one
 		return out, nil
 	}
-	switch out["machine"] {
-	case machinePlain:
-	case machineShirudo:
-		if _, ok := given["memory"]; !ok {
-			out["memory"] = shirudoMemory
-		}
-	default:
-		return nil, fmt.Errorf("%s's option machine is %s or %s, not %q", p.Name(), machineShirudo, machinePlain, out["machine"])
+	if m := out["machine"]; m != machineShirudo && m != machinePlain {
+		return nil, fmt.Errorf("%s's option machine is %s or %s, not %q", p.Name(), machineShirudo, machinePlain, m)
 	}
 	return out, nil
 }
@@ -290,12 +288,10 @@ func (m *Measurement) qmpToPlug(qmp string) []string {
 }
 
 // Plug sizes the machine whose monitor is qmp to the plugged option's MiB, as spin does a
-// workspace: spin boots every machine at 128 MiB and, right after its start and before it hands the
-// guest its filesystem, asks virtio-mem for the workspace's size and waits for the guest to take it
-// (spin-stack/spin internal/runner/vmm/vmm.go, resize; 2048 MiB unless the workspace asks for
-// more, installconfig.MinMemoryMB). Left at 128 MiB the guest's OOM killer ran through every boot
-// of spin's shape on a laptop - logind, user@1000, sshd@ and ssh.service killed, logins lost and
-// retried (2026-11-20) - which no workspace of spin's does.
+// workspace that holds more than the memory it boots: right after its start and before it hands
+// the guest its filesystem, spin asks virtio-mem for what the workspace holds above it and waits
+// for the guest to take it (spin-stack/spin internal/runner/vmm/vmm.go, resize). spin plugs nothing
+// for the least workspace, which a probe boots unless a run asks for another.
 //
 // It runs beside the boot, from the moment the monitor listens, and the returned wait says whether
 // the guest got there: a measurement of a guest that did not is lost. With the option at 0 it does

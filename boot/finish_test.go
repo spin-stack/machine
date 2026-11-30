@@ -26,7 +26,7 @@ import (
 // refused before the fix and none after (laptop, 2026-11-21, #425). QEMU alone on them, the test
 // free, showed none of 300 before the fix. So this runs on the CPUs it is given, at most four
 // (task boot:finish-migrate gives it two with taskset), keeps each busy, and starts QEMU there:
-// spin's shape plugged to 2 GiB with a writer in the guest, SPIN_FINISH_SAVES checkpoints (default
+// spin's shape, 2 GiB at boot, with a writer in the guest, SPIN_FINISH_SAVES checkpoints (default
 // 300), each continued at once, and any refusal fails it. A QEMU bump that reorders the two, or
 // adds a run state after completed, shows here (versions.yaml's qemu note).
 //
@@ -61,9 +61,6 @@ func TestACheckpointIsContinuedAtOnceOnABusyHost(t *testing.T) {
 	g := shell(t, r, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
-	if err := g.SetMemory(ctx, 2048); err != nil {
-		t.Fatal(err)
-	}
 	g.type_(t, "mkdir -p /t; mount -t tmpfs -o size=1g t /t; (while :; do dd if=/dev/zero of=/t/f bs=1M count=600 2>/dev/null; done) & echo W-$((3+3))")
 	g.await(t, regexp.MustCompile(`W-6\b`), 30*time.Second)
 

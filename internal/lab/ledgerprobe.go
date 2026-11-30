@@ -37,8 +37,8 @@ const LedgerAppend = "trace_event=sched:sched_switch,sched:sched_wakeup,sched:sc
 	"sched:sched_process_fork,sched:sched_process_exec,sched:sched_process_exit " +
 	"trace_clock=mono trace_options=nooverwrite trace_buf_size=" + ledgerBuffer
 
-// ledgerBuffer is the ring buffer for each online CPU, which the guest takes from its 128 MiB
-// before the boot sizes it: four times what a boot fills, and a boot that fills it is missed,
+// ledgerBuffer is the ring buffer for each online CPU, which the guest takes from the memory it
+// boots with: four times what a boot fills, and a boot that fills it is missed,
 // since the trace then ends before the login.
 // v20261122.05's boot to the first login and the probe's markers wrote 8,125 events, 1.2 MB as text
 // (lab 45062548343).

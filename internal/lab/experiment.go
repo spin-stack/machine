@@ -197,10 +197,9 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 }
 
 // optionsOf is the options tree t boots with: those the run was given, with the tree's own in their
-// place, settled again, so that what one option decides of another - the shirudo machine's memory -
-// is the tree's machine's; run is the run's settled. The rows and the login stay the run's, one for
-// every tree, since a table compares the trees row by row and one key logs into every machine: a
-// tree's option that would change either is refused.
+// place, settled again, so that a tree's typo fails as the run's does; run is the run's settled.
+// The rows and the login stay the run's, one for every tree, since a table compares the trees row
+// by row and one key logs into every machine: a tree's option that would change either is refused.
 func optionsOf(p Probe, given, run Options, t *Tree) (Options, error) {
 	if len(t.Manifest.Options) == 0 {
 		return run, nil

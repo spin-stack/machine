@@ -99,7 +99,7 @@ func TestEveryRestoreIsHandedItsTreesRecordReadOnce(t *testing.T) {
 		t.Errorf("handed %v, want %v", p.handed, want)
 	}
 	boots, targets := lines(t, nowAsked, "boot"), lines(t, nowAsked, "target")
-	if len(boots) != 1 || !strings.Contains(boots[0], "--restore") || !strings.Contains(boots[0], "--memory 512 --cpus 1 --max-memory 8192 --max-cpus 16 --hotplug-disks 16") ||
+	if len(boots) != 1 || !strings.Contains(boots[0], "--restore") || !strings.Contains(boots[0], "--memory 2048 --cpus 1 --max-memory 8192 --max-cpus 16 --hotplug-disks 16") ||
 		!strings.Contains(boots[0], "--lockdown shirudo") {
 		t.Errorf("booted %q, want one machine held for a checkpoint, in the experiment's shape: spin's, on the shirudo machine", boots)
 	}
