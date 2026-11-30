@@ -285,10 +285,12 @@ tasks:
   shirudo:
     desc: >-
       Check the release's shirudo (guest/shirudo) runs on a machine of the release as an operator
-      deploys it with nothing but the release (#759, #800): in a guest of the release, as root,
-      its operator half (shirudo-operator) installs and makes this run's key, the signed config
-      and dm-verity runtime images, two signed upatches and a systemd initrd around the shipped
-      binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
+      deploys it with nothing but the release (#759, #800): in a guest of the release, a normal user
+      with RLIMIT_MEMLOCK raised makes this run's key and the signed config and dm-verity runtime
+      images, and signs the shipped spin-seal.o and af-alg-block.o, with the main tarball's signing
+      subset and no clang or ldd, as an installation's control plane does (#886); its operator half
+      (shirudo-operator) makes the upatches only this check loads and a systemd initrd around the
+      shipped binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
       and in the root file system's unit the initrd's mark names, status is ok with the keyrings
       sealed, a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone, Docker runs
       containers and a build with no load refused while a unit's DevicePolicy= does not hold, and a
@@ -299,15 +301,16 @@ tasks:
       machine at spin's shape is ok at its first login over SSH (#848), and a checkpoint of it
       once its boot has finished, resumed onto an empty TPM state, is the same guest, logs in
       over SSH and stays ok and sealed (#809) (shirudo_test.go). Needs a release tree with
-      guest/shirudo and shirudo-operator, and /dev/kvm.
+      guest/shirudo, shirudo/ (the objects and the signing subset) and shirudo-operator, and
+      /dev/kvm.
     deps: [':tools']
     cmds:
       - SPIN_SHIRUDO_TEST=1 go test ./boot/ -run '^TestTheShippedShirudoRunsOnTheRelease$' -count=1 -v -timeout 45m
 
   shirudo-here:
     desc: >-
-      boot:shirudo on this change's machine (boot:here's tree, SPIN_MACHINE_OUTPUT) with the shirudo
-      and operator half this tree built (spin-machine-dev build shirudo) put in it, and the base
+      boot:shirudo on this change's machine (boot:here's tree, SPIN_MACHINE_OUTPUT) with the shirudo,
+      shirudo/ and operator half this tree built (spin-machine-dev build shirudo) put in it, and the base
       image when this tree built one (spin-machine-dev build image): compat's shirudo job, so a
       change to shirudo, its pins or the kernel it hooks runs shirudo before it merges, and parts'
       image-shirudo job, so a change to the image does.
@@ -317,6 +320,7 @@ tasks:
       # removing the link, never by writing through it, or the release's copy changes.
       - mkdir -p "$SPIN_MACHINE_OUTPUT/guest" && rm -f "$SPIN_MACHINE_OUTPUT/guest/shirudo" && cp {{.OUTPUT_ABS}}/guest/shirudo "$SPIN_MACHINE_OUTPUT/guest/shirudo"
       - rm -rf "$SPIN_MACHINE_OUTPUT/shirudo-operator" && cp -a {{.OUTPUT_ABS}}/shirudo-operator "$SPIN_MACHINE_OUTPUT/shirudo-operator"
+      - rm -rf "$SPIN_MACHINE_OUTPUT/shirudo" && cp -a {{.OUTPUT_ABS}}/shirudo "$SPIN_MACHINE_OUTPUT/shirudo"
       - if [ -f {{.OUTPUT_ABS}}/image/rootfs.qcow2 ]; then rm -f "$SPIN_MACHINE_OUTPUT/image/rootfs.qcow2" && cp {{.OUTPUT_ABS}}/image/rootfs.qcow2 "$SPIN_MACHINE_OUTPUT/image/rootfs.qcow2"; fi
       - SPIN_SHIRUDO_TEST=1 go test ./boot/ -run '^TestTheShippedShirudoRunsOnTheRelease$' -count=1 -v -timeout 45m
 

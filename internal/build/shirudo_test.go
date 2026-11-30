@@ -180,6 +180,7 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 	}
 	llvm, _ := v.Get("llvm")
 	op := func(p string) string { return filepath.Join(ShirudoOperator, p) }
+	sign := func(p string) string { return filepath.Join(ShirudoSigning, p) }
 	for f, content := range map[string][]byte{
 		ShirudoBinary: b, ShirudoLicenses: []byte("licences"), ShirudoPackages: []byte("libc6-dev 2.43 amd64\n"),
 		ShirudoOperatorPackages: []byte("dracut-core 110 amd64\n"),
@@ -187,8 +188,8 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		op("install"): []byte("#!/bin/sh\n"), op("licenses.txt"): []byte("licences"),
 		op("debs/Packages"): []byte("Package: dracut-core\n"), op("debs/wanted"): []byte("dracut-core\n"),
 		op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"): []byte("#!/bin/sh\n"),
-		op(ShirudoGenImage + "/shirudo-gen-image"):          []byte("#!/bin/sh\n"), op(ShirudoGenImage + "/shirudo-gen-runtime"): []byte("#!/bin/sh\n"),
-		op(ShirudoGenImage + "/shirudo-gen-verity"): []byte("#!/bin/sh\n"), op(ShirudoGenImage + "/common.sh"): []byte("x=1\n"),
+		sign("shirudo-build"):                               b, sign("gen-image/shirudo-gen-image"): []byte("#!/bin/sh\n"), sign("gen-image/shirudo-gen-runtime"): []byte("#!/bin/sh\n"),
+		sign("gen-image/shirudo-gen-verity"): []byte("#!/bin/sh\n"), sign("gen-image/common.sh"): []byte("x=1\n"),
 		op("share/shirudo/vmlinux.h"): []byte("struct x;\n"),
 		op("share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"): []byte("af-alg-block\n"),
 	} {
@@ -238,12 +239,13 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		ShirudoLicenses: "missing " + ShirudoLicenses, ShirudoPackages: "missing " + ShirudoPackages,
-		ShirudoOperatorPackages:                                                "missing " + ShirudoOperatorPackages,
-		filepath.Join(ShirudoOperator, "install"):                              "missing " + filepath.Join(ShirudoOperator, "install"),
-		filepath.Join(ShirudoOperator, "debs/wanted"):                          "missing " + filepath.Join(ShirudoOperator, "debs/wanted"),
-		filepath.Join(ShirudoOperator, ShirudoClang):                           "missing clang",
-		filepath.Join(ShirudoOperator, ShirudoBuild):                           "missing shirudo-build",
-		filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-runtime"): "missing " + filepath.Join(ShirudoOperator, ShirudoGenImage, "shirudo-gen-runtime"),
+		ShirudoOperatorPackages:                                        "missing " + ShirudoOperatorPackages,
+		filepath.Join(ShirudoOperator, "install"):                      "missing " + filepath.Join(ShirudoOperator, "install"),
+		filepath.Join(ShirudoOperator, "debs/wanted"):                  "missing " + filepath.Join(ShirudoOperator, "debs/wanted"),
+		filepath.Join(ShirudoOperator, ShirudoClang):                   "missing clang",
+		filepath.Join(ShirudoOperator, ShirudoBuild):                   "missing shirudo-build",
+		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"): "missing " + filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"),
+		filepath.Join(ShirudoSigning, "shirudo-build"):                 "missing shirudo-build",
 	} {
 		out := t.TempDir()
 		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)

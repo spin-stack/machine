@@ -99,11 +99,13 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(op, "install"), "#!/bin/sh\n", 0o755)
 	put(t, filepath.Join(op, build.ShirudoBuild), "shirudo-build", 0o755)
 	put(t, filepath.Join(op, build.ShirudoClang), "clang", 0o755)
+	sign := filepath.Join(out, build.ShirudoSigning)
+	put(t, filepath.Join(sign, "shirudo-build"), "shirudo-build", 0o755)
 	for _, f := range []string{"shirudo-gen-image", "shirudo-gen-runtime", "shirudo-gen-verity"} {
-		put(t, filepath.Join(op, build.ShirudoGenImage, f), f, 0o755)
+		put(t, filepath.Join(sign, "gen-image", f), f, 0o755)
 	}
 	for _, f := range []string{"common.sh", "runtime-service.conf.in", "runtime-service-static.conf.in"} {
-		put(t, filepath.Join(op, build.ShirudoGenImage, f), f, 0o644)
+		put(t, filepath.Join(sign, "gen-image", f), f, 0o644)
 	}
 	put(t, filepath.Join(op, "libexec/shirudo/llvm/bin/llvm-objcopy"), "llvm-objcopy", 0o755)
 	if err := os.Symlink("llvm-objcopy", filepath.Join(op, "libexec/shirudo/llvm/bin/llvm-strip")); err != nil {
@@ -366,8 +368,8 @@ func TestTheOperatorHalfIsATarballOfItsOwn(t *testing.T) {
 			t.Errorf("%s: in the operator tarball %v, mode %o; want %o", f, ok, m, mode)
 		}
 	}
-	if len(got) != 12 {
-		t.Errorf("the operator tarball holds %d files, want 12: %v", len(got), got)
+	if len(got) != 6 {
+		t.Errorf("the operator tarball holds %d files, want 6: %v", len(got), got)
 	}
 	if l := link(t, tarball, name+"/"+share+"shirudo-operator/libexec/shirudo/llvm/bin/llvm-strip"); l != "llvm-objcopy" {
 		t.Errorf("llvm-strip in the operator tarball links to %q", l)
@@ -391,7 +393,7 @@ func TestTheOperatorHalfIsATarballOfItsOwn(t *testing.T) {
 			t.Errorf("the operator tarball's SBOM does not name %s", c)
 		}
 	}
-	link := filepath.Join(out, build.ShirudoOperator, build.ShirudoGenImage, "link.sh")
+	link := filepath.Join(out, build.ShirudoSigning, "gen-image", "link.sh")
 	if err := os.Symlink("common.sh", link); err != nil {
 		t.Fatal(err)
 	}
@@ -407,11 +409,11 @@ func TestTheOperatorHalfIsATarballOfItsOwn(t *testing.T) {
 	if _, err := Pack(context.Background(), o); err == nil || !strings.Contains(err.Error(), "operator half") {
 		t.Errorf("a build without the operator half packed: %v", err)
 	}
-	if err := os.RemoveAll(filepath.Join(out, build.ShirudoOperator, build.ShirudoGenImage)); err != nil {
+	if err := os.RemoveAll(filepath.Join(out, build.ShirudoSigning)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Pack(context.Background(), o); err == nil || !strings.Contains(err.Error(), "missing shirudo's gen-image tools") {
-		t.Errorf("a build without gen-image packed: %v", err)
+	if _, err := Pack(context.Background(), o); err == nil || !strings.Contains(err.Error(), "missing shirudo's signing subset") {
+		t.Errorf("a build without the signing subset packed: %v", err)
 	}
 }
 

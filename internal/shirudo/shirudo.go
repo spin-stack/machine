@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package shirudo makes what a shirudo machine boots from a release alone, as an operator deploys
-// it: in a guest of the release, as root, the release's operator half (shirudo-operator, its
-// second tarball) makes a key, the signed config image, the dm-verity runtime image and a systemd
-// initrd around the release's guest/shirudo, and two upatches signed with the key
-// (shirudo-operator.sh, the operator's policy). boot:shirudo boots a machine from what it makes
+// it: in a guest of the release, the release's operator half (shirudo-operator, its second
+// tarball) makes a key, the signed config image, the dm-verity runtime image and a systemd initrd
+// around the release's guest/shirudo, and upatches signed with the key (shirudo-operator.sh, the
+// operator's policy). The keys, the images and the shipped objects' upatches are made as an
+// installation's control plane makes them, by a normal user with the signing subset alone, where
+// the release ships it (#886). boot:shirudo boots a machine from what it makes
 // (boot/shirudo_test.go). It is a package rather than that test's steps because the lab's probes
 // boot a shirudo machine by default (#809, #810).
 package shirudo
@@ -66,18 +68,27 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 		return Work{}, "", err
 	}
 
-	// The operator's disk: the release's shirudo and operator half as they unpack, made by the
-	// release's own mkfs.ext4. The guest leaves what it made in /work on it. Links are followed: a
-	// lab tree is a link a file into the release it starts from, and a link to a host's path is
-	// nothing in the guest.
+	// The operator's disk: the release's shirudo, its operator half and shirudo/, the objects and the
+	// signing subset, as they unpack, made by the release's own mkfs.ext4. The guest leaves what it
+	// made in /work on it. Links are followed: a lab tree is a link a file into the release it
+	// starts from, and a link to a host's path is nothing in the guest. A release from before #886
+	// has no shirudo/, and its operator signs as root (shirudo-operator.sh).
 	stage := filepath.Join(dir, "stage")
 	if err := os.MkdirAll(filepath.Join(stage, "spin-stack", "guest"), 0o755); err != nil {
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 	}
-	for _, c := range [][]string{
+	copies := [][]string{
 		{"cp", "-a", "-L", operator, filepath.Join(stage, "spin-stack", build.ShirudoOperator)},
 		{"cp", "-L", shirudo, filepath.Join(stage, "spin-stack", build.ShirudoBinary)},
-	} {
+	}
+	signing := filepath.Dir(build.ShirudoSigning)
+	switch _, err := os.Stat(filepath.Join(out, signing)); {
+	case err == nil:
+		copies = append(copies, []string{"cp", "-a", "-L", filepath.Join(out, signing), filepath.Join(stage, "spin-stack", signing)})
+	case !errors.Is(err, fs.ErrNotExist):
+		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
+	}
+	for _, c := range copies {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
 		}

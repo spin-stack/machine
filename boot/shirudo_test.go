@@ -24,10 +24,12 @@ import (
 )
 
 // The shirudo a release ships (guest/shirudo) runs on a machine of that release as an operator
-// deploys it with nothing but the release: in a guest of it, as root, the release's operator half
-// (shirudo-operator, its second tarball) makes a key of this run's, the signed config image, the
-// dm-verity runtime image and a systemd initrd around that binary, and two upatches signed with
-// the key (internal/shirudo). Then the machine boots with --lockdown shirudo and a TPM from what
+// deploys it with nothing but the release: in a guest of it, a normal user with RLIMIT_MEMLOCK
+// raised makes a key of this run's, the signed config image and the dm-verity runtime image around
+// that binary, and signs the shipped seal and af-alg-block objects, with the main tarball's signing
+// subset and no clang or ldd it can reach, as an installation's control plane does (#886,
+// spin-stack/spin#2043); and the release's operator half (shirudo-operator, its second tarball)
+// makes the systemd initrd and the upatches only this check loads (internal/shirudo). Then the machine boots with --lockdown shirudo and a TPM from what
 // it made. Its init runs to the end in the initrd and again in the root file system, in the one
 // unit the initrd's mark names (testdata/shirudo-root.sh), status says ok with the keyrings sealed,
 // and one of the upatches, shirudo's own CVE-2026-31431 mitigation, loads and blocks the path it is
@@ -49,6 +51,13 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		t.Fatal("a shirudo machine boots a 4 GiB guest through a systemd initrd: it needs /dev/kvm")
 	}
 	out := releaseTree(t)
+	// What an installation's control plane signs with, and signs (#886): without it the operator
+	// signs as root, as before the release shipped them, and this check would say nothing of it.
+	for _, f := range []string{filepath.Join(build.ShirudoSigning, "shirudo-build"), filepath.Join(build.ShirudoObjects, "spin-seal.o"), filepath.Join(build.ShirudoObjects, "af-alg-block.o")} {
+		if _, err := os.Stat(filepath.Join(out, f)); err != nil {
+			t.Fatalf("the tree has no %s, which a shirudo machine's keys, images and upatches are made with as the control plane makes them: %v", f, err)
+		}
+	}
 	rel, err := machine.OpenRelease(out)
 	if err != nil {
 		t.Fatal(err)
