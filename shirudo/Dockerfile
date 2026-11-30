@@ -91,6 +91,11 @@ RUN mkdir -p build/target-deps/src && cd build/target-deps/src && \
 # bump fails here, by name, instead of entering the release unpinned. SOURCE_DATE_EPOCH is the
 # commit's: OpenSSL writes its build's wall clock into the binary ("built on:") otherwise, and two
 # builds of one commit differed by it (#771).
+#
+# OpenSSL, libcurl and TPM2-TSS first, in a step without the kernel: `make target` builds them
+# when they are missing, and a new vmlinux, which every kernel patch or config change is, would
+# build them again for a link that needs only shirudo's own objects compiled anew.
+RUN --network=none SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" make -j"$(nproc)" target-deps
 RUN --network=none --mount=type=bind,from=kernel,source=vmlinux,target=/kernel/vmlinux \
     SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" make -j"$(nproc)" BPF_VMLINUX_BTF=/kernel/vmlinux target
 # What a guest is handed: static, no interpreter, nothing it would look for in the guest's

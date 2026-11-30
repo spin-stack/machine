@@ -9,8 +9,6 @@
 ARG UBUNTU_IMAGE
 FROM ${UBUNTU_IMAGE} AS build
 
-ARG SYSTEMD_BOOTCHART_VERSION
-ARG SYSTEMD_BOOTCHART_SHA256
 ENV DEBIAN_FRONTEND=noninteractive
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -18,6 +16,9 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && \
     apt-get install -y --no-install-recommends autoconf automake libtool pkg-config gcc libc6-dev make
 
+# After the toolchain, which a bump of the commit does not change.
+ARG SYSTEMD_BOOTCHART_VERSION
+ARG SYSTEMD_BOOTCHART_SHA256
 COPY ${SYSTEMD_BOOTCHART_VERSION}.tar.gz /build/source.tar.gz
 WORKDIR /build
 RUN echo "${SYSTEMD_BOOTCHART_SHA256}  source.tar.gz" | sha256sum -c - && \

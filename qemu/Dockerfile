@@ -652,32 +652,37 @@ RUN set -eux; \
 # and stack canaries, which the checks below hold it to.
 FROM ${QEMU_BUILDER_IMAGE} AS swtpm
 
-ARG JSON_GLIB_VERSION
-ARG JSON_GLIB_SHA256
-ARG LIBTPMS_VERSION
-ARG LIBTPMS_SHA256
-ARG SWTPM_VERSION
-ARG SWTPM_SHA256
-
 SHELL ["/bin/sh", "-o", "pipefail", "-c"]
 
 WORKDIR /build
-RUN curl -fsSL "https://github.com/GNOME/json-glib/archive/refs/tags/${JSON_GLIB_VERSION}.tar.gz" -o json-glib.tar.gz && \
-    curl -fsSL "https://github.com/stefanberger/libtpms/archive/refs/tags/v${LIBTPMS_VERSION}.tar.gz" -o libtpms.tar.gz && \
-    curl -fsSL "https://github.com/stefanberger/swtpm/archive/refs/tags/v${SWTPM_VERSION}.tar.gz" -o swtpm.tar.gz && \
-    printf '%s  %s\n' "${JSON_GLIB_SHA256}" json-glib.tar.gz "${LIBTPMS_SHA256}" libtpms.tar.gz "${SWTPM_SHA256}" swtpm.tar.gz | sha256sum -c - && \
-    for t in json-glib libtpms swtpm; do mkdir "$t" && tar -xzf "$t.tar.gz" -C "$t" --strip-components=1; done
-COPY qemu/swtpm/*.patch /build/swtpm-patches/
-RUN for p in /build/swtpm-patches/*.patch; do patch -d swtpm -p1 --forward --fuzz=0 < "$p" || exit 1; done
-
 ENV PKG_CONFIG_PATH=/opt/swtpm/lib/pkgconfig
+
+# Each fetched just before it is built, and swtpm's patches copied after the libraries: a patch,
+# or a bump of swtpm, builds swtpm again and not json-glib and libtpms beneath it.
+ARG JSON_GLIB_VERSION
+ARG JSON_GLIB_SHA256
+RUN curl -fsSL "https://github.com/GNOME/json-glib/archive/refs/tags/${JSON_GLIB_VERSION}.tar.gz" -o json-glib.tar.gz && \
+    printf '%s  %s\n' "${JSON_GLIB_SHA256}" json-glib.tar.gz | sha256sum -c - && \
+    mkdir json-glib && tar -xzf json-glib.tar.gz -C json-glib --strip-components=1
 RUN cd json-glib && \
     meson setup build --prefix=/opt/swtpm --default-library=static -Dintrospection=disabled \
         -Dgtk_doc=disabled -Dman=false -Dtests=false -Dnls=disabled -Dconformance=false && \
     ninja -C build install
+ARG LIBTPMS_VERSION
+ARG LIBTPMS_SHA256
+RUN curl -fsSL "https://github.com/stefanberger/libtpms/archive/refs/tags/v${LIBTPMS_VERSION}.tar.gz" -o libtpms.tar.gz && \
+    printf '%s  %s\n' "${LIBTPMS_SHA256}" libtpms.tar.gz | sha256sum -c - && \
+    mkdir libtpms && tar -xzf libtpms.tar.gz -C libtpms --strip-components=1
 RUN cd libtpms && \
     ./autogen.sh --prefix=/opt/swtpm --with-openssl --with-tpm2 --disable-shared --enable-static && \
     make -j"$(nproc)" install
+ARG SWTPM_VERSION
+ARG SWTPM_SHA256
+RUN curl -fsSL "https://github.com/stefanberger/swtpm/archive/refs/tags/v${SWTPM_VERSION}.tar.gz" -o swtpm.tar.gz && \
+    printf '%s  %s\n' "${SWTPM_SHA256}" swtpm.tar.gz | sha256sum -c - && \
+    mkdir swtpm && tar -xzf swtpm.tar.gz -C swtpm --strip-components=1
+COPY qemu/swtpm/*.patch /build/swtpm-patches/
+RUN for p in /build/swtpm-patches/*.patch; do patch -d swtpm -p1 --forward --fuzz=0 < "$p" || exit 1; done
 RUN cd swtpm && \
     ./autogen.sh --prefix=/opt/swtpm --without-cuse --without-gnutls --with-seccomp \
         --disable-shared --enable-static --disable-tests PKG_CONFIG="pkg-config --static" && \
