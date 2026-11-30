@@ -179,15 +179,17 @@
 - name: shirudo
   kind: git
   source: https://github.com/spin-stack/shirudo.git
-  version: spin
-  pin: ea95b2d8f26c68961242d6050828527da1756a6c
+  version: spinbox
+  pin: 4b45cf4027db9d509716176238ef3698c15513c1
   track: branch
   bump: spin-machine-dev bump
   note: >-
-    From spin-stack/shirudo's spin branch, shirudo-dev/shirudo with the changes this machine
-    needs on top, so a fix for a Spinbox guest ships without waiting for upstream. The branch
-    is rebased onto upstream's main to take upstream's changes, and the bump below reads the
-    patches at the new pin either way.
+    From spin-stack/shirudo's spinbox branch, so a fix for a Spinbox guest ships without waiting
+    for upstream: the fork's main, which follows shirudo-dev/shirudo's, with each patch/* branch
+    merged on it in the order its .github/spin/stack.sh names. A patch that suits everyone goes
+    upstream too, and leaves the stack once upstream takes it. spinbox is rebuilt rather than
+    rebased, so a pin from before a rebuild is no longer on it; the bump below reads the patches
+    at the new pin either way.
     Where kernel/patches 0026-0031 come from: shirudo's LSM and BPF hooks, its
     testing/kernel/patches, each carried under its own Subject with a "from shirudo's
     testing/kernel/patches" note (kernel/README.md, "shirudo's hooks").
