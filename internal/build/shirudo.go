@@ -235,20 +235,138 @@ const (
 var shirudoPins = strings.Fields("alpine ubuntu ubuntu-snapshot llvm llvm-license shirudo openssl curl tpm2-tss")
 
 func makeShirudo(ctx context.Context, o Options, p Part) error {
-	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages); err != nil {
+	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects); err != nil {
 		return err
 	}
 	args, err := partArgs(o, p)
 	if err != nil {
 		return err
 	}
-	return docker(ctx, o, buildx(o, "shirudo", "shirudo/Dockerfile", "extract", args,
-		"--build-context", "kernel="+filepath.Join(o.Out, "kernel"), "--output", "type=local,dest="+o.Out)...)
+	if err := docker(ctx, o, buildx(o, "shirudo", "shirudo/Dockerfile", "extract", args,
+		"--build-context", "kernel="+filepath.Join(o.Out, "kernel"), "--output", "type=local,dest="+o.Out)...); err != nil {
+		return err
+	}
+	return compileObjects(o)
+}
+
+// compileObjects compiles every object into ShirudoObjects.
+func compileObjects(o Options) error {
+	dir := filepath.Join(o.Out, ShirudoObjects)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("making %s: %w", dir, err)
+	}
+	for _, obj := range shirudoObjects(o) {
+		b, err := compileObject(o, obj)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, obj.name+".o"), b, 0o644); err != nil { //nolint:gosec // shipped, read by everyone
+			return fmt.Errorf("writing the %s object: %w", obj.name, err)
+		}
+	}
+	return nil
+}
+
+// ShirudoObjects is where the BPF objects an installation signs are, under Out and under the
+// release's usr/share/spin-stack: one <upatch name>.o each, unsigned, because a release carries no
+// key. An installation's control plane signs these and compiles nothing (spin-stack/spin#2043).
+const ShirudoObjects = "shirudo/objects"
+
+// A shirudoObject is one object an installation signs: the upatch name it is signed under, and the
+// C file it is compiled from.
+type shirudoObject struct{ name, source string }
+
+// shirudoObjects is every object the shirudo part compiles: spin's egress seal, from the source
+// package seal exports, which spin reads its agent range and DSCP from (spin-stack/spin#1913), and
+// shirudo's CVE-2026-31431 mitigation, which refuses every AF_ALG socket, from the operator half's
+// upatches as shirudo-operator.sh builds it.
+func shirudoObjects(o Options) []shirudoObject {
+	return []shirudoObject{
+		{"spin-seal", filepath.Join(o.Root, "seal/bpf/seal.bpf.c")},
+		{"af-alg-block", filepath.Join(o.Out, ShirudoOperator, "share/shirudo/upatches/kernel-cve/sources",
+			"cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c")},
+	}
+}
+
+// compileObject compiles obj with the operator half's clang, against its BPF headers and the
+// vmlinux.h of the release's kernel, with the flags shirudo-build compiles an upatch with
+// (tools/shirudo-build/compile.c at the pin, read 2026-11-30). In a directory of its own, with
+// that directory and the operator half mapped to fixed paths, so the object does not depend on
+// where either is: built from two paths, both objects had the same bytes, and without
+// -ffile-prefix-map they did not (2026-11-30).
+func compileObject(o Options, obj shirudoObject) ([]byte, error) {
+	src, err := os.ReadFile(obj.source)
+	if err != nil {
+		return nil, fmt.Errorf("reading the %s object's source: %w", obj.name, err)
+	}
+	scratch, err := os.MkdirTemp("", "shirudo-object-")
+	if err != nil {
+		return nil, fmt.Errorf("compiling the %s object: %w", obj.name, err)
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	file := filepath.Base(obj.source)
+	if err := os.WriteFile(filepath.Join(scratch, file), src, 0o600); err != nil {
+		return nil, fmt.Errorf("compiling the %s object: %w", obj.name, err)
+	}
+	op := filepath.Join(o.Out, ShirudoOperator)
+	share := filepath.Join(op, "share/shirudo")
+	clang := exec.Command(filepath.Join(op, ShirudoClang), "-target", "bpf", "-mcpu=v4", "-fno-jump-tables", "-O2", "-g", //nolint:gosec // the clang this build made
+		"-Wall", "-Wextra", "-Wshadow", "-Wtype-limits", "-Wno-missing-declarations", "-Wno-unused-parameter",
+		"-I"+share, "-I"+filepath.Join(share, "bpf/include"),
+		"-ffile-prefix-map="+scratch+"=.", "-ffile-prefix-map="+op+"=/usr/local",
+		"-c", file, "-o", obj.name+".o")
+	clang.Dir = scratch
+	if b, err := clang.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("compiling the %s object from %s: %w\n%s", obj.name, obj.source, err, b)
+	}
+	b, err := os.ReadFile(filepath.Join(scratch, obj.name+".o"))
+	if err != nil {
+		return nil, fmt.Errorf("compiling the %s object: %w", obj.name, err)
+	}
+	return b, nil
+}
+
+// verifyObjects holds ShirudoObjects to the objects the part compiles, each to a build of its
+// source in this tree: a stale object, a missing one and one the part does not compile are each
+// refused, since the release ships whatever the directory holds.
+func verifyObjects(o Options) error {
+	dir := filepath.Join(o.Out, ShirudoObjects)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("missing the shirudo objects: %w", err)
+	}
+	var have, want []string
+	for _, e := range entries {
+		have = append(have, e.Name())
+	}
+	objs := shirudoObjects(o)
+	for _, obj := range objs {
+		want = append(want, obj.name+".o")
+	}
+	slices.Sort(want)
+	if !slices.Equal(have, want) {
+		return fmt.Errorf("%s holds %v, and the shirudo part compiles %v", ShirudoObjects, have, want)
+	}
+	for _, obj := range objs {
+		built, err := compileObject(o, obj)
+		if err != nil {
+			return err
+		}
+		shipped, err := os.ReadFile(filepath.Join(dir, obj.name+".o")) // #nosec G304 -- an object this build made
+		if err != nil {
+			return fmt.Errorf("reading the %s object: %w", obj.name, err)
+		}
+		if !bytes.Equal(shipped, built) {
+			return fmt.Errorf("%s/%s.o is not the build of %s in this tree: build the shirudo part again", ShirudoObjects, obj.name, obj.source)
+		}
+	}
+	return nil
 }
 
 // VerifyShirudo asserts the shirudo part left a static binary that says it is the pinned commit,
 // with its licences and the packages it links, and the operator half: a static shirudo-build of
-// the same commit, the pinned clang, the install and the packages it installs.
+// the same commit, the pinned clang, the install and the packages it installs, and the objects an
+// installation signs, each the build of its source (verifyObjects).
 func VerifyShirudo(o Options) error {
 	e, err := o.Pins.Get("shirudo")
 	if err != nil {
@@ -296,5 +414,5 @@ func VerifyShirudo(o Options) error {
 			return fmt.Errorf("missing %s: %w", f, err)
 		}
 	}
-	return nil
+	return verifyObjects(o)
 }

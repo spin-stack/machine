@@ -5,6 +5,12 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
 
 - **The guest half**, `usr/share/spin-stack/guest/shirudo` in the main tarball. It is the static
   binary a shirudo machine runs, from its initrd and from its dm-verity runtime image.
+- **The objects an installation signs**, `usr/share/spin-stack/shirudo/objects/` in the main
+  tarball: `spin-seal.o`, spin's egress seal from `seal/bpf/seal.bpf.c`, and `af-alg-block.o`,
+  shirudo's CVE-2026-31431 mitigation, unsigned. `shirudo/objects.json` beside them is the release's
+  record of what an installation's control plane may sign: each object's upatch name, its path under
+  `usr/share/spin-stack` and its sha256, written by `spin-machine-dev release` from the files it packs
+  (spin-stack/spin#2043). See "The objects".
 - **The operator half**, `usr/share/spin-stack/shirudo-operator/` in the second tarball,
   `spin-machine-VERSION-linux-x86_64.shirudo-operator.tar.gz`. It makes what a shirudo machine boots
   with around the guest half: the operator's key, the signed config image, the dm-verity runtime
@@ -33,6 +39,15 @@ packages the operator half is built against. `install` installs the Ubuntu packa
 alone, with no network. It refuses any package that would replace one the image has, so the
 initrd is made of the image's own systemd (#777). The tree is 303 MB unpacked, clang alone 246 MB
 (measured 2026-11-26), which is more than the base image's root has free (116 MB). It goes on a disk of its own.
+
+## The objects
+
+The shirudo part compiles each object with the operator half's clang and the flags `shirudo-build`
+compiles an upatch with, against the release kernel's `vmlinux.h`, with `-ffile-prefix-map` so the
+bytes do not depend on where the tree is (`internal/build`, `compileObject`). Its verification
+compiles each one again in another directory and refuses an object that is not that build, a missing
+one, and any file in `shirudo/objects/` it does not compile: the release ships what the directory
+holds. Two builds from different checkout, output and scratch paths gave the same bytes (2026-11-30).
 
 ## Running it
 
@@ -160,8 +175,9 @@ a socket the kernel made, and finds none.
 ## Size
 
 The operator tarball is 127 MB, measured 2026-11-26. It holds clang, `llvm-objcopy` and clang's
-headers (93 MB), `debs/` (28 MB), `shirudo-build` (4.8 MB) and `share/` (1.6 MB). The main tarball
-does not change.
+headers (93 MB), `debs/` (28 MB), `shirudo-build` (4.8 MB) and `share/` (1.6 MB). The objects add
+about 285 KB to the main tarball, nearly all of it `spin-seal.o` (746 KB before compression, its BTF
+and DWARF), measured 2026-11-30.
 
 ## Checked
 
