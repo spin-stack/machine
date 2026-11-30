@@ -61,6 +61,12 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The seal's uplink is a VM adapter, class 8: eth0 on passt, as a workspace's NIC is virtio-net.
+	passt, err := rel.Passt()
+	if err != nil {
+		t.Fatalf("the egress seal is checked on a NIC on passt, and the tree has none: %v", err)
+	}
+	requirePasstSandbox(t, passt, out)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -78,11 +84,6 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 	must(t, r.Write("/shirudo-root.sh", []byte(shirudoRoot)))
 	must(t, r.Write("/seal-check.sh", []byte(sealCheck)))
 	oneshotAtBoot(t, r, "shirudo-check", "Environment=SHIRUDO_SHA256="+sum)
-	// The seal's uplink is a VM adapter, class 8: eth0 on passt, as a workspace's NIC is virtio-net.
-	passt, err := rel.Passt()
-	if err != nil {
-		t.Fatalf("the egress seal is checked on a NIC on passt, and the tree has none: %v", err)
-	}
 
 	// The test's own bound, not checkGuest's two minutes: Docker's runs and the seal's checks on a
 	// busy host took longer (2026-11-29).

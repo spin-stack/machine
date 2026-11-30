@@ -317,6 +317,11 @@ jobs:
       - name: The machine before, and this one
         run: task boot:here
 
+      # The egress seal is checked on eth0 on passt, which dies without its user namespace
+      # (run 46336169430), as boot:net's does.
+      - name: passt's AppArmor profile
+        run: task boot:passt-apparmor
+
       - name: This change's shirudo runs on this change's machine
         run: task boot:shirudo-here
 
