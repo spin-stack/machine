@@ -307,7 +307,7 @@ func TestACheckpointOfTheReleaseBeforeResumesHere(t *testing.T) {
 	}
 	got, previousGot := read(t, asked), read(t, previousAsked)
 	for _, want := range []string{
-		"args --release " + previous + " --held --cpus 1 --max-cpus 16 --memory 128 --max-memory 8192 --hotplug-disks 16 --qmp ",
+		"args --release " + previous + " --held --cpus 1 --max-cpus 16 --memory 2048 --max-memory 8192 --hotplug-disks 16 --qmp ",
 		"start --release " + previous + " --qmp ",
 	} {
 		if !strings.Contains(previousGot, want) || strings.Contains(got, want) {
@@ -315,7 +315,7 @@ func TestACheckpointOfTheReleaseBeforeResumesHere(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"args --release " + here + " --cpus 1 --max-cpus 16 --memory 128 --max-memory 8192 --hotplug-disks 16 --qmp ",
+		"args --release " + here + " --cpus 1 --max-cpus 16 --memory 2048 --max-memory 8192 --hotplug-disks 16 --qmp ",
 		"--disk-format qcow2 --init /bin/sh --restore\n",
 		"save --qmp ",
 		"restore --release " + here + " --qmp ",

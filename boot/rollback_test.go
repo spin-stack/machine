@@ -429,15 +429,9 @@ func (r *recorder) workspace(t *testing.T, signer xssh.Signer, restore bool) *ro
 	return w
 }
 
-// boot boots the machine from top, the images below it in under, sized as spin sizes a workspace,
-// and logs into it.
+// boot boots the machine from top, the images below it in under, and logs into it.
 func (w *rollbackGuest) boot(ctx context.Context, t *testing.T, top string, under []string) {
 	t.Helper()
-	// spin asks virtio-mem for the workspace's 2048 MiB before the guest has its filesystem
-	// (internal/lab's Plug). Left at 128 MiB, the guest's OOM killer took the SSH session.
-	if err := w.SetMemory(ctx, 2048); err != nil {
-		t.Fatal(err)
-	}
 	if err := w.Boot(ctx, openRoot(t, top, under)); err != nil {
 		t.Fatalf("booting: %v\n%s", err, w.said())
 	}

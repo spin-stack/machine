@@ -59,7 +59,7 @@ func treeFlags(fs *pflag.FlagSet, s *lab.TreeSpec) {
 	fs.StringVar(&s.Systemd, "systemd", "", "an image/systemd/experiments patch: systemd built with it here, in every overlay")
 	fs.BoolVar(&s.OpenSSH, "openssh", false, "OpenSSH as this checkout builds it (image/openssh), built here, in every overlay")
 	fs.StringVar(&s.Shirudo, "shirudo", "", "guest/shirudo and its operator half built here against the tree's kernel, for its shirudo machine: here, at the commit versions.yaml pins; commit:SHA, at that commit of the fork, named by its 40 digits")
-	fs.StringArrayVar(&s.Options, "opt", nil, "a probe option NAME=VALUE for this tree's boots in place of the run's, e.g. --opt memory=2048 --opt plugged=0: two shapes as two trees of one run. Not login, nor one that changes the probe's rows")
+	fs.StringArrayVar(&s.Options, "opt", nil, "a probe option NAME=VALUE for this tree's boots in place of the run's, e.g. --opt memory=128 --opt plugged=2048: two shapes as two trees of one run. Not login, nor one that changes the probe's rows")
 }
 
 // parseTreeSpec reads NAME=FLAGS, the FLAGS split as a shell would.

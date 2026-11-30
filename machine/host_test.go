@@ -47,7 +47,7 @@ func TestASpecsOverheadIsWhatItsQEMUUsesAtMost(t *testing.T) {
 	spin := Spec{
 		Kernel:   file("bzImage", 16<<20),
 		BootCPUs: 1, MaxCPUs: 16,
-		Memory:   Memory{BaseMB: 128, CeilingMB: 8192},
+		Memory:   Memory{BaseMB: 2048, CeilingMB: 8192},
 		VsockCID: 3,
 		NICs:     []NIC{{TapFD: 3}},
 	}
@@ -68,7 +68,7 @@ func TestASpecsOverheadIsWhatItsQEMUUsesAtMost(t *testing.T) {
 		{"8 vCPUs more", func(s *Spec) { s.MaxCPUs = 24 }, 8 * (1<<20 + 64<<10), 8},
 		{"no ceiling above 1 vCPU", func(s *Spec) { s.MaxCPUs = 0 }, -15 * (1<<20 + 64<<10), -15},
 		{"8 GiB more memory", func(s *Spec) { s.Memory.CeilingMB = 16384 }, 32 << 20, 0},
-		{"no ceiling above 128 MiB", func(s *Spec) { s.Memory.CeilingMB = 0 }, -(8192 - 128) << 20 / 256, 0},
+		{"no ceiling above 2048 MiB", func(s *Spec) { s.Memory.CeilingMB = 0 }, -(8192 - 2048) << 20 / 256, 0},
 		{"a second NIC", func(s *Spec) { s.NICs = append(s.NICs, NIC{TapFD: 4}) }, 64 << 10, 1},
 		{"no vsock", func(s *Spec) { s.VsockCID = 0 }, -64 << 10, -1},
 	} {

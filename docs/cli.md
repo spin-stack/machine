@@ -337,7 +337,7 @@ one boot has no interval either, and the lab prints its Δ bare, saying so.
 ### The shape
 
 Every probe boots the machine spin boots a workspace in, unless a run asks for another: one vCPU
-of a ceiling of 16, 128 MiB of a ceiling of 8 GiB through virtio-mem, and 16 targets on the
+of a ceiling of 16, 2048 MiB of a ceiling of 8 GiB through virtio-mem, and 16 targets on the
 hotplug controller, 4 of them for disks (spin-stack/spin's `internal/runner/vmm/vmm.go` and `internal/runner/qemu/spec.go`). The options
 are `cpus`, `max-cpus`, `memory`, `max-memory`, `hotplug-disks` and `flags` (more spin-machine boot
 flags). `--opt cpus=2 --opt memory=2048 --opt max-cpus=0 --opt max-memory=0 --opt hotplug-disks=0
@@ -346,9 +346,8 @@ table and record says the shape it measured. A record that names none booted tha
 
 The machine is shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
 on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lockdown, and a root
-with shirudo's images, certificate and units installed, at 512 MiB, since spin's 128 cannot unpack
-its initrd (spin-stack/spin#1708). A release cannot ship that machine: its images and initrd are
-signed with the operator's key. So each tree makes its own the first time an experiment boots it,
+with shirudo's images, certificate and units installed, at the plain machine's memory. A release
+cannot ship that machine: its images and initrd are signed with the operator's key. So each tree makes its own the first time an experiment boots it,
 in a guest of its release's operator half or the one `--shirudo` built (`internal/shirudo`), keeps it under `shirudo/` and names
 it in its manifest, and every later boot of the tree reuses it. The lab unpacks a published
 release's operator half, its second tarball, beside the first. A tree that cannot make the machine
@@ -357,18 +356,17 @@ without `boot --tpm`, `--initrd`, `--lockdown`, `--disk-under` and `pcrs`. It is
 plain in its place.
 
 A tree takes the same `--opt` for its own boots, in place of the run's, so that two shapes are two
-trees of one interleaved run instead of two runs: `--tree 'plug=--from release' --tree
-'start=--from release --opt memory=2048 --opt plugged=0'`. It sets any of the probe's options but
+trees of one interleaved run instead of two runs: `--tree 'start=--from release' --tree
+'plug=--from release --opt memory=128 --opt plugged=2048'`. It sets any of the probe's options but
 `login`, since one key logs into every machine of a run, and but one that changes the probe's rows,
 since the table compares the trees row by row. The table lists each tree's options beside its
 parts.
 
-Two options make a boot spin's after it starts as well. `plugged=MIB` (default 2048) sizes the
-guest through virtio-mem right after its start. spin sizes every workspace the same way before
-handing it its filesystem, to 2048 MiB unless the workspace asks for more. Left at 128 MiB
-(`plugged=0`), the guest's OOM killer runs through the boot and the logins (lab 44784196287).
-`login=spin`, the default, logs in as spin does: as root, through a forwarder from vsock to
-`ssh.service` on 127.0.0.1:22 (`internal/lab/login.go`, `spinsPath`), installed as
+Two options make a boot spin's after it starts as well. `plugged=MIB` (default 0) sizes the guest
+through virtio-mem right after its start, as spin sizes a workspace that holds more than the
+memory it boots, before handing it its filesystem. The least workspace holds 2048 MiB, the memory
+it boots, and spin plugs nothing for it (spin-stack/spin#1660). `login=spin`, the default, logs
+in as spin does: as root, through a forwarder from vsock to `ssh.service` on 127.0.0.1:22 (`internal/lab/login.go`, `spinsPath`), installed as
 `spin-supervisor.service`, the unit it stands for, so the image starts it as it starts spin's, with
 spin's host key handed
 over before systemd starts, as spin's vminitd hands it over (`spinHandoff`), so the image's host-key
@@ -548,7 +546,7 @@ boot `--kernel traceable:TAG` with the function tracer on the accessors and thei
 `--append 'ftrace=function ftrace_filter=pci_mmcfg_read,native_io_apic_read
 trace_options=func_stack_trace,nooverwrite trace_clock=mono trace_buf_size=8M'`. A tree whose
 command line carries `ftrace=` has the guest's trace kept as `TREE-REP.ftrace.txt` (#566). The EPT violations are kept by the guest-physical address they faulted, in
-128 MiB buckets: the base memory below 128 MiB, what virtio-mem plugs from 4 GiB, and the first
+128 MiB buckets: the base memory below 2 GiB, what virtio-mem plugs from 4 GiB, and the first
 touch of each MMIO page (#568).
 
 `lab dispatch` starts lab.yml, waits for it, and prints its result. Each run is its own bench

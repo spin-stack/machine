@@ -79,7 +79,7 @@ func (initcalls) Measure(_ context.Context, m *Measurement) error {
 	if err != nil {
 		return err
 	}
-	// Sized as the shape it records says, as spin sizes a workspace. Left at 128 MiB, this probe lost
+	// Sized as the shape it records says, as every probe is. Left at 128 MiB, this probe lost
 	// 7 of 80 boots across two release reports, each a dump that never came in 90 s (report runs
 	// 44800662338 and 44805222647, 2026-11-20), where ssh-first and the restores, which size their
 	// guests, lost none; such a guest had 6 MiB of its 72 free and had already stalled on memory

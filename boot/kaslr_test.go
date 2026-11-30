@@ -22,8 +22,8 @@ import (
 // KASLR moves three things, and a kernel that boots says nothing when one of them stays put: the
 // kernel's virtual base (_text), its physical base ("Kernel code" in /proc/iomem), and with
 // RANDOMIZE_MEMORY the bases of the direct map, vmalloc and vmemmap. Each is read in
-// SPIN_KASLR_BOOTS guests (default 10) of spin's base shape, 1 vCPU and 128 MiB, the least memory
-// the physical base is chosen in, and each must take more than one value.
+// SPIN_KASLR_BOOTS guests (default 10) of spin's base shape, 1 vCPU and spinsMemoryMB, the least
+// memory a workspace's physical base is chosen in, and each must take more than one value.
 // One boot cannot tell a fixed address from a random one, and a vmlinux entered through PVH moved
 // neither base nor the regions, with CONFIG_RANDOMIZE_BASE and RANDOMIZE_MEMORY both =y (#645).
 //
@@ -64,7 +64,8 @@ func TestTheKernelMovesEveryBoot(t *testing.T) {
 	// Where each region's base is unrandomized, with 4-level paging and with 5-level. A randomized
 	// base lands there about once in thousands of boots. The kernel's bases are not checked so: a
 	// random kernel is at its linked _text about once in 480 boots, and at its linked physical
-	// base in 128 MiB about once in 36, so their check is only that they moved.
+	// base about once in 36 in 128 MiB and less often in more memory, so their check is only that
+	// they moved.
 	fixed := map[string][]uint64{
 		"directmap": {0xffff888000000000, 0xff11000000000000},
 		"vmalloc":   {0xffffc90000000000, 0xffa0000000000000},
@@ -80,7 +81,7 @@ func TestTheKernelMovesEveryBoot(t *testing.T) {
 		var got map[string]uint64
 		checkGuest(t, rel, root, "KASLR_CHECK_OK", "KASLR_CHECK_FAILED", func(s *machine.Spec) {
 			s.BootCPUs = 1
-			s.Memory.BaseMB = 128
+			s.Memory.BaseMB = spinsMemoryMB
 			s.Monitors = []machine.Monitor{{Socket: sock}}
 		}, func(_ *machine.QEMU, console string) {
 			m := line.FindStringSubmatch(console)

@@ -168,9 +168,6 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 				}
 			}
 		}
-		// shirudo's initrd is ~62 MB, unpacked into the base before virtio-mem has plugged
-		// anything: at spin's 128 MiB the kernel runs out of memory unpacking it (spin-stack/spin#1708).
-		s.Memory.BaseMB = 512
 		w := &rollbackGuest{cid: uint32(s.VsockCID), signer: signer}
 		if restore {
 			if w.here, err = machine.ReadTarget(ctx, s, machine.StartOptions{}); err != nil {
@@ -198,9 +195,6 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 	src := machineOf(false)
 	srcDisk, err := machine.OpenDisk(machine.DiskPath{Serial: "root", Path: top, Format: "qcow2", Under: []string{root.Path}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := src.SetMemory(ctx, 2048); err != nil {
 		t.Fatal(err)
 	}
 	if err := src.Boot(ctx, srcDisk); err != nil {

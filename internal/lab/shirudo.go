@@ -26,10 +26,6 @@ import (
 const (
 	machineShirudo = "shirudo"
 	machinePlain   = "plain"
-	// shirudoMemory is the shirudo machine's MiB at boot unless a run asks for another. Its initrd,
-	// ~62 MB unpacked, goes into the base before virtio-mem has plugged anything, and at spin's 128
-	// the kernel runs out of memory unpacking it (spin-stack/spin#1708); 512 boots it (#849).
-	shirudoMemory = "512"
 )
 
 // ShirudoInitrd is the initrd the tree's shirudo machine boots.

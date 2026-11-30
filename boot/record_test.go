@@ -25,9 +25,10 @@ import (
 	"github.com/spin-stack/machine/qmp"
 )
 
-// spinsShape is the machine spin runs a workspace on (internal/lab's shape, spin c12bd87), but
-// for its vsock and NIC, which every machine here is given apart: one vCPU of sixteen, 128 MiB of
-// 8 GiB, sixteen hotplug targets, its root on /dev/vda and init as given.
+// spinsShape is the machine spin runs a workspace on (internal/lab's shape, spin 7d4abdf03), but
+// for its vsock and NIC, which every machine here is given apart: one vCPU of sixteen,
+// spinsMemoryMB of 8 GiB with nothing plugged, sixteen hotplug targets, its root on /dev/vda and
+// init as given.
 func spinsShape(t *testing.T, out, init string) machine.Spec {
 	t.Helper()
 	rel, err := machine.OpenRelease(out)
@@ -39,7 +40,7 @@ func spinsShape(t *testing.T, out, init string) machine.Spec {
 		t.Fatal(err)
 	}
 	s.BootCPUs, s.MaxCPUs = 1, 16
-	s.Memory = machine.Memory{BaseMB: 128, CeilingMB: 8192}
+	s.Memory = machine.Memory{BaseMB: spinsMemoryMB, CeilingMB: 8192}
 	s.HotplugDisks = 16
 	s.Places = []machine.Place{{Serial: "root"}}
 	c := machine.DefaultCmdline()
@@ -124,7 +125,9 @@ func TestTheRecordRefusesWhatQEMULoadsSilently(t *testing.T) {
 
 	noVsock, _ := r.target(func(s *machine.Spec) { s.VsockCID = 0 })
 	seabios, _ := r.target(func(s *machine.Spec) { s.BIOS = "bios-256k.bin" })
-	moreRAM, _ := r.target(func(s *machine.Spec) { s.Memory.BaseMB = 256 })
+	// All of it still below 4 GiB: at 4096 MiB q35 puts 2 GiB above, and virtio-mem's address
+	// moves too, which the refusal then also names (device 1e.0 memaddr, 2026-11-30).
+	moreRAM, _ := r.target(func(s *machine.Spec) { s.Memory.BaseMB += 256 })
 	moreTargets, _ := r.target(func(s *machine.Spec) { s.HotplugDisks = 17 })
 	// The tree's swtpm came with its QEMU, and a QEMU built elsewhere brings none: sanitize.yml's,
 	// built on the runner. The TPM's two cases skip there, saying so; compat.yml holds them.
@@ -272,10 +275,12 @@ func (r *recorder) selfResume(t *testing.T) {
 	src.boot(t, overlay, r.base())
 	src.type_(t, "mount -t proc proc /proc; echo UP-$((1+1))")
 	src.await(t, regexp.MustCompile(`UP-2\b`), 60*time.Second)
-	if err := src.SetMemory(ctx, 1024); err != nil {
+	// What spin plugs above the base for a workspace that holds or borrows more.
+	plugged := spinsMemoryMB + 1024
+	if err := src.SetMemory(ctx, plugged); err != nil {
 		t.Fatal(err)
 	}
-	for size := (machine.MemorySize{}); size.Now != 1024; {
+	for size := (machine.MemorySize{}); size.Now != plugged; {
 		var err error
 		if size, err = src.Memory(ctx); err != nil {
 			t.Fatal(err)
@@ -286,7 +291,7 @@ func (r *recorder) selfResume(t *testing.T) {
 	if _, err := src.GuestMemory(ctx); err != nil && !errors.Is(err, machine.ErrNoGuestStats) {
 		t.Fatal(err)
 	}
-	inflate(ctx, t, raw)
+	inflate(ctx, t, raw, plugged-64)
 	if err := src.SetCPUs(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -337,9 +342,9 @@ func (r *recorder) selfResume(t *testing.T) {
 		saved.From.VMM, saved.Added)
 }
 
-// inflate leaves the guest 960 MiB through the monitor at sock. machine.Dial would do for the
+// inflate leaves the guest mib MiB through the monitor at sock. machine.Dial would do for the
 // connection, but a machine.QEMU sends only the calls it declares, and the balloon is not one.
-func inflate(ctx context.Context, t *testing.T, sock string) {
+func inflate(ctx context.Context, t *testing.T, sock string, mib int) {
 	t.Helper()
 	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
@@ -350,7 +355,7 @@ func inflate(ctx context.Context, t *testing.T, sock string) {
 		t.Fatalf("talking to %s: %v", sock, err)
 	}
 	defer func() { _ = q.Close() }()
-	if _, err := qmp.Do(ctx, q, balloon, balloonTarget{Value: 960 << 20}); err != nil {
+	if _, err := qmp.Do(ctx, q, balloon, balloonTarget{Value: int64(mib) << 20}); err != nil {
 		t.Fatalf("inflating the balloon: %v", err)
 	}
 }
@@ -371,6 +376,10 @@ func rootDisk(t *testing.T, overlay, base string) machine.Disk {
 
 // spinsMTU is the MTU spin announces to a workspace's NIC.
 const spinsMTU = 1450
+
+// spinsMemoryMB is the memory spin boots every workspace with, the least one holds, with nothing
+// plugged at boot (canonicalMemory in spin's internal/runner/vmm/vmm.go, spin-stack/spin#1660).
+const spinsMemoryMB = 2048
 
 // spinsNIC is the NIC spin gives a workspace, as Spec.Args writes it (appendNICs) with spin's
 // MTU, on a hub port in place of spin's TAP, which needs CAP_NET_ADMIN.

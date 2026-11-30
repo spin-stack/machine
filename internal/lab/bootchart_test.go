@@ -191,8 +191,8 @@ func TestBootchartRefusesATreeWithoutItsEdit(t *testing.T) {
 }
 
 // bootchart charts the shirudo machine unless asked for the plain one, as every probe boots it:
-// the tree's shirudo initrd, which carries the sampler, at the shirudo machine's 512 MiB, and the
-// plain machine at spin's 128 with no initrd.
+// the tree's shirudo initrd, which carries the sampler, and the plain machine with no initrd, each
+// at spin's 2048 MiB.
 func TestBootchartChartsTheShirudoMachineUnlessAskedForThePlainOne(t *testing.T) {
 	p := Probes[bootchartName]
 	tree := trees("A")[0]
@@ -201,14 +201,14 @@ func TestBootchartChartsTheShirudoMachineUnlessAskedForThePlainOne(t *testing.T)
 		t.Fatal(err)
 	}
 	m := &Measurement{Tree: tree, Options: o, Dir: "/m"}
-	if got := m.BootArgs("/o.qcow2"); !slices.Contains(got, tree.ShirudoInitrd()) || o["memory"] != "512" || !strings.Contains(shapeOf(o), "shirudo") {
+	if got := m.BootArgs("/o.qcow2"); !slices.Contains(got, tree.ShirudoInitrd()) || o["memory"] != "2048" || !strings.Contains(shapeOf(o), "shirudo") {
 		t.Errorf("bootchart boots %v in %s", got, shapeOf(o))
 	}
 	if o, err = settle(p, Options{"machine": "plain"}); err != nil {
 		t.Fatal(err)
 	}
 	m = &Measurement{Tree: tree, Options: o, Dir: "/m"}
-	if got := m.BootArgs("/o.qcow2"); slices.Contains(got, "--initrd") || o["memory"] != "128" || strings.Contains(shapeOf(o), "shirudo") {
+	if got := m.BootArgs("/o.qcow2"); slices.Contains(got, "--initrd") || o["memory"] != "2048" || strings.Contains(shapeOf(o), "shirudo") {
 		t.Errorf("bootchart of the plain machine boots %v in %s", got, shapeOf(o))
 	}
 }
