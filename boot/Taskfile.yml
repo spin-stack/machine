@@ -288,7 +288,8 @@ tasks:
       and in the root file system's unit the initrd's mark names, status is ok with the keyrings
       sealed, a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone, Docker runs
       containers and a build with no load refused while a unit's DevicePolicy= does not hold, and a
-      signed tcx/egress upatch drops a veth's DSCP 21 while tc's unsigned load of it is refused
+      signed tcx/egress upatch drops a veth's DSCP 21 while tc's unsigned load of it is refused,
+      and spin's egress seal, signed, holds against root on eth0 (spin-stack/spin#1901)
       (docs/shirudo.md); and such a
       machine at spin's shape is ok at its first login over SSH (#848), and a checkpoint of it
       once its boot has finished, resumed onto an empty TPM state, is the same guest, logs in

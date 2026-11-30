@@ -80,8 +80,10 @@ if shirudo build "$TMPDIR/tcx-dscp.bpf.c" -o "$work/tcx-dscp.upatch" --name tcx-
 	sed 's|SEC("tcx/egress/2")|SEC("tc")|' "$TMPDIR/tcx-dscp.bpf.c" >"$TMPDIR/tcx-dscp-tc.bpf.c"
 	/usr/local/libexec/shirudo/llvm/bin/clang -target bpf -mcpu=v4 -O2 -g -fno-jump-tables -Wno-missing-declarations \
 		-I"$share" -I"$share/bpf/include" -c "$TMPDIR/tcx-dscp-tc.bpf.c" -o "$work/tcx-dscp.o"
+	# spin's egress seal (spin-stack/spin#1901), tcx sections too.
+	shirudo build "$release/seal.bpf.c" -o "$work/seal.upatch" --name spin-seal --keys-dir "$keys"
 elif grep -q "^unsupported section 'tcx/egress/2'" "$TMPDIR/tcx-dscp.err"; then
-	echo "shirudo refuses tcx sections: no tcx-dscp"
+	echo "shirudo refuses tcx sections: no tcx-dscp and no seal"
 else
 	cat "$TMPDIR/tcx-dscp.err"
 	exit 1

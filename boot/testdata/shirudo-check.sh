@@ -118,6 +118,9 @@ after=$(loads)
 echo "tc filter ... bpf obj tcx-dscp.o: $(echo "$refused" | tail -1)"
 echo "LoadNotLoader: $before before tc, $after after"
 test "$after" -gt "$before" || { echo "shirudo counted no refused load"; exit 1; }
+tc qdisc del dev tcxa clsact
+
+sh /seal-check.sh
 
 trap - EXIT
 echo SHIRUDO_CHECK_OK

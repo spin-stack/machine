@@ -18,6 +18,7 @@ import (
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/lab"
+	"github.com/spin-stack/machine/internal/rawroot"
 	"github.com/spin-stack/machine/internal/shirudo"
 	"github.com/spin-stack/machine/machine"
 )
@@ -75,9 +76,18 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(t, r.Write("/shirudo-root.sh", []byte(shirudoRoot)))
+	must(t, r.Write("/seal-check.sh", []byte(sealCheck)))
 	oneshotAtBoot(t, r, "shirudo-check", "Environment=SHIRUDO_SHA256="+sum)
+	// The seal's uplink is a VM adapter, class 8: eth0 on passt, as a workspace's NIC is virtio-net.
+	passt, err := rel.Passt()
+	if err != nil {
+		t.Fatalf("the egress seal is checked on a NIC on passt, and the tree has none: %v", err)
+	}
 
-	t.Log(checkGuest(t, rel, r, "SHIRUDO_CHECK_OK", "SHIRUDO_CHECK_FAILED", func(s *machine.Spec) {
+	// The test's own bound, not checkGuest's two minutes: Docker's runs and the seal's checks on a
+	// busy host took longer (2026-11-29).
+	said, err = rawroot.Check(ctx, rel, r, "SHIRUDO_CHECK_OK", "SHIRUDO_CHECK_FAILED", func(s *machine.Spec) {
+		s.NICs = []machine.NIC{{Passt: passt, MAC: "52:54:00:12:34:56"}}
 		s.Cmdline.Lockdown = machine.LockdownShirudo
 		s.Initrd = work.Initrd()
 		s.TPM = machine.TPM{SWTPM: swtpm, State: t.TempDir()}
@@ -89,7 +99,11 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		}
 		// An initrd of ~62 MB unpacked into the guest's memory: at 1 GiB the boot is short of it.
 		s.Memory.BaseMB = 4096
-	}, func(*machine.QEMU, string) {}))
+	}, func(*machine.QEMU, string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(said)
 
 	t.Run("a checkpoint of it resumes sealed, and a login follows", func(t *testing.T) {
 		resumesSealed(ctx, t, out, base, swtpm, work)
@@ -104,6 +118,12 @@ const shirudoStatus = "/run/shirudo/runtime/usr/bin/shirudo status --show-full"
 //
 //go:embed testdata/shirudo-root.sh
 var shirudoRoot string
+
+// sealCheck is spin's egress seal, signed by the operator, held against root on eth0
+// (spin-stack/spin#1901).
+//
+//go:embed testdata/seal-check.sh
+var sealCheck string
 
 var shirudoSealed = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)^Status:\s+ok$`),

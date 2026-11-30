@@ -126,10 +126,27 @@ the head of the tcx chain of every device of its classes (spin-stack/shirudo#7).
 A shirudo from before spin-stack/shirudo#7 refuses the section, and the operator then makes no `tcx-dscp`: a ladder
 makes an earlier release's shirudo machine with today's operator script.
 
+**spin's egress seal holds against root** (spin-stack/spin#1901). `internal/shirudo/seal/seal.bpf.c` is
+one upatch the operator signs. On the VM adapter (class 8), its `tcx/egress` program writes every
+IPv4 packet's DSCP after nftables: 21 when the socket that built it is an agent's (uid 61000-61999,
+the kernel's uid), and when no socket says whose it is. It never writes 21 otherwise. It returns
+`TCX_PASS`, so no tc filter runs after it. Its `tcx/ingress` program on the virtual devices stamps
+`skb->tc_index` on what enters with a socket that is not an agent's, which is how a container's
+forwarded traffic leaves as root's. Its LSM programs refuse every tc change in every namespace, a
+packet socket's qdisc bypass, AF_XDP, a socket's chown, and the sysfs files that unbind, remove
+or rescan a device. A rebound uplink is a new device that runs no program until shirudo's reconcile
+reaches it. Those are the ways left to act after the mark or send around it. An uplink moved to
+another namespace keeps the program, since tcx is uninstalled only when a device unregisters. spin's network page has the rest.
+
 `boot:shirudo` asserts each of these: the three container runs and the build, `LoadNotLoader` before
 and after them, the unit's device policy, a signed `tcx/egress/2` upatch dropping DSCP 21 on a veth
 while an unmarked ping passes, and `tc filter add ... bpf obj` refused with its count. It fails once
-any of them changes.
+any of them changes. For the seal (`boot/testdata/seal-check.sh`), the machine has a NIC on passt,
+and the check reads each datagram's TOS off eth0 with a packet socket, after the qdisc. It covers
+an agent's and root's datagrams, nftables rewriting either, the tc refusals, an agent's packet
+socket claiming ARP, a namespace that launders an agent's packets, and containers run as root and
+as an agent's uid. It also asks the kernel for each transport that would send an owner's bytes from
+a socket the kernel made, and finds none.
 
 ## Size
 
