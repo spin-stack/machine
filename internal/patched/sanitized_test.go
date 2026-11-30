@@ -346,6 +346,9 @@ func TestTheFuzzerRefusesAReleaseItCannotUnpack(t *testing.T) {
 	}{
 		"a hard link": {append([]member{{Header: tar.Header{Name: "bin/clang", Typeflag: tar.TypeLink, Linkname: "bin/clang-23"}}, big}, llvmLayout("23.1.6")...), "of tar type"},
 		"a way out":   {append([]member{{Header: tar.Header{Name: "lib/clang/../../../out", Typeflag: tar.TypeReg, Mode: 0o644}, body: "x"}}, llvmLayout("23.1.6")...), "leaves the release's directory"},
+		"a link out": {append([]member{{Header: tar.Header{Name: "lib/clang/up", Typeflag: tar.TypeSymlink, Linkname: "../../.."}},
+			{Header: tar.Header{Name: "lib/clang/up/out", Typeflag: tar.TypeReg, Mode: 0o644}, body: "x"}}, llvmLayout("23.1.6")...), "is not a name beside it"},
+		"an absolute link": {append([]member{{Header: tar.Header{Name: "bin/clang", Typeflag: tar.TypeSymlink, Linkname: "/usr/bin/clang"}}}, llvmLayout("23.1.6")...), "is not a name beside it"},
 	} {
 		dir, _ := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
 		llvm := llvmRelease(t, dir, "23.1.6", c.members)
