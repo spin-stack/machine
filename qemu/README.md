@@ -48,7 +48,8 @@ these reach every patch: 0002's scan past `max_target`, 0003's deferred flush, 0
 every restore, and 0001 and 0006 on every start. The `fuzz` job runs QEMU's own
 `generic-fuzz` (`docs/devel/testing/fuzzing.rst`) over a virtio-scsi controller with 0002's
 `max_target=15` and a disk at target 3. It runs five minutes on a change and thirty on the
-weekly run, built with clang under both sanitizers (`task qemu-fuzz`).
+weekly run, built under both sanitizers with versions.yaml's clang (`llvm`), which `patched fuzzer`
+fetches by its pin (`task qemu-fuzz`).
 
 Every sanitized process logs its start and its reports under `_output/patched/qemu/sanitizer`.
 `spin-machine-dev patched reports` fails on any report. It names the patches whose touched file

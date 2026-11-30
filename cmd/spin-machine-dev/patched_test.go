@@ -3,6 +3,8 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -11,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spin-stack/go-tools/versions"
 )
 
 func TestPatchedTreeIsMadeInTheOutput(t *testing.T) {
@@ -197,10 +201,57 @@ func TestPatchedSanitizedAndFuzzerPrintTheirEnvironment(t *testing.T) {
 	if got := read(t, filepath.Join(dir, "sanitizer/sanitizer.1")); got != "" {
 		t.Errorf("an earlier run's log is still there: %q", got)
 	}
+	symbolizer := ":external_symbolizer_path=" + filepath.Join(fakeLLVM(t, root, dir), "llvm-symbolizer")
 	stdout, stderr, status = verb(t, "patched", "fuzzer")
-	if want := "SPIN_FUZZER=" + filepath.Join(dir, "build-fuzz", "qemu-fuzz-x86_64") + "\nASAN_OPTIONS="; status != 0 || !strings.HasPrefix(stdout, want) {
-		t.Errorf("fuzzer: status %d, stdout %q, want it to start %q\n%s", status, stdout, want, stderr)
+	if want := "SPIN_FUZZER=" + filepath.Join(dir, "build-fuzz", "qemu-fuzz-x86_64") + "\nASAN_OPTIONS=" + logs + symbolizer + ":verbosity=1:detect_leaks=0\nUBSAN_OPTIONS=" + logs + symbolizer + ":print_stacktrace=1\n"; status != 0 || stdout != want {
+		t.Errorf("fuzzer: status %d, stdout %q, want %q\n%s", status, stdout, want, stderr)
 	}
+}
+
+// fakeLLVM is a release tarball of the checkout's llvm, whose clang says its version, where the
+// fuzzer fetches one in dir, with the checkout's pin moved to it; it returns the bin directory the
+// fuzzer unpacks it to.
+func fakeLLVM(t *testing.T, root, dir string) string {
+	t.Helper()
+	raw := read(t, filepath.Join(root, "versions.yaml"))
+	v, err := versions.Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := v.Get("llvm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	top := "LLVM-" + e.Version + "-Linux-X64/bin/"
+	tool := "#!/bin/sh\necho " + e.Version + "\n"
+	for _, h := range []*tar.Header{
+		{Name: top + "clang-23", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(tool))},
+		{Name: top + "clang", Typeflag: tar.TypeSymlink, Linkname: "clang-23"},
+		{Name: top + "clang++", Typeflag: tar.TypeSymlink, Linkname: "clang"},
+		{Name: top + "llvm-symbolizer", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(tool))},
+	} {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(tool[:h.Size])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tarball := filepath.Join(dir, "download", "LLVM-"+e.Version+"-Linux-X64.tar.zst")
+	put(t, tarball, "", 0o644)
+	zstd := exec.Command("zstd", "-q", "-f", "-o", tarball)
+	zstd.Stdin = &archive
+	if out, err := zstd.CombinedOutput(); err != nil {
+		t.Skipf("no zstd here: %v\n%s", err, out)
+	}
+	sum := sha256.Sum256([]byte(read(t, tarball)))
+	put(t, filepath.Join(root, "versions.yaml"), strings.Replace(raw, e.Pin, hex.EncodeToString(sum[:]), 1), 0o644)
+	return filepath.Join(dir, "llvm-"+e.Version, "bin")
 }
 
 // sanitized and fuzzer need the tree that tree makes, and say so.

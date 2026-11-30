@@ -133,7 +133,7 @@ emptied here: lines a workflow appends to GITHUB_ENV. reports reads them.`,
 				return couldNot(err)
 			}
 			_, _ = fmt.Fprintln(c.OutOrStdout(), "SPIN_SANITIZED="+laid)
-			for _, e := range patched.SanitizerOptions(logs) {
+			for _, e := range patched.SanitizerOptions(logs, "") {
 				_, _ = fmt.Fprintln(c.OutOrStdout(), e)
 			}
 			return nil
@@ -141,17 +141,21 @@ emptied here: lines a workflow appends to GITHUB_ENV. reports reads them.`,
 	}, &cobra.Command{
 		Use:   "fuzzer",
 		Short: "Build QEMU's libFuzzer binary from its patched tree under ASan and UBSan, and print its environment",
-		Long: `Build qemu-fuzz-x86_64 from <out>/patched/qemu/src, which tree made, with clang, under
-AddressSanitizer and UndefinedBehaviorSanitizer (QEMU's docs/devel/testing/fuzzing.rst). Prints
-SPIN_FUZZER (the binary) and the ASAN_OPTIONS and UBSAN_OPTIONS of sanitized, whose logs reports
-reads.`,
+		Long: `Build qemu-fuzz-x86_64 from <out>/patched/qemu/src, which tree made, with versions.yaml's clang
+(llvm, fetched and unpacked in <out>/patched/qemu), under AddressSanitizer and UndefinedBehaviorSanitizer
+(QEMU's docs/devel/testing/fuzzing.rst). Prints SPIN_FUZZER (the binary) and the ASAN_OPTIONS and
+UBSAN_OPTIONS of sanitized, whose logs reports reads, naming that LLVM's llvm-symbolizer.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			_, _, dir, err := patchedPart("qemu")
+			w, _, dir, err := patchedPart("qemu")
 			if err != nil {
 				return err
 			}
-			bin, err := patched.Fuzzer(c.Context(), dir, c.ErrOrStderr())
+			llvm, err := w.pins.Get("llvm")
+			if err != nil {
+				return couldNot(err)
+			}
+			bin, symbolizer, err := patched.Fuzzer(c.Context(), dir, llvm, c.ErrOrStderr())
 			if err != nil {
 				return couldNot(err)
 			}
@@ -160,7 +164,7 @@ reads.`,
 				return couldNot(err)
 			}
 			_, _ = fmt.Fprintln(c.OutOrStdout(), "SPIN_FUZZER="+bin)
-			for _, e := range patched.SanitizerOptions(logs) {
+			for _, e := range patched.SanitizerOptions(logs, symbolizer) {
 				_, _ = fmt.Fprintln(c.OutOrStdout(), e)
 			}
 			return nil

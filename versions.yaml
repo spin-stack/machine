@@ -259,8 +259,9 @@
     major release shirudo's .github/scripts/install-clang.sh names at the shirudo pin (LLVM=),
     which the build holds this to: a new major moves with shirudo, never alone. LLVM's own
     release, because apt.llvm.org, where shirudo's CI takes it, keeps only its newest build. The
-    pin is the release's own digest, which GitHub lists beside the asset. After the bump:
-    `spin-machine-dev build shirudo`, `task boot:shirudo`.
+    pin is the release's own digest, which GitHub lists beside the asset. Also the clang
+    `spin-machine-dev patched fuzzer` builds QEMU's fuzzer with (sanitize.yml's fuzz, task qemu-fuzz).
+    After the bump: `spin-machine-dev build shirudo`, `task boot:shirudo`, `task qemu-fuzz`.
 
 - name: llvm-license
   kind: download
