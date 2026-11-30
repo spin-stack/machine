@@ -211,21 +211,17 @@ func TestAnOptionIsOneTheProbeTakesAndOfItsKind(t *testing.T) {
 	if !slices.Equal(p.Rows(o), []string{"extra"}) {
 		t.Errorf("rows %v", p.Rows(o))
 	}
-	// The shirudo machine boots at 512 MiB, which its initrd needs, and the plain one at spin's 128,
-	// unless the run asks for another.
+	// Both machines boot spin's 2048 MiB with nothing plugged, unless the run asks for another.
 	for _, tc := range []struct {
-		given  Options
-		memory string
+		given        Options
+		memory, plug string
 	}{
-		{nil, "512"},
-		{Options{"machine": "shirudo"}, "512"},
-		{Options{"machine": "plain"}, "128"},
-		{Options{"memory": "1024"}, "1024"},
-		{Options{"machine": "plain", "memory": "256"}, "256"},
-		{Options{"machine": "shirudo", "memory": "128"}, "128"},
+		{nil, "2048", "0"},
+		{Options{"machine": "plain"}, "2048", "0"},
+		{Options{"memory": "128", "plugged": "2048"}, "128", "2048"},
 	} {
-		if o, err := settle(p, tc.given); err != nil || o["memory"] != tc.memory {
-			t.Errorf("settle(%v) = memory %s, %v; want %s", tc.given, o["memory"], err, tc.memory)
+		if o, err := settle(p, tc.given); err != nil || o["memory"] != tc.memory || o["plugged"] != tc.plug {
+			t.Errorf("settle(%v) = memory %s plugged %s, %v; want %s and %s", tc.given, o["memory"], o["plugged"], err, tc.memory, tc.plug)
 		}
 	}
 }
@@ -234,34 +230,24 @@ func TestAnOptionIsOneTheProbeTakesAndOfItsKind(t *testing.T) {
 // trees of one interleaved run (#561). The rows and the login stay the run's.
 func TestATreesShapeOptionsReplaceTheRunsForItsBoots(t *testing.T) {
 	p := &shapes{recorder: recorder{phases: 1, rows: []string{"x"}}, seen: map[string]Options{}}
-	ts := trees("plug", "start", "plain")
-	ts[1].Manifest.Options = Options{"memory": "2048", "plugged": "0", "n": "7"}
+	ts := trees("start", "plug", "plain")
+	ts[1].Manifest.Options = Options{"memory": "128", "plugged": "2048", "n": "7"}
 	ts[2].Manifest.Options = Options{"machine": "plain"}
 	r, err := Experiment{Probe: p, Trees: ts, Reps: 1, Options: Options{"cpus": "2"}, Scratch: t.TempDir(), Log: io.Discard}.Run(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o := p.seen["plug"]; o["memory"] != "512" || o["plugged"] != "2048" || o["cpus"] != "2" || o["machine"] != "shirudo" {
+	if o := p.seen["start"]; o["memory"] != "2048" || o["plugged"] != "0" || o["cpus"] != "2" || o["machine"] != "shirudo" {
 		t.Errorf("the tree without options booted %v", o)
 	}
-	if o := p.seen["start"]; o["memory"] != "2048" || o["plugged"] != "0" || o["n"] != "7" || o["cpus"] != "2" {
-		t.Errorf("the tree with memory=2048 plugged=0 booted %v", o)
+	if o := p.seen["plug"]; o["memory"] != "128" || o["plugged"] != "2048" || o["n"] != "7" || o["cpus"] != "2" {
+		t.Errorf("the tree with memory=128 plugged=2048 booted %v", o)
 	}
-	// A tree of the plain machine in a run of the shirudo one boots the plain machine's memory.
-	if o := p.seen["plain"]; o["memory"] != "128" || o["machine"] != "plain" || o["cpus"] != "2" {
+	if o := p.seen["plain"]; o["memory"] != "2048" || o["machine"] != "plain" || o["cpus"] != "2" {
 		t.Errorf("the tree with machine=plain booted %v", o)
 	}
-	if r.Options["memory"] != "512" || !strings.Contains(r.Table(), "start: kernel release v1; qemu ; image ; spin-machine ; memory=2048; n=7; plugged=0;") {
+	if r.Options["memory"] != "2048" || !strings.Contains(r.Table(), "plug: kernel release v1; qemu ; image ; spin-machine ; memory=128; n=7; plugged=2048;") {
 		t.Errorf("the run's options %v, table:\n%s", r.Options, r.Table())
-	}
-	// And one of the shirudo machine in a run of the plain one, its.
-	ts = trees("plain", "shirudo")
-	ts[1].Manifest.Options = Options{"machine": "shirudo"}
-	if _, err := (Experiment{Probe: p, Trees: ts, Reps: 1, Options: Options{"machine": "plain"}, Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if p.seen["plain"]["memory"] != "128" || p.seen["shirudo"]["memory"] != "512" {
-		t.Errorf("in a run of the plain machine, the plain tree booted %v and the shirudo one %v", p.seen["plain"], p.seen["shirudo"])
 	}
 	for o, says := range map[string]string{"login=lane": "login is the run's", "on=true": "a table compares the trees row by row", "memory=lane": "is a number", "nope=1": "takes no option", "machine=none": "machine is shirudo or plain"} {
 		name, value, _ := strings.Cut(o, "=")
@@ -303,16 +289,17 @@ func TestTheLoginOptionIsHowEveryMachineIsLoggedInto(t *testing.T) {
 }
 
 // A probe boots the machine spin boots a workspace in unless the run asks for another: one vCPU
-// of 16, 128 MiB of 8 GiB, four hotplug disks (spin-stack/spin internal/runner/vmm/vmm.go), on
-// the shirudo machine at 512 MiB, with its initrd, a TPM of each boot's own, its lockdown and its
-// root under the disk, after every other flag. The plain machine has none of them.
+// of 16, 2048 MiB of 8 GiB with nothing plugged, sixteen hotplug disks (spin-stack/spin
+// internal/runner/vmm/vmm.go), on the shirudo machine, with its initrd, a TPM of each boot's own,
+// its lockdown and its root under the disk, after every other flag. The plain machine has none of
+// them.
 func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	spins, err := settle(Probes["ssh-first"], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := &Measurement{Tree: trees("A")[0], Options: spins, Dir: "/m"}
-	want := []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "512", "--cpus", "1", "--max-memory", "8192",
+	want := []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "2048", "--cpus", "1", "--max-memory", "8192",
 		"--max-cpus", "16", "--hotplug-disks", "16", "--vsock-cid", "9",
 		"--initrd", "/A/shirudo/initrd.img", "--tpm", "/m/tpm1", "--lockdown", "shirudo", "--disk-under", "/A/shirudo/rootfs.qcow2"}
 	if got := m.BootArgs("/o.qcow2", "--vsock-cid", "9"); !slices.Equal(got, want) {
@@ -322,7 +309,7 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	if got := m.BootArgs("/o.qcow2", "--restore"); !slices.Contains(got, "/m/tpm2") || slices.Contains(got, "/m/tpm1") {
 		t.Errorf("a second boot of one measurement: %v", got)
 	}
-	if got := shapeOf(spins); got != "1 of 16 vCPUs, 512 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login, a TPM and shirudo" {
+	if got := shapeOf(spins); got != "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo" {
 		t.Errorf("spin's shape is said %q", got)
 	}
 	if m.base() != "/A/shirudo/rootfs.qcow2" {
@@ -339,12 +326,12 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "128", "--cpus", "1", "--max-memory", "8192",
+	want = []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "2048", "--cpus", "1", "--max-memory", "8192",
 		"--max-cpus", "16", "--hotplug-disks", "16", "--vsock-cid", "9"}
 	if got := m.BootArgs("/o.qcow2", "--vsock-cid", "9"); !slices.Equal(got, want) {
 		t.Errorf("BootArgs of the plain machine = %v", got)
 	}
-	if got := shapeOf(m.Options); got != "1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login" {
+	if got := shapeOf(m.Options); got != "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login" {
 		t.Errorf("the plain machine's shape is said %q", got)
 	}
 	if m.base() != "/A/image/rootfs.qcow2" || m.diskUnder() != nil {
@@ -636,11 +623,11 @@ func TestSpinsLoginIsRootThroughAForwarderToSSHService(t *testing.T) {
 		e[1].Links["/etc/systemd/system/multi-user.target.wants/spin-supervisor.service"] == "" {
 		t.Errorf("spin's path: %+v", e[1])
 	}
-	o, err := settle(Probes["ssh-first"], Options{"plugged": "2048", "login": "spin"})
+	o, err := settle(Probes["ssh-first"], Options{"plugged": "4096", "login": "spin"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := shapeOf(o); got != "1 of 16 vCPUs, 512 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login, a TPM and shirudo" {
+	if got := shapeOf(o); got != "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, sized to 4096 MiB, spin's login, a TPM and shirudo" {
 		t.Errorf("spin's shape sized, logged into as spin does, is said %q", got)
 	}
 	if n := plugNeeds(o); !slices.Contains(n, Need{"memory", "to"}) || plugNeeds(Options{"plugged": "0"}) != nil {

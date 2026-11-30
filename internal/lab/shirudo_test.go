@@ -141,7 +141,7 @@ func TestATreesShirudoMachineIsMadeOnceAndHashedBeforeAnythingIsMeasured(t *test
 		t.Errorf("the log does not say %q:\n%s", said, log.String())
 	}
 	pcrs := lines(t, asked, "pcrs")
-	if len(pcrs) != 1 || !strings.HasPrefix(pcrs[0], "pcrs --release "+tree.Dir+" --disk - --memory 512 ") ||
+	if len(pcrs) != 1 || !strings.HasPrefix(pcrs[0], "pcrs --release "+tree.Dir+" --disk - --memory 2048 ") ||
 		!strings.Contains(pcrs[0], " --initrd "+tree.ShirudoInitrd()+" --tpm ") || !strings.HasSuffix(pcrs[0], " --lockdown shirudo --disk-under "+tree.ShirudoRoot()) {
 		t.Errorf("hashed with %q, want once, with a boot's flags on the shirudo machine", pcrs)
 	}

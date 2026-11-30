@@ -19,8 +19,9 @@ import (
 // shape, booted to systemd at 2048 MiB and logged into over SSH, is given each in turn,
 // SPIN_ACTUATORS_REPS times (default 10):
 //
-//   - SetMemory from 2048 down to 1024 MiB, idle, until the guest's MemTotal is 1024 MiB less,
-//     and then back up to 2048;
+//   - SetMemory from 4096 down to 3072 MiB, idle, until the guest's MemTotal is 1024 MiB less,
+//     and then back up to 4096: half of a loan of 2048 MiB above the base, taken back and lent
+//     again;
 //   - the same with the page cache full: 1536 MiB of the root disk read just before;
 //   - SetCPUs from 1 to 2 and back, until /sys/devices/system/cpu/online shows it.
 //
@@ -54,23 +55,34 @@ func TestWhatTheActuatorsCost(t *testing.T) {
 	w.boot(ctx, t, top, []string{x.frozen, x.raw})
 	w.sh(t, "systemctl is-system-running --wait >/dev/null || true")
 
-	// MemTotal at 2048 MiB, less what the kernel keeps for itself. A block taken whole takes its
-	// memmap with it, a few MiB that were never in MemTotal, so the watch allows memSlack.
-	var full int
-	if _, err := fmt.Sscan(w.sh(t, `awk '$1 == "MemTotal:" { print int($2 / 1024) }' /proc/meminfo`), &full); err != nil {
-		t.Fatalf("reading MemTotal: %v", err)
+	// A loan larger than what is taken back, so that the guest empties the blocks it can: a whole
+	// loan of 1024 MiB taken back after the page cache was full left 108 MiB plugged for the rest of
+	// the run, and every later unplug stopped there (laptop, v20261130.02, 2026-11-30).
+	readMemTotal := func() int {
+		var mib int
+		if _, err := fmt.Sscan(w.sh(t, `awk '$1 == "MemTotal:" { print int($2 / 1024) }' /proc/meminfo`), &mib); err != nil {
+			t.Fatalf("reading MemTotal: %v", err)
+		}
+		return mib
 	}
+	loaned := spinsMemoryMB + 2048
+	if lent := w.actuate(t, "SetMemory 2048 → 4096 MiB", fmt.Sprintf("mem ge %d", readMemTotal()+2048-memSlack), func() error { return w.SetMemory(ctx, loaned) }); !lent.reached {
+		t.Fatalf("the guest was not lent 2048 MiB within %s", actuatorWithin)
+	}
+	// MemTotal at 4096 MiB, less what the kernel keeps for itself. A block taken whole takes its
+	// memmap with it, a few MiB that were never in MemTotal, so the watch allows memSlack.
+	full := readMemTotal()
 	down, up := fmt.Sprintf("mem le %d", full-1024+memSlack), fmt.Sprintf("mem ge %d", full-memSlack)
 	var rows []actuation
 	for i := range reps {
 		for _, full := range []bool{false, true} {
-			name := "SetMemory 2048 → 1024 MiB, idle"
+			name := "SetMemory 4096 → 3072 MiB, idle"
 			if full {
-				name = "SetMemory 2048 → 1024 MiB, page cache full"
+				name = "SetMemory 4096 → 3072 MiB, page cache full"
 				t.Logf("#%d: %s", i, w.sh(t, `dd if=/dev/vda of=/dev/null bs=1M count=1536 2>/dev/null; awk '$1 == "Buffers:" || $1 == "Cached:" || $1 == "MemFree:" { printf "%s %d MiB ", $1, $2 / 1024 }' /proc/meminfo`))
 			}
-			rows = append(rows, w.actuate(t, name, down, func() error { return w.SetMemory(ctx, 1024) }))
-			rows = append(rows, w.actuate(t, "SetMemory 1024 → 2048 MiB", up, func() error { return w.SetMemory(ctx, 2048) }))
+			rows = append(rows, w.actuate(t, name, down, func() error { return w.SetMemory(ctx, loaned-1024) }))
+			rows = append(rows, w.actuate(t, "SetMemory 3072 → 4096 MiB", up, func() error { return w.SetMemory(ctx, loaned) }))
 		}
 		rows = append(rows, w.actuate(t, "SetCPUs 1 → 2", "cpu eq 0-1", func() error { return w.SetCPUs(ctx, 2) }))
 		rows = append(rows, w.actuate(t, "SetCPUs 2 → 1", "cpu eq 0", func() error { return w.SetCPUs(ctx, 1) }))

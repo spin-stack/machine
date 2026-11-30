@@ -65,7 +65,7 @@ type pause struct {
 	left int64
 }
 
-// How long a checkpoint stops the guest, at spin's shape plugged to 2 GiB with 1.5 GiB of tmpfs
+// How long a checkpoint stops the guest, at spin's shape, 2 GiB at boot, with 1.5 GiB of tmpfs
 // filled from /dev/urandom, idle, and with 1 GiB filled and a writer rewriting 64 MiB of a 512 MiB
 // tmpfs file every ~100 ms: the two guests that decided checkpointDowntime (#415). The third is
 // the writer beside a busy disk, its guest writing its own disk too: what made a stop wait on the
@@ -127,15 +127,6 @@ func TestACheckpointPausesTheGuestBriefly(t *testing.T) {
 			g.boot(t, r.overlay(t, t.TempDir()), r.base())
 			g.type_(t, "mount -t proc proc /proc; echo UP-$((1+1))")
 			g.await(t, regexp.MustCompile(`UP-2\b`), 60*time.Second)
-			if err := g.SetMemory(ctx, 2048); err != nil {
-				t.Fatal(err)
-			}
-			for size := (machine.MemorySize{}); size.Now != 2048; time.Sleep(50 * time.Millisecond) {
-				var err error
-				if size, err = g.Memory(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
 			g.type_(t, "mount -t tmpfs -o size=3g tmpfs /mnt && "+tc.fill+" 2>/dev/null; "+tc.writer+" echo FILLED-$((3+3))")
 			g.await(t, regexp.MustCompile(`FILLED-6\b`), 3*time.Minute)
 			time.Sleep(3 * time.Second)

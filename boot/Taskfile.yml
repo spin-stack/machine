@@ -106,7 +106,7 @@ tasks:
 
   checkpoint-pause:
     desc: >-
-      How long a checkpoint stops the guest, at spin's shape plugged to 2 GiB: an idle guest with
+      How long a checkpoint stops the guest, at spin's shape, 2 GiB at boot: an idle guest with
       1.5 GiB of tmpfs filled, one rewriting 64 MiB of a 512 MiB set every ~100 ms, that one beside a
       busy host disk, and beside it on a host whose memory is taken but 4 GiB (measured, not held, and skipped on a host with
       swap, which no runner has), each saved SPIN_PAUSE_SAVES times (default 10) and continued. Logs each save's pause (GuestStopped to
@@ -120,7 +120,7 @@ tasks:
   finish-migrate:
     desc: >-
       A Continue right after a checkpoint is never refused while QEMU is in finish-migrate (#421):
-      spin's shape plugged to 2 GiB with a writer in the guest, QEMU and the test on the host's
+      spin's shape, 2 GiB at boot, with a writer in the guest, QEMU and the test on the host's
       last two CPUs, which a spin loop each keeps busy, SPIN_FINISH_SAVES checkpoints (default
       300), each continued at once (finish_test.go). Not in CI: an idle host does not reach the
       window, and this takes minutes. It is how a qemu bump is checked for it (versions.yaml).
@@ -377,8 +377,8 @@ tasks:
   actuators:
     desc: >-
       What the actuators cost inside a running workspace (docs/machine.md, "Actuators"; #549):
-      spin's shape booted to systemd at 2048 MiB, given SetMemory down to 1024 MiB idle and with
-      the page cache full, and SetCPUs +1 and -1, timed until /sys/devices/system/memory and
+      spin's shape booted to systemd at 2048 MiB and lent 2048 more, given SetMemory down to 3072 MiB
+      idle and with the page cache full, and SetCPUs +1 and -1, timed until /sys/devices/system/memory and
       /sys/devices/system/cpu/online show it, SPIN_ACTUATORS_REPS times each (default 10)
       (actuators_test.go). Needs a built release, /dev/kvm and /dev/vhost-vsock.
     deps: [':tools']

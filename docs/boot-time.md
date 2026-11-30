@@ -43,16 +43,19 @@ cold boot cannot reach 100 ms by userspace work alone: QEMU, the firmware and th
 
 The probes boot and log in as spin does, unless a run asks otherwise (docs/cli.md, "Measuring"):
 
-- **The shape.** spin (spin-stack/spin, `internal/runner/vmm/vmm.go`) boots 1 vCPU and 128 MiB,
+- **The shape.** spin (spin-stack/spin, `internal/runner/vmm/vmm.go`) boots 1 vCPU and 2048 MiB,
   with ceilings of 16 vCPUs and 8 GiB. Its hotplug controller has 16 targets, 4 of them for disks
   attached while it runs and the rest for the extensions it boots with
   (`internal/runner/qemu/spec.go`, `controllerTargets`, since spin's c0ffbc0 of 2026-11-20). The
   probes boot 16 too. Against the 4 they booted before, 16 read within noise: first login −3.8
   [−11.1, +4.5] (lab 44847364468, 2026-11-21), so the budget's rows taken with 4 stand.
-- **The memory.** spin sizes every workspace through virtio-mem right after it starts, to 2048 MiB
-  unless the workspace asks for more (`installconfig.MinMemoryMB`, the least and the default). The
-  probes plug 2048 (`plugged=2048`). A guest left at 128 MiB runs its OOM killer through every boot
-  (lab 44784196287).
+- **The memory.** Nothing is plugged at boot. spin boots every workspace with the least memory one
+  holds, 2048 MiB (`canonicalMemory`, `installconfig.MinMemoryMB`), since spin-stack/spin#1660 of
+  2026-11-23. Right after the start, virtio-mem plugs only what a workspace holds above that,
+  which the least one does not. The probes plug nothing (`plugged=0`). Before #1660, spin booted
+  128 MiB and plugged 2048 right after the start, and the probes did the same. A tree with
+  `--opt memory=128 --opt plugged=2048` boots that shape. A guest left at 128 MiB runs its OOM
+  killer through every boot (lab 44784196287).
 - **The login.** spin turns off systemd's vsock sshd (`systemd.ssh_auto=0`). It reaches a
   long-running `ssh.service` as root through its supervisor's forwarder to 127.0.0.1:22
   (`login=spin`). The image's own vsock lane is `login=lane`.

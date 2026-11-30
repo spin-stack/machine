@@ -68,10 +68,14 @@ is plugged as it arrives (`memhp_default_state=online`, `machine/cmdline.go`). T
 there for free page reporting and `deflate-on-oom`. spin reads the guest's memory statistics
 from it every second and never inflates it.
 
-spin decides the size. The numbers below are spin's main at d4f62bd (read 2026-11-21):
+spin decides the size. The numbers below are spin's main at d4f62bd (read 2026-11-21), and the
+boot memory is spin's 7d4abdf03 (read 2026-11-30):
 
-- A workspace boots with 128 MiB (`canonicalMemory`, `internal/runner/vmm/vmm.go`) and may
-  grow to the runner's ceiling, 8 GiB unless the runner or the workspace sets a lower one.
+- A workspace boots with 2048 MiB (`canonicalMemory`, `internal/runner/vmm/vmm.go`), the least
+  a workspace holds (`installconfig.MinMemoryMB`), with nothing plugged (spin-stack/spin#1660).
+  Right after the start spin plugs what the workspace holds above that, which the least one does
+  not. A workspace may grow to the runner's ceiling, 8 GiB unless the runner or the workspace
+  sets a lower one.
 - Every 10 s spin reads the machine's host cgroup (`memory.current` plus `memory.swap.current`)
   as a share of the memory the guest holds. That cgroup also holds QEMU's own memory and the
   host's cache of the overlay. The guest tells the host, too, when it stalls for
