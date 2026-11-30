@@ -215,7 +215,7 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 	}
 	// Asked once, at the first login, where spin or a health check may ask. A reader beside the
 	// root's adoption of the initrd's eventlog record saw it twice or not at all, and said
-	// tampered a moment before ok, until spin-stack/shirudo 0136c5af (#848).
+	// tampered a moment before ok, until spin-stack/shirudo#1 (#848).
 	if ok, said := sealed(src); !ok {
 		t.Fatalf("shirudo is not ok and sealed at the first login:\n%s", said)
 	}

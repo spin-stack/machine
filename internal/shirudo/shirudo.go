@@ -130,7 +130,7 @@ func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
 // operator makes them only then (shirudo-operator.sh).
 //
 // The root file system's units are shirudo.service, before sysinit.target, and, where the shirudo
-// ships it (spin-stack/shirudo 88f98882 on), shirudo-handover.service, wanted by multi-user.target.
+// ships it (spin-stack/shirudo#1 on), shirudo-handover.service, wanted by multi-user.target.
 // That shirudo's initrd marks a completed init, and shirudo.service is then skipped: without the
 // second unit nothing would check the initrd's handover, and nothing would say so. The operator
 // makes it whenever the shirudo ships its template (shirudo-operator.sh).
