@@ -232,19 +232,24 @@ shirudo-gen-initrd --check "$work/initrd.img"
 
 cd /
 rm -rf "$TMPDIR" "$work/tmp"
-# What keeps /usr busy is a process of the overlay or another mount namespace with a copy of it.
-umount /usr || {
+# Every mount namespace made before the overlay has a copy of it (systemd-udevd's and
+# systemd-logind's here), and a plain unmount of /usr is refused while one of them is: detached, the
+# copies go once nothing uses them. The overlay holds the disk's file system through mounts of its
+# own, which the disk's unmount does not count: the file system is gone from /proc/fs/ext4 only
+# once nothing uses the overlay either, and the host reads the disk only then.
+umount -l /usr
+disk=$(basename "$(readlink -f /dev/disk/by-id/virtio-op)")
+umount "$op" && [ ! -e "/proc/fs/ext4/$disk" ] || {
+	echo "the operator's disk is still in use"
 	for p in /proc/[0-9]*; do
 		pid=${p#/proc/}
 		[ "$pid" -lt "$overlaid" ] || [ "$pid" = $$ ] || echo "started on the overlay: $pid $(cat "$p/comm" 2>/dev/null)"
 		[ "$(readlink "$p/ns/mnt" 2>/dev/null)" != "$(readlink /proc/self/ns/mnt)" ] || continue
-		grep -q ' /usr .* - overlay ' "$p/mountinfo" 2>/dev/null || continue
+		grep -q ' - overlay ' "$p/mountinfo" 2>/dev/null || continue
 		echo "the overlay in the mount namespace of: $pid $(cat "$p/comm" 2>/dev/null)"
-		grep ' /usr[ /]' "$p/mountinfo"
+		grep ' - overlay ' "$p/mountinfo"
 	done
-	grep ' /usr[ /]' /proc/self/mountinfo
 	exit 1
 }
-umount "$op"
 trap - EXIT
 echo SHIRUDO_OPERATOR_OK
