@@ -141,11 +141,15 @@ work=$op/work
 # too, LLVM's alone more than the root has.
 export TMPDIR=$op/tmp
 mkdir -p "$TMPDIR" "$work" "$op/usr-upper" "$op/usr-work"
-# systemd-run --wait talks to systemd over the system bus, which the image starts on demand: started
-# from the overlay, dbus-broker would hold /usr until the guest stops, and /usr and the disk would
-# not unmount. Started here, it runs from the image's own /usr.
-systemctl start dbus-broker.service
+if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
+	useradd --system --user-group --no-create-home signer
+	# A first unit as signer, before the overlay: systemd loads NSS's modules to look signer up, and
+	# systemd-run --wait starts the system bus, which the image starts on demand. Loaded from the
+	# overlay, either would hold /usr until the guest stops, and /usr and the disk would not unmount.
+	systemd-run --quiet --wait --collect --uid=signer --gid=signer -p LimitMEMLOCK=infinity /bin/true
+fi
 mount -t overlay overlay -o "lowerdir=/usr,upperdir=$op/usr-upper,workdir=$op/usr-work" /usr
+overlaid=$(sh -c 'echo $$')
 df -h / "$op"
 
 "$release/shirudo-operator/install"
@@ -159,7 +163,6 @@ if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 	# root, made on the host, is.
 	chown 0:0 "$op"
 	chmod 0755 "$op"
-	useradd --system --user-group --no-create-home signer
 	install -d -o signer -g signer -m 0700 "$work/tmp"
 	chown signer:signer "$work"
 	# signer runs step $1 of this script as signer, with the rest as systemd-run's options.
@@ -232,10 +235,12 @@ shirudo-gen-initrd --check "$work/initrd.img"
 cd /
 rm -rf "$TMPDIR" "$work/tmp"
 # A process started from the overlay that outlives its step keeps /usr busy: its name is what to stop.
+# overlayfs gives a file's own device in /proc/PID/maps and stat, not the overlay's, so the
+# processes named are those started after it.
 umount /usr || {
-	ovl=$(stat -c %d /usr/bin)
 	for p in /proc/[0-9]*; do
-		[ "$(stat -L -c %d "$p/exe" 2>/dev/null)" != "$ovl" ] || echo "holding /usr: ${p#/proc/} $(cat "$p/comm")"
+		pid=${p#/proc/}
+		[ "$pid" -lt "$overlaid" ] || [ "$pid" = $$ ] || echo "started on the overlay: $pid $(cat "$p/comm" 2>/dev/null)"
 	done
 	exit 1
 }
