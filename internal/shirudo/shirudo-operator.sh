@@ -141,6 +141,10 @@ work=$op/work
 # too, LLVM's alone more than the root has.
 export TMPDIR=$op/tmp
 mkdir -p "$TMPDIR" "$work" "$op/usr-upper" "$op/usr-work"
+# systemd-run --wait talks to systemd over the system bus, which the image starts on demand: started
+# from the overlay, dbus-broker would hold /usr until the guest stops, and /usr and the disk would
+# not unmount. Started here, it runs from the image's own /usr.
+systemctl start dbus-broker.service
 mount -t overlay overlay -o "lowerdir=/usr,upperdir=$op/usr-upper,workdir=$op/usr-work" /usr
 df -h / "$op"
 
@@ -227,7 +231,14 @@ shirudo-gen-initrd --check "$work/initrd.img"
 
 cd /
 rm -rf "$TMPDIR" "$work/tmp"
-umount /usr
+# A process started from the overlay that outlives its step keeps /usr busy: its name is what to stop.
+umount /usr || {
+	ovl=$(stat -c %d /usr/bin)
+	for p in /proc/[0-9]*; do
+		[ "$(stat -L -c %d "$p/exe" 2>/dev/null)" != "$ovl" ] || echo "holding /usr: ${p#/proc/} $(cat "$p/comm")"
+	done
+	exit 1
+}
 umount "$op"
 trap - EXIT
 echo SHIRUDO_OPERATOR_OK
