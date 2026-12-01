@@ -234,14 +234,17 @@ shirudo-gen-initrd --check "$work/initrd.img"
 
 cd /
 rm -rf "$TMPDIR" "$work/tmp"
-# A process started from the overlay that outlives its step keeps /usr busy: its name is what to stop.
-# overlayfs gives a file's own device in /proc/PID/maps and stat, not the overlay's, so the
-# processes named are those started after it.
+# What keeps /usr busy is a process of the overlay or another mount namespace with a copy of it.
 umount /usr || {
 	for p in /proc/[0-9]*; do
 		pid=${p#/proc/}
 		[ "$pid" -lt "$overlaid" ] || [ "$pid" = $$ ] || echo "started on the overlay: $pid $(cat "$p/comm" 2>/dev/null)"
+		[ "$(readlink "$p/ns/mnt" 2>/dev/null)" != "$(readlink /proc/self/ns/mnt)" ] || continue
+		grep -q ' /usr .* - overlay ' "$p/mountinfo" 2>/dev/null || continue
+		echo "the overlay in the mount namespace of: $pid $(cat "$p/comm" 2>/dev/null)"
+		grep ' /usr[ /]' "$p/mountinfo"
 	done
+	grep ' /usr[ /]' /proc/self/mountinfo
 	exit 1
 }
 umount "$op"
