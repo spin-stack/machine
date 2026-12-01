@@ -141,13 +141,6 @@ work=$op/work
 # too, LLVM's alone more than the root has.
 export TMPDIR=$op/tmp
 mkdir -p "$TMPDIR" "$work" "$op/usr-upper" "$op/usr-work"
-if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
-	useradd --system --user-group --no-create-home signer
-	# A first unit as signer, before the overlay: systemd loads NSS's modules to look signer up, and
-	# systemd-run --wait starts the system bus, which the image starts on demand. Loaded from the
-	# overlay, either would hold /usr until the guest stops, and /usr and the disk would not unmount.
-	systemd-run --quiet --wait --collect --uid=signer --gid=signer -p LimitMEMLOCK=infinity /bin/true
-fi
 mount -t overlay overlay -o "lowerdir=/usr,upperdir=$op/usr-upper,workdir=$op/usr-work" /usr
 overlaid=$(sh -c 'echo $$')
 df -h / "$op"
@@ -163,6 +156,7 @@ if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 	# root, made on the host, is.
 	chown 0:0 "$op"
 	chmod 0755 "$op"
+	useradd --system --user-group --no-create-home signer
 	install -d -o signer -g signer -m 0700 "$work/tmp"
 	chown signer:signer "$work"
 	# signer runs step $1 of this script as signer, with the rest as systemd-run's options.
@@ -178,6 +172,10 @@ if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 		-E PATH="$sbin:$sbin/gen-image:$release/guest:/usr/sbin:/usr/bin:/sbin:/bin" \
 		-E seal="$release/shirudo/objects/spin-seal.o" -E af_alg="$release/shirudo/objects/af-alg-block.o"
 	signer fixtures -E PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	# systemd-run --wait started the system bus, which the image starts on demand. dbus-broker's
+	# mount namespace, a read-only /usr over its copy of the overlay, keeps the overlay from
+	# unmounting until the bus stops.
+	systemctl stop dbus.socket dbus-broker.service
 else
 	seal=$release/seal.bpf.c
 	af_alg=/usr/local/share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c
