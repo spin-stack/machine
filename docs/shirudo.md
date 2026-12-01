@@ -202,7 +202,9 @@ a socket the kernel made, and finds none.
 ## Size
 
 The operator tarball is 127 MB, measured 2026-11-26. It holds clang, `llvm-objcopy` and clang's
-headers (93 MB), `debs/` (28 MB, before LLVM's packages, about 55 MB more), `shirudo-build` (4.8 MB) and `share/` (1.6 MB). The objects add
+headers (93 MB), `debs/`, `shirudo-build` (4.8 MB) and `share/` (1.6 MB). LLVM's Ubuntu packages, for
+shirudo-gen-runtime's `llvm-strip`, add 58.1 MB to it: `debs/` gzipped is 20.6 MB without them and
+78.7 MB with them, measured 2026-11-30, nearly all of it `libllvm21` (30.7 MB) and `llvm-21` (20.0 MB). The objects add
 about 285 KB to the main tarball, nearly all of it `spin-seal.o` (746 KB before compression, its BTF
 and DWARF), and the signing subset about 4.8 MB, nearly all of it `shirudo-build` (12.4 MB before
 compression): about 5.1 MB on v20261130.02's 367 MB, measured 2026-11-30.
