@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -321,6 +322,13 @@ func TestTheFuzzerIsQEMUsLibFuzzerTargetUnderBothSanitizers(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(tools, gone)); err == nil {
 			t.Errorf("%s is beside the tools the fuzzer runs", gone)
 		}
+	}
+}
+
+func TestTheLLVMExtractorRequiresANewDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := untarTools(strings.NewReader(""), root); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("extracting into an existing directory: %v, want %v", err, os.ErrExist)
 	}
 }
 
