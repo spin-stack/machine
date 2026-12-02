@@ -225,9 +225,18 @@ func unpackLLVM(ctx context.Context, tarball, root string) error {
 	return err
 }
 
-// untarTools writes the members of the archive r that fuzzerTool keeps into root, without the
-// archive's top directory.
+// untarTools writes the members of the archive r that fuzzerTool keeps into a new root, without
+// the archive's top directory.
 func untarTools(r io.Reader, root string) error {
+	if err := os.Mkdir(root, 0o755); err != nil {
+		return err
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+
 	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
@@ -244,23 +253,22 @@ func untarTools(r io.Reader, root string) error {
 		if !filepath.IsLocal(name) {
 			return fmt.Errorf("%s leaves the release's directory", h.Name)
 		}
-		to := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		to := filepath.Clean(name)
+		if err := dir.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			err = os.MkdirAll(to, 0o755)
+			err = dir.MkdirAll(to, 0o755)
 		case tar.TypeSymlink:
-			// LLVM links a tool to its sibling (clang++ to clang). A target that is a name in the
-			// same directory keeps every link, and every member written through one, inside root,
-			// where a target with a directory in it can lead out through the links before it.
+			// Root.Symlink confines where the link is created. The tools later run outside
+			// that API, so limit targets to a single local component, as in clang++ -> clang.
 			if h.Linkname != filepath.Base(h.Linkname) || !filepath.IsLocal(h.Linkname) {
 				return fmt.Errorf("%s links to %s, which is not a name beside it", h.Name, h.Linkname)
 			}
-			err = os.Symlink(h.Linkname, to)
+			err = dir.Symlink(h.Linkname, to)
 		case tar.TypeReg:
-			err = writeFile(to, tr, h.FileInfo().Mode().Perm())
+			err = writeFile(dir, to, tr, h.FileInfo().Mode().Perm())
 		default:
 			err = fmt.Errorf("%s is of tar type %q, which this does not unpack", h.Name, h.Typeflag)
 		}
@@ -283,8 +291,8 @@ func fuzzerTool(name string) bool {
 	return strings.HasPrefix(name, "lib/clang/")
 }
 
-func writeFile(path string, r io.Reader, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+func writeFile(dir *os.Root, name string, r io.Reader, mode os.FileMode) error {
+	f, err := dir.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
