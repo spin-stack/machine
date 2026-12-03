@@ -79,6 +79,16 @@ tasks:
     cmds:
       - '{{.SPIN_MACHINE_DEV}} {{.CLI_ARGS}}'
 
+  pin:
+    desc: The version versions.yaml pins for NAME, said and, in a workflow, the step's output `version`, for an action that installs it (task pin NAME=cosign).
+    requires:
+      vars: [NAME]
+    cmds:
+      - |
+        v=$(versions version {{.NAME}})
+        echo "$v"
+        if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "version=$v" >> "$GITHUB_OUTPUT"; fi
+
   # The probes' (boot/) spin-machine, which every one of them boots with: the verb, under the
   # name their targets depend on.
   tools:
