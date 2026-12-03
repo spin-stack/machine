@@ -912,3 +912,13 @@ func TestAMissingPasstFailsTheStart(t *testing.T) {
 		t.Fatalf("Start with no passt = %v, want an error naming it", err)
 	}
 }
+
+// Start binds a monitor's socket before anything else reads the Spec, so too long a path is
+// refused there, by name, and not as bind's "invalid argument".
+func TestStartRefusesASocketPathSunPathCannotHold(t *testing.T) {
+	long := "/" + strings.Repeat("a", 107)
+	_, err := startFake(t, t.Context(), "", Spec{Monitors: []Monitor{{Socket: long}}}, StartOptions{})
+	if err == nil || !strings.Contains(err.Error(), long) || strings.Contains(err.Error(), "invalid argument") {
+		t.Fatalf("Start with a 108-byte socket path: %v", err)
+	}
+}

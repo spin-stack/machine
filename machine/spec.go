@@ -479,8 +479,8 @@ func (s Spec) validate() error {
 	switch {
 	case s.ConsoleFDSet != 0 && s.Console != "":
 		return errors.New("a console given both as a chardev and as a descriptor set")
-	case strings.HasPrefix(s.Console, "unix:"):
-		path, _, _ := strings.Cut(strings.TrimPrefix(s.Console, "unix:"), ",")
+	case strings.HasPrefix(strings.TrimPrefix(s.Console, "mon:"), "unix:"):
+		path, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(s.Console, "mon:"), "unix:"), ",")
 		if err := socketFits(path); err != nil {
 			return fmt.Errorf("console: %w", err)
 		}
