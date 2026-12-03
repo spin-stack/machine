@@ -185,7 +185,7 @@ the release that needed them.
 ## The log and the experiments
 
 The log is one file an entry under `docs/log`, and the rows of `docs/boot-time.md`'s tables are one
-record each under `docs/experiments` (AGENTS.md, "Experiments", says what each holds). A pull
+record each under `docs/experiments` (`internal/docsrec` says what each holds). A pull
 request adds files of its own, so two in flight do not conflict. The pages they make are rendered,
 never committed (#709):
 

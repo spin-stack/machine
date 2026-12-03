@@ -14,7 +14,7 @@ stand, where their time goes, and what was kept, rejected and is open are in
 4. Measure it with the rules below. The commands are in `docs/cli.md`, "Measuring".
 5. When it is decided, move the record: its `decision` becomes `carried` ("What the machine
    carries") when it is kept, or `rejected` ("Measured and rejected") when it is not. Then write
-   its entry, dated and with its run, as a file of its own in `docs/log` (AGENTS.md says how).
+   its entry, dated and with its run, as a file of its own in `docs/log` (`internal/docsrec` says what it holds).
 
 ## Follow the rules of a measurement
 

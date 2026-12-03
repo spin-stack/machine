@@ -10,8 +10,8 @@ import (
 )
 
 // Every log entry and experiment record parses, with its required fields, a decision and section
-// that exist, valid dates, and the issues, pull requests and runs its text cites (AGENTS.md,
-// "Experiments"). The pages they make are rendered, never committed (#709), so this is where a
+// that exist, valid dates, and the issues, pull requests and runs its text cites (internal/docsrec
+// says what each holds). The pages they make are rendered, never committed (#709), so this is where a
 // broken file is found, not on the site after a merge.
 func TestEveryLogEntryAndExperimentRecordParses(t *testing.T) {
 	l, err := docsrec.ReadLog(filepath.Join(root, docsrec.LogDir))
