@@ -43,7 +43,8 @@ Kata, Clear Linux) and put it in the budget entry; write the budget entry first 
 deciding result). Measure spin's shape and name it on every table. Decide on the two goal numbers,
 interleaved in one run against the release, one change per arm; a gain is a bootstrap 95% interval
 of Δp50 that excludes 0. Never compare numbers from two runs. Check that an instrument sees the
-phase it claims.
+phase it claims. When a change decides something, add its record to `docs/experiments` and its entry
+to `docs/log` (`gates/docs_test.go` checks their shape); a record that moves changes its `decision`.
 
 A decision, open question or follow-up is a GitHub issue (spin-stack/machine or spin-stack/spin).
 A rejected proposal's issue carries the label `rejected`; a finding that does not apply here,
