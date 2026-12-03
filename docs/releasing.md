@@ -257,7 +257,8 @@ So a release answers them:
 
 ## Verify a release file
 
-Check both bundles against `release.yml` at the ref it ran on:
+Check both bundles against `release.yml` at the ref it ran on, with cosign v3.1.5 or later: an
+earlier one accepts a forged bundle (GHSA-2j42-fv92-333f).
 
 ```sh
 id=https://github.com/spin-stack/machine/.github/workflows/release.yml@refs/heads/main
