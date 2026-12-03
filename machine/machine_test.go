@@ -558,6 +558,8 @@ func TestValidateRefuses(t *testing.T) {
 		{"a descriptor set holding stdin", func(s *Spec) { s.FDSets = []FDSet{{ID: 1, FDs: []FD{{Num: 0}}}} }},
 		{"a monitor given a path and a descriptor", func(s *Spec) { s.Monitors = []Monitor{{Socket: "/qmp", FD: 3}} }},
 		{"a monitor given neither", func(s *Spec) { s.Monitors = []Monitor{{Socket: "/qmp"}, {}} }},
+		{"a monitor's socket path longer than sun_path holds", func(s *Spec) { s.Monitors = []Monitor{{Socket: "/" + strings.Repeat("a", 107)}} }},
+		{"a console's socket path longer than sun_path holds", func(s *Spec) { s.Console = "unix:/" + strings.Repeat("a", 107) + ",server=on,wait=off" }},
 		{"a monitor on stderr", func(s *Spec) { s.Monitors = []Monitor{{FD: 2}} }},
 		// A value from a fixed set is refused, not escaped: an escaped "qcow2,,x" is
 		// still not a format, and an unescaped one is a second option.
@@ -700,6 +702,18 @@ func TestValidateRefuses(t *testing.T) {
 	s.Console = "stdio"
 	if err := s.validate(); err != nil {
 		t.Fatalf("a console by path does not validate: %v", err)
+	}
+
+	// The longest socket path sun_path holds, and a file console has no such limit.
+	s = spec(t)
+	s.Monitors = []Monitor{{Socket: "/" + strings.Repeat("a", 106)}}
+	s.Console = "unix:/" + strings.Repeat("a", 106) + ",server=on,wait=off"
+	if err := s.validate(); err != nil {
+		t.Fatalf("a 107-byte socket path does not validate: %v", err)
+	}
+	s.Console = "file:/" + strings.Repeat("a", 200)
+	if err := s.validate(); err != nil {
+		t.Fatalf("a long file console does not validate: %v", err)
 	}
 	s = spec(t)
 	s.FDSets = []FDSet{{ID: 1, FDs: []FD{{Num: 10}}}}
