@@ -616,6 +616,9 @@ func packed(t *testing.T, dir string) string {
 		put(t, filepath.Join(out, build.ShirudoSigning, "gen-image", f), f, 0o755)
 	}
 	put(t, op("share/shirudo/vmlinux.h"), "struct x;\n", 0o644)
+	for _, u := range build.ShirudoRootUnits {
+		put(t, filepath.Join(out, build.ShirudoUnits, u), "[Service]\nExecStart=/usr/bin/shirudo init\n", 0o644)
+	}
 	put(t, op("install"), "#!/bin/sh\n", 0o755)
 	put(t, op("licenses.txt"), "licences", 0o644)
 	put(t, op("debs/Packages"), "Package: dracut-core\n", 0o644)

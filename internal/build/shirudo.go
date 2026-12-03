@@ -235,7 +235,7 @@ const (
 var shirudoPins = strings.Fields("alpine ubuntu ubuntu-snapshot llvm llvm-license shirudo openssl curl tpm2-tss")
 
 func makeShirudo(ctx context.Context, o Options, p Part) error {
-	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects, ShirudoSigning); err != nil {
+	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects, ShirudoSigning, ShirudoUnits); err != nil {
 		return err
 	}
 	args, err := partArgs(o, p)
@@ -279,6 +279,18 @@ const ShirudoObjects = "shirudo/objects"
 // ShirudoObjects and makes the config and runtime images from the main tarball alone, without the
 // operator half's clang (#886).
 const ShirudoSigning = "shirudo/libexec"
+
+// ShirudoUnits is where the units a shirudo workspace's root runs are, under Out and under the
+// main tarball's usr/share/spin-stack: the pinned commit's systemd/<unit>.in rendered as
+// shirudo-operator.sh renders them, @bindir@ as /usr/bin. spin's control plane publishes these in
+// the shirudo extension, so it keeps no copies that drift from the pin (#905).
+const ShirudoUnits = "shirudo/units"
+
+// ShirudoRootUnits are the units ShirudoUnits holds, as shirudo/Dockerfile renders them.
+var ShirudoRootUnits = []string{"shirudo.service", "shirudo-handover.service"}
+
+// placeholder is a substitution of shirudo's systemd/*.in, such as @bindir@, left unrendered.
+var placeholder = regexp.MustCompile(`@[a-z_]+@`)
 
 // A shirudoObject is one object an installation signs: the upatch name it is signed under, and the
 // C file it is compiled from.
@@ -425,5 +437,27 @@ func VerifyShirudo(o Options) error {
 			return fmt.Errorf("missing %s: %w", f, err)
 		}
 	}
+	if err := verifyUnits(o); err != nil {
+		return err
+	}
 	return verifyObjects(o)
+}
+
+// verifyUnits asserts each of ShirudoRootUnits is rendered: it runs the shirudo a workspace's root
+// has, at /usr/bin, and leaves no substitution unmade.
+func verifyUnits(o Options) error {
+	for _, u := range ShirudoRootUnits {
+		f := filepath.Join(ShirudoUnits, u)
+		b, err := os.ReadFile(filepath.Join(o.Out, f)) // #nosec G304 -- a unit this build rendered
+		if err != nil {
+			return fmt.Errorf("missing %s: %w", f, err)
+		}
+		if m := placeholder.Find(b); m != nil {
+			return fmt.Errorf("%s leaves %s unrendered", f, m)
+		}
+		if !bytes.Contains(b, []byte("\nExecStart=/usr/bin/shirudo ")) {
+			return fmt.Errorf("%s does not run /usr/bin/shirudo", f)
+		}
+	}
+	return nil
 }

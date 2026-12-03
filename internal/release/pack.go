@@ -216,6 +216,14 @@ func shipped(o Options, top, share string) ([]file, error) {
 	for _, p := range objects {
 		files = append(files, file{p, at(build.ShirudoObjects + "/" + filepath.Base(p)), "the shirudo object " + filepath.Base(p), 0o644})
 	}
+	// The units a shirudo workspace's root runs (build.ShirudoUnits), every one the directory holds.
+	units, _ := filepath.Glob(fromOut(build.ShirudoUnits + "/*"))
+	if len(units) == 0 {
+		return nil, fmt.Errorf("missing every shirudo unit in %s (spin-machine-dev build shirudo renders them)", fromOut(build.ShirudoUnits))
+	}
+	for _, p := range units {
+		files = append(files, file{p, at(build.ShirudoUnits + "/" + filepath.Base(p)), "the shirudo unit " + filepath.Base(p), 0o644})
+	}
 	// shirudo's signing subset (build.ShirudoSigning), whatever the directory holds, each a regular
 	// file because spin's install drops links. No clang: the control plane signs the objects above
 	// and compiles nothing.

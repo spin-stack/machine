@@ -190,7 +190,9 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"): []byte("#!/bin/sh\n"),
 		sign("shirudo-build"):                               b, sign("gen-image/shirudo-gen-image"): []byte("#!/bin/sh\n"), sign("gen-image/shirudo-gen-runtime"): []byte("#!/bin/sh\n"),
 		sign("gen-image/shirudo-gen-verity"): []byte("#!/bin/sh\n"), sign("gen-image/common.sh"): []byte("x=1\n"),
-		op("share/shirudo/vmlinux.h"): []byte("struct x;\n"),
+		op("share/shirudo/vmlinux.h"):                           []byte("struct x;\n"),
+		filepath.Join(ShirudoUnits, "shirudo.service"):          []byte("[Service]\nExecStart=/usr/bin/shirudo init $SHIRUDO_INIT_ARGS\n"),
+		filepath.Join(ShirudoUnits, "shirudo-handover.service"): []byte("[Service]\nExecStart=/usr/bin/shirudo init $SHIRUDO_INIT_ARGS\n"),
 		op("share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"): []byte("af-alg-block\n"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, f)), 0o755); err != nil {
@@ -246,6 +248,7 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		filepath.Join(ShirudoOperator, ShirudoBuild):                   "missing shirudo-build",
 		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"): "missing " + filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"),
 		filepath.Join(ShirudoSigning, "shirudo-build"):                 "missing shirudo-build",
+		filepath.Join(ShirudoUnits, "shirudo-handover.service"):        "missing " + filepath.Join(ShirudoUnits, "shirudo-handover.service"),
 	} {
 		out := t.TempDir()
 		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
@@ -274,6 +277,20 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	mustCopy(t, named(t, append(load, elf.Prog64{Type: uint32(elf.PT_INTERP)}), e.Pin[:7]), filepath.Join(dynamic, ShirudoOperator, ShirudoBuild))
 	if err := VerifyShirudo(Options{Root: repo, Out: dynamic, Pins: v}); err == nil || !strings.Contains(err.Error(), "is linked dynamically") {
 		t.Errorf("a dynamic shirudo-build: %v", err)
+	}
+	// A unit is the one a workspace's root runs: rendered, and running /usr/bin/shirudo.
+	for unit, want := range map[string]string{
+		"[Service]\nExecStart=@bindir@/shirudo init\n":       "leaves @bindir@ unrendered",
+		"[Service]\nExecStart=/usr/local/bin/shirudo init\n": "does not run /usr/bin/shirudo",
+	} {
+		out := t.TempDir()
+		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
+		if err := os.WriteFile(filepath.Join(out, ShirudoUnits, "shirudo.service"), []byte(unit), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a unit %q: %v, want %q", unit, err, want)
+		}
 	}
 	other := t.TempDir()
 	shirudoTree(t, other, named(t, load, e.Pin[:7]), v)

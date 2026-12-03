@@ -173,6 +173,8 @@ RUN echo dracut-core zstd cpio cryptsetup-bin binutils llvm python3 > wanted && 
 # root (shirudo/operator-install); every file a machine boots is untouched by it. Its shirudo-build
 # and gen-image are copied to shirudo/libexec too, the signing subset the main tarball ships: what
 # an installation's control plane signs the objects and makes the images with, without clang (#886).
+# The units a workspace's root runs go to shirudo/units, rendered as shirudo-operator.sh renders
+# them, for spin's control plane to publish (#905).
 FROM build AS operator
 ARG LLVM_VERSION
 ARG LLVM_LICENSE_VERSION
@@ -192,7 +194,12 @@ RUN set -e; o=/out/shirudo-operator; l=$o/libexec/shirudo/llvm; \
     test "$("$l/bin/clang" -dumpversion)" = "${LLVM_VERSION}"; \
     install -m 0755 /spin/operator-install "$o/install"; \
     mkdir -p /out/shirudo/libexec; \
-    cp -R "$o/libexec/shirudo/shirudo-build" "$o/libexec/shirudo/gen-image" /out/shirudo/libexec/
+    cp -R "$o/libexec/shirudo/shirudo-build" "$o/libexec/shirudo/gen-image" /out/shirudo/libexec/; \
+    mkdir -p /out/shirudo/units; \
+    for u in shirudo.service shirudo-handover.service; do \
+      sed 's|@bindir@|/usr/bin|g' "$o/share/shirudo/systemd/$u.in" >"/out/shirudo/units/$u"; \
+    done; \
+    ! grep -n '@[a-z_]*@' /out/shirudo/units/*
 COPY --from=operator-debs /debs /out/shirudo-operator/debs
 COPY --from=operator-debs /out/sbom /out/sbom
 # The licences of what the operator half carries beyond the debs, whose own are inside them: what
