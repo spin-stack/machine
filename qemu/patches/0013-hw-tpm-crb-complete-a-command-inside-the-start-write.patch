@@ -1,0 +1,164 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Thu, 3 Dec 2026 21:00:00 -0300
+Subject: [PATCH] hw/tpm/tpm_crb: complete a command inside the start write within a bound
+
+tpm-crb hands a command to its backend on a thread-pool worker and
+completes it from a bottom half on the main loop.  Linux's
+tpm_try_transmit() reads the status once, right after the write that
+starts the command, so that read always finds it running, and the guest
+waits before it reads again.  swtpm answers most commands in about
+0.1 ms.
+
+After handing the command to the worker, wait on the vCPU thread, with
+the BQL held, up to 1 ms for the worker to finish.  If it did, complete
+the command before the write returns, and the thread pool's completion
+only frees the request.  If not, return, and the main loop completes
+the command as before.  The guest's first status read finds a short
+command done, and the BQL is held for at most 1 ms a command, so a slow
+command (an RSA primary, a state write to a busy disk) or a TPM that
+never answers stops the main loop and the other vCPUs for no longer
+than that.
+
+Running the command on the vCPU thread for as long as it takes, as
+Cloud Hypervisor's CRB does, gained as much on the first login and was
+not carried for that hold.  Dropping the BQL around the wait instead is
+not an option: a reset from the main loop waits in
+tpm_backend_finish_sync() for the command's completion, which needs the
+BQL.
+
+The thread pool creates a missing worker from a bottom half on the main
+loop, which cannot run while the vCPU holds the BQL, so the first
+command after the pool's 10 s idle timeout waits out the bound and
+completes as before.
+
+Local patch for this machine.  Not upstream.
+
+Assisted-by: LLM
+---
+ backends/tpm/tpm_backend.c   | 55 ++++++++++++++++++++++++++++++++++++
+ hw/tpm/tpm_crb.c             | 13 ++++++++-
+ include/system/tpm_backend.h | 14 +++++++++
+ 3 files changed, 81 insertions(+), 1 deletion(-)
+
+diff --git a/backends/tpm/tpm_backend.c b/backends/tpm/tpm_backend.c
+index 8cf80043a..5f9c7c48d 100644
+--- a/backends/tpm/tpm_backend.c
++++ b/backends/tpm/tpm_backend.c
+@@ -111,6 +111,61 @@ void tpm_backend_deliver_request(TPMBackend *s, TPMBackendCmd *cmd)
+                            tpm_backend_request_completed, s);
+ }
+ 
++/*
++ * A request tpm_backend_deliver_request_bounded() delivered: the worker posts
++ * @done once the backend has answered, and the thread pool's completion frees
++ * it.  @early is set, with the BQL held, when the caller completed it.
++ */
++typedef struct TPMBackendRequest {
++    TPMBackend *s;
++    QemuSemaphore done;
++    int ret;
++    bool early;
++} TPMBackendRequest;
++
++static int tpm_backend_bounded_worker(void *opaque)
++{
++    TPMBackendRequest *req = opaque;
++
++    req->ret = tpm_backend_worker_thread(req->s);
++    qemu_sem_post(&req->done);
++    return req->ret;
++}
++
++static void tpm_backend_bounded_completed(void *opaque, int ret)
++{
++    TPMBackendRequest *req = opaque;
++
++    if (!req->early) {
++        tpm_backend_request_completed(req->s, ret);
++    }
++    qemu_sem_destroy(&req->done);
++    g_free(req);
++}
++
++void tpm_backend_deliver_request_bounded(TPMBackend *s, TPMBackendCmd *cmd,
++                                         int ms)
++{
++    TPMBackendRequest *req;
++
++    if (s->cmd != NULL) {
++        error_report("There is a TPM request pending");
++        return;
++    }
++
++    s->cmd = cmd;
++    object_ref(OBJECT(s));
++    req = g_new0(TPMBackendRequest, 1);
++    req->s = s;
++    qemu_sem_init(&req->done, 0);
++    thread_pool_submit_aio(tpm_backend_bounded_worker, req,
++                           tpm_backend_bounded_completed, req);
++    if (qemu_sem_timedwait(&req->done, ms) == 0) {
++        req->early = true;
++        tpm_backend_request_completed(s, req->ret);
++    }
++}
++
+ void tpm_backend_reset(TPMBackend *s)
+ {
+     TPMBackendClass *k = TPM_BACKEND_GET_CLASS(s);
+diff --git a/hw/tpm/tpm_crb.c b/hw/tpm/tpm_crb.c
+index 2c41c267b..6f916e9a7 100644
+--- a/hw/tpm/tpm_crb.c
++++ b/hw/tpm/tpm_crb.c
+@@ -60,6 +60,9 @@ typedef struct CRBState CRBState;
+ DECLARE_INSTANCE_CHECKER(CRBState, CRB,
+                          TYPE_TPM_CRB)
+ 
++/* How long the START write waits for the TPM's answer. */
++#define TPM_CRB_START_WAIT_MS 1
++
+ #define CRB_INTF_TYPE_CRB_ACTIVE 0b1
+ #define CRB_INTF_VERSION_CRB 0b1
+ #define CRB_INTF_CAP_LOCALITY_0_ONLY 0b0
+@@ -251,7 +254,15 @@ static void tpm_crb_mmio_write(void *opaque, hwaddr addr,
+                 .out = s->response_buffer->data,
+                 .out_len = s->response_buffer->len,
+             };
+-            tpm_backend_deliver_request(s->tpmbe, &s->cmd);
++            /*
++             * Most commands are answered well inside this bound, so the
++             * guest's first read of START after this write finds them done
++             * and the guest does not sleep before it reads again.  The BQL
++             * is held for at most the bound; a slower command completes on
++             * the main loop as before.
++             */
++            tpm_backend_deliver_request_bounded(s->tpmbe, &s->cmd,
++                                                TPM_CRB_START_WAIT_MS);
+         } else if (val & CRB_START_NEXT_CHUNK) {
+             if (!s->cap_chunk) {
+                 break;
+diff --git a/include/system/tpm_backend.h b/include/system/tpm_backend.h
+index 01b11f629..5de35abf8 100644
+--- a/include/system/tpm_backend.h
++++ b/include/system/tpm_backend.h
+@@ -133,6 +133,20 @@ bool tpm_backend_had_startup_error(TPMBackend *s);
+  */
+ void tpm_backend_deliver_request(TPMBackend *s, TPMBackendCmd *cmd);
+ 
++/**
++ * tpm_backend_deliver_request_bounded:
++ * @s: the backend to send the request to
++ * @cmd: the command to deliver
++ * @ms: how long to wait for the response
++ *
++ * Send a request to the backend as tpm_backend_deliver_request() does, then
++ * wait up to @ms milliseconds on the calling thread, which holds the BQL, for
++ * the response.  If it arrived, the frontend's request_completed() has run
++ * when this returns; if not, it runs later, on the main loop.
++ */
++void tpm_backend_deliver_request_bounded(TPMBackend *s, TPMBackendCmd *cmd,
++                                         int ms);
++
+ /**
+  * tpm_backend_reset:
+  * @s: the backend to reset

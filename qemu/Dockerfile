@@ -745,6 +745,34 @@ RUN d=$(mktemp -d) && \
         *) echo "ERROR: tpm-crb's command buffer is not a page of RAM at 0xFED41000 that the control area names: qemu/patches/0012 is lost"; echo "$out"; exit 1 ;; \
     esac
 
+# qemu/patches/0013 waits up to 1 ms in the guest's START write for the TPM's answer, so the guest's
+# first read of START after the write finds a short command done, and no longer, so a TPM that does
+# not answer leaves the machine running. qtest stands in for the guest. After a TPM2_Startup, which
+# also gives the thread pool its worker, five TPM2_GetRandom are each started and START read at once:
+# the write and the read arrive in one read of qtest's input, so without the patch the main loop
+# cannot complete the command between them, and with it most are done (one is enough, for a busy
+# builder). Then swtpm is stopped: the START write returns, START reads set, and once swtpm runs
+# again the command completes on the main loop with its answer in the buffer (#860).
+RUN d=$(mktemp -d) && \
+    { /opt/swtpm/bin/swtpm socket --tpm2 --tpmstate dir="$d" --ctrl type=unixio,path="$d/ctrl" & } && sp=$! && \
+    for i in $(seq 500); do [ -S "$d/ctrl" ] && break; sleep 0.01; done; \
+    rand='write 0xfed41000 12 0x80010000000c0000017b0008\nwritel 0xfed4004c 0x1\nreadl 0xfed4004c\n'; \
+    out=$({ printf 'writel 0xfed40008 0x1\nwritel 0xfed40040 0x1\nwrite 0xfed41000 12 0x80010000000c000001440000\nwritel 0xfed4004c 0x1\n'; \
+        sleep 0.5; for i in 1 2 3 4 5; do printf "$rand"; sleep 0.2; done; \
+        kill -STOP $sp; printf "$rand"; sleep 0.5; kill -CONT $sp; sleep 0.5; \
+        printf 'readl 0xfed4004c\nread 0xfed41000 10\n'; sleep 0.2; } | \
+        timeout 10 /opt/qemu-tcg/bin/qemu-system-x86_64 -machine q35 -accel qtest -m 128M -nodefaults \
+        -display none -L /build/pc-bios -chardev socket,id=tpm,path="$d/ctrl" \
+        -tpmdev emulator,id=tpm,chardev=tpm -device tpm-crb,tpmdev=tpm -qtest stdio 2>/dev/null | tr '\n' ' '); \
+    kill -CONT $sp 2>/dev/null; kill $sp 2>/dev/null; wait $sp 2>/dev/null; rm -rf "$d"; \
+    done=$(echo "$out" | grep -o 'OK OK OK 0x0000000000000000' | wc -l); \
+    case "$out" in \
+        *"OK OK OK 0x0000000000000001 OK 0x0000000000000000 OK 0x80010000001400000000 ") ;; \
+        *) echo "ERROR: with swtpm stopped, the START write did not return, or the command did not complete once swtpm ran: qemu/patches/0013 is lost or holds the BQL until the TPM answers"; echo "$out"; exit 1 ;; \
+    esac; \
+    [ "$done" -ge 1 ] || { echo "ERROR: no TPM2_GetRandom of five was done when the write that started it returned: qemu/patches/0013 is lost"; echo "$out"; exit 1; }; \
+    echo "OK: $done of 5 short TPM commands were done when the write that started them returned, and a TPM that does not answer leaves the write returning"
+
 # passt, the network of a NIC on passt (machine.NIC.Passt): one beside each QEMU whose machine has
 # one, which machine.Start runs on a socket pair. Not QEMU's --enable-passt, which has QEMU spawn
 # it, nor slirp, which puts a network stack inside the QEMU process every machine runs (both stay
