@@ -237,9 +237,17 @@ jobs:
           name: release-${{ needs.release.outputs.version }}
           path: _output/release
 
+      # The cosign versions.yaml pins, which internal/release's checks build with go run: the
+      # installer's own default moves with its pin, and this keeps one version for both.
+      - name: Cosign's version
+        id: cosign
+        run: task pin NAME=cosign
+
       # v4 is the one that installs cosign v3. Dependabot moves this pin like every other `uses:`.
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ steps.cosign.outputs.version }}
 
       # Who built each file and from what - this workflow at this commit, every pin in
       # versions.yaml - as SLSA provenance, beside the signature that says who made it. The
@@ -324,8 +332,14 @@ jobs:
       - name: Build the traceable kernel
         run: spin-machine-dev release traceable-kernel --version "$VERSION" --cache-registry --cache-export=false
 
+      - name: Cosign's version
+        id: cosign
+        run: task pin NAME=cosign
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ steps.cosign.outputs.version }}
 
       - name: Write the provenance
         run: spin-machine-dev release provenance --version "$VERSION"
