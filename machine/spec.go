@@ -206,6 +206,19 @@ func (m Monitor) validate() error {
 	case m.FD != 0 && m.FD < 3:
 		return fmt.Errorf("a monitor descriptor of %d is stdin, stdout or stderr", m.FD)
 	}
+	return socketFits(m.Socket)
+}
+
+// maxSocketPath is the longest path a Unix socket is bound or reached at: sun_path is 108 bytes,
+// the NUL that ends the path among them. Too long a path was refused only once QEMU ran, and a
+// probe then read the guest as never answering, not the path (hit more than once, last in
+// boot:restore-first, 2026-11-19).
+const maxSocketPath = 107
+
+func socketFits(path string) error {
+	if len(path) > maxSocketPath {
+		return fmt.Errorf("socket %s is %d bytes, and a Unix socket's path holds %d", path, len(path), maxSocketPath)
+	}
 	return nil
 }
 
@@ -466,6 +479,11 @@ func (s Spec) validate() error {
 	switch {
 	case s.ConsoleFDSet != 0 && s.Console != "":
 		return errors.New("a console given both as a chardev and as a descriptor set")
+	case strings.HasPrefix(s.Console, "unix:"):
+		path, _, _ := strings.Cut(strings.TrimPrefix(s.Console, "unix:"), ",")
+		if err := socketFits(path); err != nil {
+			return fmt.Errorf("console: %w", err)
+		}
 	case s.ConsoleFDSet != 0 && !sets[s.ConsoleFDSet]:
 		return fmt.Errorf("the console is descriptor set %d, which Spec.FDSets does not have", s.ConsoleFDSet)
 	case s.KVMFDSet != 0 && s.Accel != "" && s.Accel != "kvm":
