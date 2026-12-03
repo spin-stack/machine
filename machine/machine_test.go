@@ -560,6 +560,7 @@ func TestValidateRefuses(t *testing.T) {
 		{"a monitor given neither", func(s *Spec) { s.Monitors = []Monitor{{Socket: "/qmp"}, {}} }},
 		{"a monitor's socket path longer than sun_path holds", func(s *Spec) { s.Monitors = []Monitor{{Socket: "/" + strings.Repeat("a", 107)}} }},
 		{"a console's socket path longer than sun_path holds", func(s *Spec) { s.Console = "unix:/" + strings.Repeat("a", 107) + ",server=on,wait=off" }},
+		{"a multiplexed console's socket path longer than sun_path holds", func(s *Spec) { s.Console = "mon:unix:/" + strings.Repeat("a", 107) + ",server=on" }},
 		{"a monitor on stderr", func(s *Spec) { s.Monitors = []Monitor{{FD: 2}} }},
 		// A value from a fixed set is refused, not escaped: an escaped "qcow2,,x" is
 		// still not a format, and an unescaped one is a second option.

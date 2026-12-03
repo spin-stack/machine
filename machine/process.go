@@ -508,6 +508,12 @@ func (h *handover) monitors(s *Spec) (*net.UnixConn, error) {
 		if m.Socket == "" {
 			continue
 		}
+		// Here and not only in validate, which Start runs once the sockets are bound: Go's
+		// refusal of too long a path is a bare "invalid argument".
+		if err := socketFits(m.Socket); err != nil {
+			h.removeSockets()
+			return nil, err
+		}
 		f, err := listen(m.Socket)
 		if err != nil {
 			h.removeSockets()
