@@ -19,6 +19,11 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
   objects and makes the config and runtime images with it, and compiles nothing. `readelf`,
   `llvm-strip`, `veritysetup` and `mkfs.ext4` come from the control plane's image (spin-stack/ami#257).
   See "Signing as the control plane does".
+- **The root's units**, `usr/share/spin-stack/shirudo/units/` in the main tarball: `shirudo.service`
+  and `shirudo-handover.service`, the pinned commit's `systemd/*.in` rendered as
+  `shirudo-operator.sh` renders them, `@bindir@` as `/usr/bin`. spin's control plane publishes these
+  in the `shirudo` extension and keeps no copies of its own (#905). The build refuses one that is
+  missing, keeps a placeholder, or does not run `/usr/bin/shirudo`.
 - **The operator half**, `usr/share/spin-stack/shirudo-operator/` in the second tarball,
   `spin-machine-VERSION-linux-x86_64.shirudo-operator.tar.gz`. It makes what a shirudo machine boots
   with around the guest half: the operator's key, the signed config image, the dm-verity runtime

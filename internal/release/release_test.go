@@ -94,6 +94,9 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(out, build.ShirudoLicenses), "shirudo's licences", 0o644)
 	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal", 0o644)
 	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
+	for _, u := range build.ShirudoRootUnits {
+		put(t, filepath.Join(out, build.ShirudoUnits, u), "ExecStart=/usr/bin/shirudo init\n", 0o644)
+	}
 	put(t, filepath.Join(out, build.ShirudoPackages), "libc6-dev 2.43-2ubuntu2.7 amd64\nlibelf-dev 0.194-4 amd64\n", 0o644)
 	op := filepath.Join(out, build.ShirudoOperator)
 	put(t, filepath.Join(op, "install"), "#!/bin/sh\n", 0o755)
@@ -178,8 +181,8 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 			t.Errorf("%s: in the tarball %v, mode %o; want %o", f, ok, m, mode)
 		}
 	}
-	if len(got) != 51 {
-		t.Errorf("the tarball holds %d files, want 51: %v", len(got), slices.Sorted(func(yield func(string) bool) {
+	if len(got) != 53 {
+		t.Errorf("the tarball holds %d files, want 53: %v", len(got), slices.Sorted(func(yield func(string) bool) {
 			for k := range got {
 				if !yield(k) {
 					return
@@ -297,6 +300,29 @@ func TestTheObjectsRecordNamesTheShippedObjects(t *testing.T) {
 	}
 }
 
+// The units a workspace's root runs are in the main tarball, so spin publishes them from the
+// release and keeps no copies (#905); a build that rendered none is refused.
+func TestTheRootUnitsAreInTheMainTarball(t *testing.T) {
+	root, out := tree(t)
+	o := options(t, root, out)
+	packed, err := Pack(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := contents(t, packed.Tarball)
+	for _, u := range build.ShirudoRootUnits {
+		if body, ok := files[Name(o.Version)+"/usr/share/spin-stack/"+build.ShirudoUnits+"/"+u]; !ok || !strings.Contains(string(body), "ExecStart=/usr/bin/shirudo") {
+			t.Errorf("the main tarball's %s/%s: %q", build.ShirudoUnits, u, body)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(out, build.ShirudoUnits)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pack(context.Background(), o); err == nil || !strings.Contains(err.Error(), "missing every shirudo unit") {
+		t.Errorf("a build without the units packed: %v", err)
+	}
+}
+
 // contents is every regular file in the tarball at path, by its name.
 func contents(t *testing.T, path string) map[string][]byte {
 	t.Helper()
@@ -337,7 +363,8 @@ func TestTheOperatorHalfIsATarballOfItsOwn(t *testing.T) {
 	subset := map[string]int64{share + "shirudo/libexec/shirudo-build": 0o755,
 		share + "shirudo/libexec/gen-image/shirudo-gen-image": 0o755, share + "shirudo/libexec/gen-image/shirudo-gen-runtime": 0o755,
 		share + "shirudo/libexec/gen-image/shirudo-gen-verity": 0o755, share + "shirudo/libexec/gen-image/common.sh": 0o644,
-		share + "shirudo/libexec/gen-image/runtime-service.conf.in": 0o644, share + "shirudo/libexec/gen-image/runtime-service-static.conf.in": 0o644}
+		share + "shirudo/libexec/gen-image/runtime-service.conf.in": 0o644, share + "shirudo/libexec/gen-image/runtime-service-static.conf.in": 0o644,
+		share + "shirudo/units/shirudo.service": 0o644, share + "shirudo/units/shirudo-handover.service": 0o644}
 	operator := map[string]bool{}
 	_ = filepath.WalkDir(filepath.Join(out, build.ShirudoOperator), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
