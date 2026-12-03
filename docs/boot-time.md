@@ -560,6 +560,25 @@ it, and a swtpm that never answers hangs the machine where the guest's driver us
 bounded wait, the command completed in the write when swtpm answers within a millisecond and on
 the thread pool otherwise, would keep the gain without the hold (#860).
 
+**A bounded wait in the start write (#860).** *The budget entry, written before the run.* The
+phase is the same: what a command costs the guest inside `tpm_transmit` beyond swtpm's work. On
+main (0012, 0033), the unbounded start write took −30.4 [−37.3, −22.6] off the first login (lab
+46275881507, 60 a side), so that is the ceiling. The START write hands the command to the thread
+pool as today and then waits, BQL held, up to 1 ms for the worker to finish `handle_request`. If it
+finished, the write completes the command; if not, the write returns and the thread pool's
+completion runs on the main loop as before. The BQL is held at most 1 ms a command. A worker the
+pool has to create is made by a bottom half on the main loop, which cannot run while the vCPU holds
+the BQL, so the first command after 10 s idle waits out the bound and completes as before. It is
+decided by the first login against main's QEMU, interleaved, 60 a side (the effect is ~30 ms,
+under the ±7-9 ms of 20 a side), with the restored login no worse, and the ledger with the TPM
+kprobes shows the short commands do not sleep and the RSA primaries still do. Prior art: Cloud
+Hypervisor's CRB runs the command in the write with a 100 ms receive timeout, and a slower answer
+fails the guest's TPM for good (cloud-hypervisor/cloud-hypervisor#9053, 2026-10-11, open; its fix
+#9054, a worker as QEMU has, closed unmerged). QEMU's backend has used its thread pool since
+c4fb8561bcec (2018), whose completion bottom half `tpm_backend_finish_sync` waits on. I found no
+bounded or polled completion of a TPM command in qemu-devel, QEMU's GitLab or swtpm's issues
+(searched 2026-12-03), and no measurement of either path in a guest besides lever 3's.
+
 ## What the machine carries
 
 This table lists every change the tree makes for boot time, with what it earns in spin's shape.
