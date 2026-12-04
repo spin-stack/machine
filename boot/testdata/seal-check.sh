@@ -83,12 +83,21 @@ tc qdisc add dev eth0 clsact && tc qdisc del dev eth0 clsact && echo "tc edits e
 
 echo "The seal's key is its own, vouched for by the installation's key; a stranger's is not trusted."
 $shirudo keys
-$shirudo keys | grep -q '^Trusted set (2 members, 0 revoked, 0 unvouched)'
+$shirudo keys | grep -q '^Trusted set (3 members, 0 revoked, 0 unvouched)'
 if said=$($shirudo upatch load /seal-stranger.upatch 2>&1); then
 	echo "a seal signed by a key nobody vouched for was loaded: $said"
 	exit 1
 fi
 echo "refused: the seal signed by a stranger's key ($(echo "$said" | tail -1))"
+# The import key is trusted, and its scope in the config image leaves out the seal's name
+# (spin-stack/spin#2012): af-alg-block, which it signed, loaded (shirudo-check.sh).
+if said=$($shirudo upatch load /seal-import.upatch 2>&1); then
+	echo "a seal signed by the import key, whose scope leaves it out, was loaded: $said"
+	exit 1
+fi
+echo "$said" | grep -q 'whose scope in the config image leaves out that name' ||
+	{ echo "the import key's seal was refused, but not for its scope: $said"; exit 1; }
+echo "refused: the seal signed by the import key ($(echo "$said" | tail -1))"
 $shirudo upatch load /seal.upatch
 $shirudo upatch list
 

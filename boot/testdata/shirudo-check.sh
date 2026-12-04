@@ -66,6 +66,9 @@ before=$(sock 38)
 echo "AF_ALG before the upatch: $before"
 test "$before" = "Address family not supported by protocol"
 
+# Signed by the import key, whose scope in the config image allows every name but the handoff's
+# (shirudo-operator.sh): this load is what the scope allows, the seal's refusal in seal-check.sh
+# what it does not.
 $shirudo upatch load /af-alg-block.upatch
 $shirudo upatch list
 blocked=$(sock 38)
