@@ -1,0 +1,19 @@
+{
+  "decision": "carried",
+  "order": 39,
+  "change": "QEMU 0013: tpm-crb's START write waits up to 1 ms, BQL held, for the thread pool's worker, so a command swtpm answers within it completes before the write returns and the guest's first status read finds it done; a slower one, or a TPM that does not answer, completes on the main loop as before (#860)",
+  "where": "qemu/patches",
+  "result": "the shirudo machine's first login −13.3 [−19.9, −6.7], p50/p95 915/952 to 901/928 (lab 47234042415, 60 a side); restored +1.4 [−0.1, +4.3] evicted and −0.1 [−1.4, +2.8] cached, within noise (lab 47234045520, 20 a side). The ledger with the TPM kprobes: a boot's 326 commands slept in `tpm_transmit` 23 times instead of 326, 133.8 to 87.5 ms there, a command 0.30 to 0.20 ms at the median; those that still slept were the boot's first, before the pool had a worker, and the ones longer than the bound (lab 47234050891, 5 a side)",
+  "evidence": "measured, 60 a side",
+  "source": "labs 47234042415, 47234045520, 47234050891; parts 47231867269, 47231873254",
+  "issues": [
+    860
+  ],
+  "runs": [
+    47231867269,
+    47231873254,
+    47234042415,
+    47234045520,
+    47234050891
+  ]
+}
