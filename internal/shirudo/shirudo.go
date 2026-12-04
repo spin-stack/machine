@@ -136,7 +136,8 @@ func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
 // image's drop-in and enabled; the af-alg-block and tcx-dscp upatches at /af-alg-block.upatch
 // and /tcx-dscp.upatch, for `shirudo upatch load`; and tcx-dscp's program unsigned at
 // /tcx-dscp.o, for tc to load itself; and spin's egress seal at /seal.upatch, signed by the seal's
-// key, and at /seal-stranger.upatch, signed by a key nothing vouches for. tcx-dscp and the seal are
+// key, at /seal-stranger.upatch, signed by a key nothing vouches for, and at /seal-import.upatch,
+// signed by the import key, whose scope leaves the seal out. tcx-dscp and the seal are
 // there only where the shirudo accepts tcx sections (spin-stack/shirudo#7 on): the
 // operator makes them only then (shirudo-operator.sh).
 //
@@ -197,7 +198,7 @@ func (w Work) Install(root *rawroot.Root) error {
 	}
 	switch _, err := os.Stat(filepath.Join(w.dir, "tcx-dscp.upatch")); {
 	case err == nil:
-		for _, f := range []string{"tcx-dscp.upatch", "tcx-dscp.o", "seal.upatch", "seal-stranger.upatch"} {
+		for _, f := range []string{"tcx-dscp.upatch", "tcx-dscp.o", "seal.upatch", "seal-stranger.upatch", "seal-import.upatch"} {
 			if err := put(f, "/"+f); err != nil {
 				return err
 			}

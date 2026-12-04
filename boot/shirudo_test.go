@@ -28,12 +28,15 @@ import (
 // raised makes a key of this run's, the signed config image and the dm-verity runtime image around
 // that binary, and signs the shipped seal and af-alg-block objects, with the main tarball's signing
 // subset and no clang or ldd it can reach, as an installation's control plane does (#886,
-// spin-stack/spin#2043); and the release's operator half (shirudo-operator, its second tarball)
-// makes the systemd initrd and the upatches only this check loads (internal/shirudo). Then the machine boots with --lockdown shirudo and a TPM from what
-// it made. Its init runs to the end in the initrd and again in the root file system, in the one
-// unit the initrd's mark names (testdata/shirudo-root.sh), status says ok with the keyrings sealed,
-// and one of the upatches, shirudo's own CVE-2026-31431 mitigation, loads and blocks the path it is
-// for (an AF_ALG socket) and leaves another (AF_UNIX) alone (testdata/shirudo-check.sh). What
+// spin-stack/spin#2043), each key passed on a descriptor (spin-stack/spin#2047); and the release's
+// operator half (shirudo-operator, its second tarball) makes the systemd initrd and the upatches
+// only this check loads (internal/shirudo). Then the machine boots with --lockdown shirudo and a TPM
+// from what it made. Its init runs to the end in the initrd and again in the root file system, in
+// the one unit the initrd's mark names (testdata/shirudo-root.sh), status says ok with the keyrings
+// sealed, and one of the upatches, shirudo's own CVE-2026-31431 mitigation, signed by an import key
+// the config image scopes (spin-stack/spin#2012), loads and blocks the path it is for (an AF_ALG
+// socket) and leaves another (AF_UNIX) alone (testdata/shirudo-check.sh), while the seal that key
+// signed is refused for its scope (testdata/seal-check.sh). What
 // docs/shirudo.md says of such a machine holds: Docker runs containers, --privileged and a docker
 // build's RUN step too, with no load refused, while a unit's DevicePolicy= does not hold; and a
 // signed tcx/egress upatch drops a veth's DSCP 21 and nothing else, while tc's own load of the same
@@ -84,6 +87,9 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(said)
+	if !strings.Contains(said, "signing with each key on descriptor 3") {
+		t.Fatal("the release's shirudo-build takes no signing key on a descriptor (--key-fd), as the control plane passes each key (spin-stack/spin#2047)")
+	}
 	r := newRawRoot(t, out, base)
 	must(t, work.Install(r))
 	sum, err := build.FileSHA256(filepath.Join(out, build.ShirudoBinary))

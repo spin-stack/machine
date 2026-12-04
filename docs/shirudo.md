@@ -65,7 +65,14 @@ does the same in the operator's guest, after `install`, where the release ships 
 - with `shirudo/libexec`, `shirudo/libexec/gen-image` and `guest/` on its `PATH`, and `/usr/local`,
   the operator half and `ldd` inaccessible to it, so that it reaches no clang and `shirudo-gen-runtime`
   needs no `ldd` for the static `guest/shirudo` (spin-stack/shirudo#11);
-- signing `shirudo/objects/spin-seal.o` with the seal's key and `af-alg-block.o` with the operator's.
+- passing each key as the control plane passes it (spin-stack/spin#2047): on descriptor 3 from a
+  pipe (`--key-fd 3`), with a key directory that holds `cert.der` alone, where the release's
+  `shirudo-build` takes one (spin-stack/shirudo#19);
+- signing `shirudo/objects/spin-seal.o` with the seal's key and `af-alg-block.o` with the import
+  key of spin-stack/spin#2049. The operator's key vouches for the import key in the config image's
+  `keys/trusted/`, and `import.scope` beside it gives it spin's scope (spin-stack/spin#2012,
+  spin-stack/shirudo#17): every upatch but `spin-seal` and `spin-guard*`. `boot:shirudo` loads its
+  `af-alg-block` and has its `spin-seal` refused for that scope.
 
 The images it makes hold its own files, owned by its uid, not root's. The same user then compiles
 and signs the upatches only `boot:shirudo` loads with the operator half's clang, and root makes

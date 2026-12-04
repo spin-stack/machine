@@ -15,21 +15,53 @@
 # reach. Called with one argument, the script is one of the signer's steps.
 set -eu
 
+# signs KEYS COMMAND...: COMMAND signs with the key genkey made in KEYS, given --keys-dir. A
+# shirudo-build that takes --key-fd (spin-stack/shirudo#19) gets the key as the control plane passes
+# it (spin-stack/spin#2047): on descriptor 3 from a pipe, and a key directory with cert.der alone.
+signs() {
+	from=$1
+	shift
+	if [ -z "$key_fd" ]; then
+		"$@" --keys-dir "$from"
+		return
+	fi
+	certs=$TMPDIR/certs/${from##*/}
+	mkdir -p -m 0700 "$certs"
+	cp "$from/cert.der" "$certs/cert.der"
+	cat "$from/signing_key.pem" | "$@" --keys-dir "$certs" --key-fd 3 3<&0 </dev/null
+}
+
 # sign makes the keys, the images, and the af-alg-block and seal upatches from $af_alg and $seal in
 # $work. spin's egress seal is signed by a key of its own, not by the operator's
 # (spin-stack/spin#1876). The operator's key vouches for it in the config image, which is what puts
 # it in the .bpf keyring at init. A stranger's key, which nothing vouches for, signs the same seal
-# for the check that it is refused.
+# for the check that it is refused. The import key of spin-stack/spin#2049 is vouched for too, with
+# the scope spin gives it beside its certificate (spin-stack/spin#2012, spin-stack/shirudo#17): any
+# upatch but those the handoff loads. It signs af-alg-block, which its scope allows, and the seal,
+# which it does not.
 sign() {
 	keys=$work/keys
 	cert=$keys/cert.der
-	mkdir -m 0700 "$keys" "$work/seal-keys" "$TMPDIR/stranger-keys"
+	import=$TMPDIR/import-keys
+	trusted=$work/config-root/keys/trusted
+	# A shirudo-build from before spin-stack/shirudo#19 takes no key on a descriptor, and a later
+	# ladder makes an earlier release's machine with this script.
+	key_fd=
+	if shirudo-build --help 2>&1 | grep -q -- '--key-fd'; then
+		key_fd=3
+		echo "signing with each key on descriptor 3, from a pipe"
+	fi
+	mkdir -m 0700 "$keys" "$work/seal-keys" "$TMPDIR/stranger-keys" "$import"
 	shirudo genkey --keys-dir="$keys"
 	shirudo genkey --keys-dir="$work/seal-keys"
 	shirudo genkey --keys-dir="$TMPDIR/stranger-keys"
-	mkdir -p "$work/config-root/etc/shirudo" "$work/config-root/keys/trusted" "$work/images"
-	cp "$work/seal-keys/cert.der" "$work/config-root/keys/trusted/spin-seal.der"
-	shirudo-build keys vouch "$work/seal-keys/cert.der" -o "$work/config-root/keys/trusted/spin-seal.vouch" --keys-dir="$keys"
+	shirudo genkey --keys-dir="$import"
+	mkdir -p "$work/config-root/etc/shirudo" "$trusted" "$work/images"
+	cp "$work/seal-keys/cert.der" "$trusted/spin-seal.der"
+	signs "$keys" shirudo-build keys vouch "$work/seal-keys/cert.der" -o "$trusted/spin-seal.vouch"
+	cp "$import/cert.der" "$trusted/import.der"
+	signs "$keys" shirudo-build keys vouch "$import/cert.der" -o "$trusted/import.vouch"
+	printf 'upatch *\nupatch !spin-seal\nupatch !spin-guard*\n' >"$trusted/import.scope"
 
 	echo 'eventlog.max_bytes = 0' >"$work/config-root/etc/shirudo/shirudo.conf"
 	cat >"$work/runtime.conf" <<'EOF'
@@ -39,22 +71,22 @@ config.pcr = 14
 tpm.tcti = device:/dev/tpmrm0
 EOF
 	cd "$work/images"
-	shirudo-gen-image --source "$work/config-root" --output initial --keys-dir "$keys" --kind config
+	signs "$keys" shirudo-gen-image --source "$work/config-root" --output initial --kind config
 	shirudo-build image verify initial --cert "$cert"
-	shirudo-gen-runtime --binary "$release/guest/shirudo" --bootstrap-conf "$work/runtime.conf" \
-		--cert "$cert" --config-cert "$cert" --output runtime --keys-dir "$keys" \
-		--unit-output "$work/runtime-service.conf"
+	signs "$keys" shirudo-gen-runtime --binary "$release/guest/shirudo" --bootstrap-conf "$work/runtime.conf" \
+		--cert "$cert" --config-cert "$cert" --output runtime --unit-output "$work/runtime-service.conf"
 	printf 'runtime.image = /var/lib/shirudo/images/runtime\nruntime.root_hash = %s\n' \
 		"$(cat runtime.roothash)" >"$work/uki-bootstrap.conf"
 
-	shirudo-build "$af_alg" -o "$work/af-alg-block.upatch" --name af-alg-block --keys-dir "$keys"
+	signs "$import" shirudo-build "$af_alg" -o "$work/af-alg-block.upatch" --name af-alg-block
 	# A shirudo from before spin-stack/shirudo#7 refuses the seal's tcx sections, and that refusal
 	# alone leaves the machine without it (Install): a later ladder makes an earlier release's
 	# machine with this script. Its standard error is a file here, so shirudo writes the refusal
 	# there too.
-	if shirudo-build "$seal" -o "$work/seal.upatch" --name spin-seal --keys-dir "$work/seal-keys" \
+	if signs "$work/seal-keys" shirudo-build "$seal" -o "$work/seal.upatch" --name spin-seal \
 		2>"$TMPDIR/seal.err"; then
-		shirudo-build "$seal" -o "$work/seal-stranger.upatch" --name spin-seal --keys-dir "$TMPDIR/stranger-keys"
+		signs "$TMPDIR/stranger-keys" shirudo-build "$seal" -o "$work/seal-stranger.upatch" --name spin-seal
+		signs "$import" shirudo-build "$seal" -o "$work/seal-import.upatch" --name spin-seal
 	elif grep -q "^unsupported section 'tcx/" "$TMPDIR/seal.err"; then
 		echo "shirudo refuses tcx sections: no seal"
 	else

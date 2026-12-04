@@ -288,11 +288,13 @@ tasks:
       deploys it with nothing but the release (#759, #800): in a guest of the release, a normal user
       with RLIMIT_MEMLOCK raised makes this run's key and the signed config and dm-verity runtime
       images, and signs the shipped spin-seal.o and af-alg-block.o, with the main tarball's signing
-      subset and no clang or ldd, as an installation's control plane does (#886); its operator half
+      subset, each key on a descriptor, and no clang or ldd, as an installation's control plane does
+      (#886, spin-stack/spin#2047); its operator half
       (shirudo-operator) makes the upatches only this check loads and a systemd initrd around the
       shipped binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
       and in the root file system's unit the initrd's mark names, status is ok with the keyrings
-      sealed, a signed upatch blocks an AF_ALG socket and leaves AF_UNIX alone, Docker runs
+      sealed, a upatch signed by a scoped import key blocks an AF_ALG socket and leaves AF_UNIX
+      alone while the seal that key signed is refused for its scope (spin-stack/spin#2012), Docker runs
       containers and a build with no load refused while a unit's DevicePolicy= does not hold, and a
       signed tcx/egress upatch drops a veth's DSCP 21 while tc's unsigned load of it is refused,
       and spin's egress seal, signed by its own key, holds against root on eth0 and refuses an
