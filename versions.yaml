@@ -375,13 +375,15 @@
   source: https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/1:{version}/openssh_{version}.dsc
   version: 10.2p1-2ubuntu3.8
   pin: 5f83862e65677da1dcb509642feb14a55da88544283949a70d46eb1e2aef2d3d
-  track: page https://launchpad.net/ubuntu/resolute/+source/openssh
+  track: launchpad openssh resolute Release,Updates,Security
   note: >-
     image/openssh/Dockerfile: Ubuntu's openssh source package as resolute publishes it, by its
     .dsc, without the epoch (1:) the package's version carries; rebuilt with the patches in
-    image/openssh and installed in place of the archive's. The archive serves only the current
-    version, so the build fails once Ubuntu moves it, and `spin-machine-dev refresh openssh`
-    proposes the new one. After the bump: every patch still applies without fuzz (the build
+    image/openssh and installed in place of the archive's. The track reads the pockets the
+    build's deb-src has: Launchpad's page of the source lists -proposed first, and a page track
+    proposed 3.9 from resolute-proposed, which the build could not fetch (#815, #918). The
+    archive serves only the current version, so the build fails once Ubuntu moves it, and
+    `spin-machine-dev refresh openssh` proposes the new one. After the bump: every patch still applies without fuzz (the build
     refuses otherwise, in parts.yml on the proposing pull request), and an upstream release that
     takes one is when it
     is deleted; `spin-machine-dev build image` (sshd-auth's version, the packages held), then `task
