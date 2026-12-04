@@ -579,6 +579,21 @@ c4fb8561bcec (2018), whose completion bottom half `tpm_backend_finish_sync` wait
 bounded or polled completion of a TPM command in qemu-devel, QEMU's GitLab or swtpm's issues
 (searched 2026-12-03), and no measurement of either path in a guest besides lever 3's.
 
+*Measured* (bench, spin's shape, the release's image, main's kernel and QEMU of parts run
+47231873254 against the same with 0013, parts run 47231867269, shirudo 412dc8f3, 2026-12-03). The
+first login −13.3 [−19.9, −6.7], p50/p95 915/952 to 901/928 (lab 47234042415, 60 a side); restored
++1.4 [−0.1, +4.3] evicted and −0.1 [−1.4, +2.8] cached, within noise (lab 47234045520, 20 a side).
+The ledger with the TPM kprobes (lab 47234050891, 5 a side): a boot's 326 commands slept in
+`tpm_transmit` 23 times instead of 326, and spent 87.5 ms there instead of 133.8, a command 0.20 ms
+instead of 0.30 at the median. The ones that still slept were the boot's first, before the thread
+pool had a worker, and those swtpm took longer than the bound to answer, 0.6-0.9 ms at the median
+and up to 2.2. No command on this login's path took over 20 ms, so the BQL held a millisecond at
+most where an RSA primary would have held it for its whole time. The gain is under the −30.4 the
+unbounded write measured, which was with shirudo 88f9888 on a first login of 1236 ms at the median;
+with 412dc8f3 it is 915, and the bounded write leaves 23 commands a boot sleeping that the
+unbounded one did not (inferred: the two were not run side by side). **Carried** (qemu/patches/0013, "What
+the machine carries").
+
 ## What the machine carries
 
 This table lists every change the tree makes for boot time, with what it earns in spin's shape.

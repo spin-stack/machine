@@ -31,6 +31,18 @@ loop, which cannot run while the vCPU holds the BQL, so the first
 command after the pool's 10 s idle timeout waits out the bound and
 completes as before.
 
+Measured in a nested KVM guest (Xeon 6975P-C, one vCPU, 2048 MiB,
+swtpm and libtpms 0.10.2, Linux 7.4-rc5) whose boot sends 326 TPM
+commands before its first SSH login, against the same machine without
+this patch, 2026-12-03.  The guest's task slept in tpm_transmit() in 23
+commands a boot instead of all 326, and spent 87.5 ms there instead of
+133.8, a command 0.20 ms instead of 0.30 at the median (5 boots each).
+The commands that still slept were the boot's first, before the pool
+had a worker, and those swtpm took longer than the bound to answer.
+The first SSH login came 13.3 ms sooner at the median of 60 boots each,
+95% interval [6.7, 19.9]; a guest restored from a checkpoint logged in
+as soon as before.
+
 Local patch for this machine.  Not upstream.
 
 Assisted-by: LLM
