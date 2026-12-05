@@ -352,25 +352,28 @@ refusals() {
 hatches=$(mktemp)
 cat >"$hatches" <<'EOF'
 use POSIX;
+# Every pointer argument is a variable: perl may write through one, and refuses a constant.
 sub tty {
+	my ($unlock, $n, $c) = (pack("i", 0), pack("i", 0), "x");
 	defined POSIX::setsid() or die "setsid: $!\n";
 	sysopen(my $m, "/dev/ptmx", O_RDWR | O_NOCTTY) or die "ptmx: $!\n";
-	ioctl($m, 0x40045431, pack("i", 0)) or die "TIOCSPTLCK: $!\n";
-	my $n = pack("i", 0);
+	ioctl($m, 0x40045431, $unlock) or die "TIOCSPTLCK: $!\n";
 	ioctl($m, 0x80045430, $n) or die "TIOCGPTN: $!\n";
 	sysopen(my $s, "/dev/pts/" . unpack("i", $n), O_RDWR) or die "pts: $!\n";
-	ioctl($s, $_[0], "x");
+	ioctl($s, $_[0], $c);
 }
 my %try = (
 	vsock => sub { socket(my $s, 40, 1, 0) },
 	packet => sub { socket(my $s, 17, 3, 0) },
 	tiocsti => sub { tty(0x5412) },
 	tioclinux => sub { tty(0x541C) },
-	perf_event_open => sub { syscall(298, pack("L L Q5 x16", 1, 64, 0, 0, 0, 0, 0x61), 0, -1, -1, 0) >= 0 },
-	io_uring_setup => sub { syscall(425, 1, "\0" x 120) >= 0 },
+	perf_event_open => sub { my $a = pack("L L Q5 x16", 1, 64, 0, 0, 0, 0, 0x61); syscall(298, $a, 0, -1, -1, 0) >= 0 },
+	io_uring_setup => sub { my $p = "\0" x 120; syscall(425, 1, $p) >= 0 },
 );
 print $try{$ARGV[0]}->() ? "open\n" : "$!\n";
 EOF
+# mktemp made it its owner's alone, and the agent runs it.
+chmod 0644 "$hatches"
 # Both uids hold CAP_NET_RAW, which a packet socket needs, and try TIOCSTI on their session's own
 # terminal, which it needs: what refuses the agent is the guard, and the guard's count says so.
 # TIOCLINUX needs a VT, and this kernel has none, so the other uid's fails all the same.
@@ -396,6 +399,8 @@ done
 # has it. The stand-ins are copies of sleep in two ext4 file systems, one mounted read-only.
 echo "Nothing, root included, attaches to a supervisor; to a process that differs from one in one thing, root does."
 tree=$(mktemp -d)
+# mktemp made it its owner's alone, and uid 62000 runs a stand-in from the file system made of it.
+chmod 0755 "$tree"
 for f in bin/spin-supervisor bin/spin-supervisors sbin/spin-supervisor opt/bin/spin-supervisor; do
 	mkdir -p "$tree/${f%/*}" && cp /usr/bin/sleep "$tree/$f"
 done
@@ -414,7 +419,8 @@ exe() {
 	echo "process $1 does not run $2: $(readlink "/proc/$1/exe")" >&2
 	exit 1
 }
-# started UNIT FILE [systemd-run options...]: FILE run by init as UNIT for ten minutes, by its pid.
+# started UNIT FILE [command prefix...]: FILE run by init as UNIT for ten minutes, by its pid. The
+# prefix execs FILE, so the pid is init's child.
 started() {
 	unit=$1 file=$2
 	shift 2
@@ -424,7 +430,7 @@ started() {
 # attach PID: root opens PID's memory and attaches to it, and says what each did.
 attach() {
 	perl -e '
-		my $p = shift;
+		my $p = 0 + shift;
 		my $mem = open(my $m, "<", "/proc/$p/mem") ? "open" : "$!";
 		my $at = syscall(101, 16, $p, 0, 0) == 0 ? "attached" : "$!";
 		print "mem $mem, ptrace $at\n";
@@ -439,7 +445,7 @@ test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "root was r
 child=$!
 for standin in "the check's own child, not init's:$(exe $child /run/guard-ro/bin/spin-supervisor)" \
 	"on a file system mounted read-write:$(started guard-rw /run/guard-rw/bin/spin-supervisor)" \
-	"run as uid 62000:$(started guard-uid /run/guard-ro/bin/spin-supervisor --uid=62000)" \
+	"run as uid 62000:$(started guard-uid /run/guard-ro/bin/spin-supervisor setpriv --reuid 62000 --regid 62000 --clear-groups)" \
 	"named spin-supervisors:$(started guard-name /run/guard-ro/bin/spin-supervisors)" \
 	"in sbin:$(started guard-dir /run/guard-ro/sbin/spin-supervisor)" \
 	"in a bin not at the file system's root:$(started guard-depth /run/guard-ro/opt/bin/spin-supervisor)"; do
