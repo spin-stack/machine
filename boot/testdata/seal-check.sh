@@ -352,14 +352,17 @@ refusals() {
 hatches=$(mktemp)
 cat >"$hatches" <<'EOF'
 use POSIX;
+# The pty hangs up when its master closes, which signals this process, its session's leader.
+$SIG{HUP} = "IGNORE";
+my ($m, $s);
 # Every pointer argument is a variable: perl may write through one, and refuses a constant.
 sub tty {
 	my ($unlock, $n, $c) = (pack("i", 0), pack("i", 0), "x");
 	defined POSIX::setsid() or die "setsid: $!\n";
-	sysopen(my $m, "/dev/ptmx", O_RDWR | O_NOCTTY) or die "ptmx: $!\n";
+	sysopen($m, "/dev/ptmx", O_RDWR | O_NOCTTY) or die "ptmx: $!\n";
 	ioctl($m, 0x40045431, $unlock) or die "TIOCSPTLCK: $!\n";
 	ioctl($m, 0x80045430, $n) or die "TIOCGPTN: $!\n";
-	sysopen(my $s, "/dev/pts/" . unpack("i", $n), O_RDWR) or die "pts: $!\n";
+	sysopen($s, "/dev/pts/" . unpack("i", $n), O_RDWR) or die "pts: $!\n";
 	ioctl($s, $_[0], $c);
 }
 my %try = (
