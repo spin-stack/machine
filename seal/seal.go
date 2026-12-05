@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package seal is spin's egress seal, the source of the signed shirudo upatch that keeps an agent's
-// packets marked against the guest's root (spin-stack/spin#1901). It is exported so that spin reads
-// the agent uid range and DSCP it compiles in, and fails a test when they are not spin's own
-// (spin-stack/spin#1913), and so that what an installation signs is the source that test read.
-// machine's operator signs it for boot:shirudo (internal/shirudo). The source is in bpf/: Go
-// refuses a C file in a package's own directory.
+// Package seal is the seal of a shirudo workspace, the source of the signed upatch spin-seal, held
+// against the guest's root. It has two halves: the egress seal, which keeps an agent's packets
+// marked (spin-stack/spin#1901), and spin's guard, which refuses an agent the kernel's escape hatches
+// and everyone, root included, an attach to spin's supervisor (spin-stack/spin#1876). It is exported
+// so that spin reads what it compiles in, the agent uid range and DSCP, the supervisor's path and
+// the guard's hooks, and fails a test when they are not spin's own (spin-stack/spin#1913), and so
+// that what an installation signs is the source that test read. machine's operator signs it for
+// boot:shirudo (internal/shirudo). The source is in bpf/: Go refuses a C file in a package's own
+// directory.
 package seal
 
 import _ "embed"
