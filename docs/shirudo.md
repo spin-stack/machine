@@ -6,11 +6,11 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
 - **The guest half**, `usr/share/spin-stack/guest/shirudo` in the main tarball. It is the static
   binary a shirudo machine runs, from its initrd and from its dm-verity runtime image.
 - **The objects an installation signs**, `usr/share/spin-stack/shirudo/objects/` in the main
-  tarball: `spin-seal.o`, spin's egress seal from `seal/bpf/seal.bpf.c`, and `af-alg-block.o`,
-  shirudo's CVE-2026-31431 mitigation, unsigned. `shirudo/objects.json` beside them is the release's
-  record of what an installation's control plane may sign: each object's upatch name, its path under
-  `usr/share/spin-stack` and its sha256, written by `spin-machine-dev release` from the files it packs
-  (spin-stack/spin#2043). See "The objects".
+  tarball: `spin-seal.o`, spin's seal (its egress seal and its guard) from `seal/bpf/seal.bpf.c`,
+  and `af-alg-block.o`, shirudo's CVE-2026-31431 mitigation, unsigned. `shirudo/objects.json` beside
+  them is the release's record of what an installation's control plane may sign: each object's
+  upatch name, its path under `usr/share/spin-stack` and its sha256, written by `spin-machine-dev
+  release` from the files it packs (spin-stack/spin#2043). See "The objects".
 - **The signing subset**, `usr/share/spin-stack/shirudo/libexec/` in the main tarball:
   `shirudo-build`, and `gen-image/` beside it with `shirudo-gen-image`, `shirudo-gen-runtime`,
   `shirudo-gen-verity`, `common.sh` and the `runtime-service*.conf.in` they read, the operator
@@ -71,7 +71,7 @@ does the same in the operator's guest, after `install`, where the release ships 
 - signing `shirudo/objects/spin-seal.o` with the seal's key and `af-alg-block.o` with the import
   key of spin-stack/spin#2049. The operator's key vouches for the import key in the config image's
   `keys/trusted/`, and `import.scope` beside it gives it spin's scope (spin-stack/spin#2012,
-  spin-stack/shirudo#17): every upatch but `spin-seal` and `spin-guard*`. `boot:shirudo` loads its
+  spin-stack/shirudo#17): every upatch but `spin-seal`. `boot:shirudo` loads its
   `af-alg-block` and has its `spin-seal` refused for that scope.
 
 The images it makes hold its own files, owned by its uid, not root's. The same user then compiles
@@ -87,6 +87,10 @@ bytes do not depend on where the tree is (`internal/build`, `compileObject`). It
 compiles each one again in another directory and refuses an object that is not that build, a missing
 one, and any file in `shirudo/objects/` it does not compile: the release ships what the directory
 holds. Two builds from different checkout, output and scratch paths gave the same bytes (2026-11-30).
+
+`spin-seal.o` is one object with both of spin's enforcements in a shirudo workspace, the egress
+seal and spin's guard, so that neither loads, upgrades or is unloaded without the other. "What a
+shirudo machine gives up" says what each refuses.
 
 ## Running it
 
@@ -198,18 +202,49 @@ socket, judged by the address the listener bound, whatever the socket's mode
 reaches it. Those are the ways left to act after the mark or send around it. An uplink moved to
 another namespace keeps the program, since tcx is uninstalled only when a device unregisters. spin's network page has the rest.
 
+**spin's guard is in the same upatch** (spin-stack/spin#1876). shirudo refuses an unsigned load after
+init, so spin's own guard (`internal/guest/guard`) cannot run in a shirudo workspace; the seal
+carries its policy. An agent, by its kernel uid, which a user namespace does not change, cannot
+open an AF_VSOCK socket (the host's channels to the machine) or an AF_PACKET one, put bytes in a
+terminal's input with TIOCSTI or TIOCLINUX, call `perf_event_open`, or set up an io_uring. Nobody,
+root included, attaches to spin's supervisor (ptrace, `/proc/<pid>/mem`, `process_vm_readv`): a
+process of root's whose parent is init, run from `bin/spin-supervisor` at the root of a read-only
+file system, as spin's supervisor extension has it. The rule is judged at the attach, from the
+target, since nothing can write a upatch's map at run time to name the supervisor's file. Guest
+root cannot unload or detach any of it: shirudo unloads a upatch only by a directive signed for its
+payload. Each refusal is counted by hook in `guard_refused`, with the kernel uid of the last caller
+refused in `guard_last_uid`, both arrays keyed by the hook's place in `enum guard_hook`, which
+`shirudo upatch get spin-seal --json --show-full` prints with no decoder.
+
+It does not hold against root reading the supervisor's credential files, killing it or restarting
+it: a supervisor started again is protected only if init starts it from the extension again. Reads
+at `PTRACE_MODE_READ` (`/proc/<pid>` files, perf samples of it) are not refused, since journald
+reads `/proc/<pid>/exe` of every process it logs for. An agent that becomes uid 0 is no longer an
+agent to the agent hooks. The rule is protection only: a process that meets it without being spin's
+supervisor gains nothing but the refusal of an attach.
+
 `boot:shirudo` asserts each of these: the three container runs and the build, `LoadNotLoader` before
 and after them, the unit's device policy, a signed `tcx/egress/2` upatch dropping DSCP 21 on a veth
 while an unmarked ping passes, and `tc filter add ... bpf obj` refused with its count. It fails once
 any of them changes. For the seal (`boot/testdata/seal-check.sh`), the machine has a NIC on passt,
 and the check reads each datagram's TOS off eth0 with a packet socket, after the qdisc. It covers
-an agent's and root's datagrams, nftables rewriting either, the tc refusals, an agent's packet
-socket claiming ARP, a namespace that launders an agent's packets, and containers run as root and
+an agent's and root's datagrams, nftables rewriting either, the tc refusals, root's packet socket
+claiming ARP for an IPv4 frame with DSCP 21, a namespace that launders an agent's packets, and
+containers run as root and
 as an agent's uid, with the time from `docker run` to the seal on the container's veth, which the
 image's udev rule puts there (docs/image.md, "shirudo's reconcile"). It covers the seal's key and
 a stranger's, an agent's `docker ps` and connects to the daemons' sockets refused while root's work,
 and an agent in a user namespace of its own, as rootless Docker's processes are, still marked. It also asks the kernel for each transport that would send an owner's bytes from
 a socket the kernel made, and finds none.
+
+For the guard, the check tries each hatch as uid 61000 (refused with EPERM and counted once at its
+hook) and as uid 62000 (not counted). As root it attaches to a stand-in for the supervisor, a copy
+of `sleep` at `bin/spin-supervisor` in an ext4 mounted read-only and started by `systemd-run` (the
+open of its memory and `PTRACE_ATTACH` both refused), and to six stand-ins that each differ from it in one thing: the check's
+own child, on a file system mounted read-write, run as uid 62000, named otherwise, in `sbin`, in a
+`bin` below the root (each attached). It then asserts every cell of the guard's maps as `upatch get`
+prints them. An agent can no longer hold a packet socket, so the uplink's drop of an agent's ARP is
+a second line no agent reaches.
 
 ## Size
 
