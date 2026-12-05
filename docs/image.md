@@ -1056,8 +1056,8 @@ back to what Ubuntu ships by a `lab` edit, one arm each, interleaved against the
 `prestart` run: lab 45034963004, 2026-11-22, the bench fleet (c8id.4xlarge, nested), spin's shape
 (1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin's login), 20 boots a
 side, against v20261122.03 with `--edit lane`. A Δ is what taking the change back costs, so
-positive means the change earns it. The rule is AGENTS.md's: a gain only when the interval excludes
-0.
+positive means the change earns it. The rule is docs/measuring.md's: a gain only when the interval
+excludes 0.
 
 | Deviation | Edit | Cold first login | Restored | Decision |
 |---|---|---|---|---|

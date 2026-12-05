@@ -27,6 +27,13 @@ places with one serial, a monitor that is both a path and a descriptor, or a ker
 the kernel would truncate. A disk's images arrive later, at `VM.Boot`, `VM.Resume` or
 `VM.AttachDisk`, and each refuses an image whose format is not qcow2 or raw rather than guess it.
 
+## What stays dynamic
+
+CPUs, memory and devices stay dynamic: CPU hotplug, virtio-mem, balloon free page reporting and
+disk hot(un)plug. A boot-time change never trades any of it away; it makes it cheaper. What the
+vCPU ceiling costs a boot is in `Spec.MaxCPUs`, and lowering it was measured and rejected
+(`docs/experiments/a-generous-vcpu-ceiling.json`).
+
 ## Opening a disk
 
 QEMU reads no image by path and follows no backing file a header names. It reads the descriptors

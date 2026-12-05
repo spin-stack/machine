@@ -1,6 +1,6 @@
 # Boot time: where it stands
 
-This page follows the goal's two numbers (AGENTS.md, "The goal"). It says where each stands and where
+This page follows the goal's two numbers (docs/measuring.md, "The goal"). It says where each stands and where
 its time goes. It lists what the machine carries for them and what each
 item earns, what was tried and rejected, and what is open: those tables are one record a row in
 `docs/experiments`, rendered by `spin-machine-dev docs tables` and on
