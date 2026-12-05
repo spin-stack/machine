@@ -25,7 +25,7 @@ type Number struct {
 type kind int
 
 const (
-	// goalNumber is one of the goal's two (AGENTS.md, "The goal"): it has a Δ and a gap to Goal.
+	// goalNumber is one of the goal's two (docs/measuring.md, "The goal"): it has a Δ and a gap to Goal.
 	goalNumber kind = iota
 	// besideGoal is read beside the goal's two: the same login into a QEMU started ahead.
 	besideGoal
@@ -271,7 +271,7 @@ func about() string {
 		"interleaved with the release before it, each by the spin-machine of its own commit, in the shape spin " +
 		"boots a workspace in. A release from before report.yml was measured by `spin-machine-dev releases measure`. " +
 		"Each record says the shape it booted, and a number is read only beside one in the same shape. " +
-		fmt.Sprintf("The goal is %.0f ms (AGENTS.md). ", Goal) +
+		fmt.Sprintf("The goal is %.0f ms (docs/measuring.md). ", Goal) +
 		"A Δ is read only between two releases booted in the same run, because " + drift + ". " +
 		"So a release's Δ is against the release measured with it, with its 95% interval. A Δ whose interval " +
 		"includes 0 is within noise, whatever its size. The chart draws each release's Δ against the release before it, " +
@@ -349,7 +349,7 @@ func tables(records []Record, kept string) []table {
 		goal.Before += withdrawn
 	}
 	diags := table{Title: "Diagnostics",
-		Before: "Not targets: what moves behind the goal's numbers (AGENTS.md, \"The goal\"). p50.", Head: []string{"release"}}
+		Before: "Not targets: what moves behind the goal's numbers (docs/measuring.md, \"The goal\"). p50.", Head: []string{"release"}}
 	bounds := table{Title: "Bounds",
 		Before: "Never candidates, measured with each release so that they stay bounds (docs/measuring.md). The no-systemd " +
 			"floor: the release's first SSH login by the lane, ms p50/p95, and the same release with no systemd before sshd, " +

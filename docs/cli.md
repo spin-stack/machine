@@ -220,7 +220,7 @@ environment makes the task cut one here. Nothing copies from this repository by 
 ## Measuring
 
 `spin-machine-dev lab` is how this machine is measured: here, where a laptop finds leads, and on the
-bench fleet, where a number decides something (AGENTS.md, "The goal"). Its code is
+bench fleet, where a number decides something (docs/measuring.md, "The goal"). Its code is
 `internal/lab`. Each verb's `--help` says what it takes.
 
 | noun | is | where |

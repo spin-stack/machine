@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// Goal is the first login a cold boot and a restore are measured against (AGENTS.md, "The goal").
+// Goal is the first login a cold boot and a restore are measured against (docs/measuring.md, "The goal").
 const Goal = 100.0
 
 // Ladder is releases measured together: each goal probe over every release that can run it,

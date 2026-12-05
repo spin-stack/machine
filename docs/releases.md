@@ -2,7 +2,7 @@
 
 # Releases, measured
 
-The bench fleet measures each release once it is published (report.yml). It boots the release interleaved with the release before it, each by the spin-machine of its own commit, in the shape spin boots a workspace in. A release from before report.yml was measured by `spin-machine-dev releases measure`. Each record says the shape it booted, and a number is read only beside one in the same shape. The goal is 100 ms (AGENTS.md). A Δ is read only between two releases booted in the same run, because the bench moves between runs by as much as a release does: v20261120.01's restore to first login was 158.9 ms p50 in one run and 167.0 in another (labs 44641240861, 44727451080). So a release's Δ is against the release measured with it, with its 95% interval. A Δ whose interval includes 0 is within noise, whatever its size. The chart draws each release's Δ against the release before it, around 0 and with its interval, cold and restore each on its own scale; its marks are not joined nor added up, as no run measured a level across runs. The levels are in the tables. `spin-machine-dev releases compare A B` puts two side by side.
+The bench fleet measures each release once it is published (report.yml). It boots the release interleaved with the release before it, each by the spin-machine of its own commit, in the shape spin boots a workspace in. A release from before report.yml was measured by `spin-machine-dev releases measure`. Each record says the shape it booted, and a number is read only beside one in the same shape. The goal is 100 ms (docs/measuring.md). A Δ is read only between two releases booted in the same run, because the bench moves between runs by as much as a release does: v20261120.01's restore to first login was 158.9 ms p50 in one run and 167.0 in another (labs 44641240861, 44727451080). So a release's Δ is against the release measured with it, with its 95% interval. A Δ whose interval includes 0 is within noise, whatever its size. The chart draws each release's Δ against the release before it, around 0 and with its interval, cold and restore each on its own scale; its marks are not joined nor added up, as no run measured a level across runs. The levels are in the tables. `spin-machine-dev releases compare A B` puts two side by side.
 
 ![First SSH login, each release's Δ against the release before it in the same run](releases.svg)
 
@@ -54,7 +54,7 @@ v20261205.01 against the goal: cold +800 ms, restore -15 ms.
 
 ## Diagnostics
 
-Not targets: what moves behind the goal's numbers (AGENTS.md, "The goal"). p50.
+Not targets: what moves behind the goal's numbers (docs/measuring.md, "The goal"). p50.
 
 | release | save ms | state MiB | kernel to "Freeing" ms | QEMU RSS MiB |
 |---|---|---|---|---|

@@ -1,20 +1,33 @@
 # How to measure a boot-time change
 
-This page is the method behind the goal's two numbers (AGENTS.md, "The goal"). Where the numbers
+## The goal
+
+**A cold boot to the first SSH login in under 100 ms** (`task boot:ssh-first`), and a checkpoint
+restored to the same login (`task boot:restore-first`). A change goes in when it moves one of the
+two, interleaved against the release, without making the other worse, or when it is a functional
+change (security, correctness). Every other number (a phase, an initcall, a unit's time) is a tool
+for finding why one of the two moved, never a target.
+
+This page is the method behind those two numbers. Where the numbers
 stand, where their time goes, and what was kept, rejected and is open are in
 [boot-time.md](boot-time.md). The lab's commands are in [cli.md](cli.md#measuring).
 
 ## Start an investigation
 
 1. Find the phase in `docs/boot-time.md`, "Where the time goes".
-2. Look the idea up in "Measured and rejected" and in "What the machine carries". An idea
-   already there needs a new reason, not a new run.
+2. Look the idea up in "Measured and rejected", in "What the machine carries" and in
+   `docs/log/rework.md`. An idea already there needs a new reason, not a new run. Search outside
+   the repository too (mailing lists, trackers, LPC, KVM Forum, Firecracker, Kata, Clear Linux),
+   and put what you find in the record.
 3. Write its record in "Open experiments" first (`docs/experiments`, `"decision": "open"`): the
    phase, its p50, the ceiling, the rule that decides it.
 4. Measure it with the rules below. The commands are in `docs/cli.md`, "Measuring".
 5. When it is decided, move the record: its `decision` becomes `carried` ("What the machine
    carries") when it is kept, or `rejected` ("Measured and rejected") when it is not. Then write
    its entry, dated and with its run, as a file of its own in `docs/log` (`internal/docsrec` says what it holds).
+6. A decision, an open question or a follow-up is a GitHub issue (spin-stack/machine or
+   spin-stack/spin). A rejected proposal's issue carries the label `rejected`; a finding that does
+   not apply here, `not-affected`.
 
 ## Follow the rules of a measurement
 
@@ -53,9 +66,8 @@ stand, where their time goes, and what was kept, rejected and is open are in
 9. **A laptop finds leads.** It does not decide anything. Its noise has read 61 against 105 ms
    minutes apart (`de9b7db`), and it is not nested.
 
-The decision itself is AGENTS.md's. A change goes in when it moves one of the two numbers,
-interleaved against the release, without making the other worse. It also goes in when it is
-functional.
+The decision is the goal's, above: a change goes in when it moves one of the two numbers,
+interleaved against the release, without making the other worse, or when it is functional.
 
 ## When a checkpoint is taken
 

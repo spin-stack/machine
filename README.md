@@ -7,7 +7,7 @@ A virtual machine: QEMU, the guest kernel, the base image, and the definition of
 they make. spin boots every workspace from it.
 
 **The goal is a cold boot to the first SSH login in under 100 ms.** The second number is a
-checkpoint restored to the same login (AGENTS.md). [docs/boot-time.md](docs/boot-time.md) says
+checkpoint restored to the same login ([docs/measuring.md](docs/measuring.md)). [docs/boot-time.md](docs/boot-time.md) says
 where both stand and where their time goes, and [docs/releases.md](docs/releases.md) has each
 release's numbers.
 
@@ -131,7 +131,7 @@ entry.
 
 | | |
 |---|---|
-| [AGENTS.md](AGENTS.md) | how to work here: the goal, what must not break, and how a change is decided |
+| [AGENTS.md](AGENTS.md) | how to work here: changing a part, what must not break, trying the machine |
 | [docs/boot-time.md](docs/boot-time.md) | where the two goal numbers stand, where their time goes, and what was kept, rejected and is open |
 | [docs/measuring.md](docs/measuring.md) | how to measure a boot-time change: the steps, the rules a comparison follows, and the pitfalls |
 | [docs/releases.md](docs/releases.md) | each release's numbers, measured on the bench |
