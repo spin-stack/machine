@@ -5,8 +5,9 @@
 # guest/shirudo, shirudo/ and its operator half on the disk whose serial is op. This run's key, the
 # signed config image, the dm-verity runtime image around the release's own guest/shirudo, two
 # upatches signed with the key (shirudo's CVE-2026-31431 mitigation, which refuses every AF_ALG
-# socket, and its kernel-obs package from `shirudo bpm build`), spin's egress seal signed by a key of
-# its own, and the systemd initrd, checked. What it makes is left in /work on that disk.
+# socket, and its kernel-obs package from `shirudo bpm build`), spin's seal (its egress seal and its
+# guard) signed by a key of its own, and the systemd initrd, checked. What it makes is left in /work
+# on that disk.
 #
 # A release with shirudo's signing subset (#886 on) has the keys, the images and the shipped
 # objects' upatches made as an installation's control plane makes them (spin-stack/spin#2043): by a
@@ -32,7 +33,7 @@ signs() {
 }
 
 # sign makes the keys, the images, and the af-alg-block and seal upatches from $af_alg and $seal in
-# $work. spin's egress seal is signed by a key of its own, not by the operator's
+# $work. spin's seal is signed by a key of its own, not by the operator's
 # (spin-stack/spin#1876). The operator's key vouches for it in the config image, which is what puts
 # it in the .bpf keyring at init. A stranger's key, which nothing vouches for, signs the same seal
 # for the check that it is refused. The import key of spin-stack/spin#2049 is vouched for too, with
@@ -61,7 +62,7 @@ sign() {
 	signs "$keys" shirudo-build keys vouch "$work/seal-keys/cert.der" -o "$trusted/spin-seal.vouch"
 	cp "$import/cert.der" "$trusted/import.der"
 	signs "$keys" shirudo-build keys vouch "$import/cert.der" -o "$trusted/import.vouch"
-	printf 'upatch *\nupatch !spin-seal\nupatch !spin-guard*\n' >"$trusted/import.scope"
+	printf 'upatch *\nupatch !spin-seal\n' >"$trusted/import.scope"
 
 	echo 'eventlog.max_bytes = 0' >"$work/config-root/etc/shirudo/shirudo.conf"
 	cat >"$work/runtime.conf" <<'EOF'

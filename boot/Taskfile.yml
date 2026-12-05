@@ -297,8 +297,10 @@ tasks:
       alone while the seal that key signed is refused for its scope (spin-stack/spin#2012), Docker runs
       containers and a build with no load refused while a unit's DevicePolicy= does not hold, and a
       signed tcx/egress upatch drops a veth's DSCP 21 while tc's unsigned load of it is refused,
-      and spin's egress seal, signed by its own key, holds against root on eth0 and refuses an
-      agent root's container daemons (spin-stack/spin#1901, #1911)
+      and spin's seal, signed by its own key, holds against root: its egress half on eth0, refusing
+      an agent root's container daemons (spin-stack/spin#1901, #1911), and its guard, refusing an
+      agent the kernel's escape hatches and everyone an attach to a stand-in for spin's supervisor
+      (spin-stack/spin#1876)
       (docs/shirudo.md); and such a
       machine at spin's shape is ok at its first login over SSH (#848), and a checkpoint of it
       once its boot has finished, resumed onto an empty TPM state, is the same guest, logs in

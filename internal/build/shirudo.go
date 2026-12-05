@@ -296,10 +296,10 @@ var placeholder = regexp.MustCompile(`@[a-z_]+@`)
 // C file it is compiled from.
 type shirudoObject struct{ name, source string }
 
-// shirudoObjects is every object the shirudo part compiles: spin's egress seal, from the source
-// package seal exports, which spin reads its agent range and DSCP from (spin-stack/spin#1913), and
-// shirudo's CVE-2026-31431 mitigation, which refuses every AF_ALG socket, from the operator half's
-// upatches as shirudo-operator.sh builds it.
+// shirudoObjects is every object the shirudo part compiles: spin's seal, its egress seal and its
+// guard, from the source package seal exports, which spin reads its agent range, DSCP and guard
+// from (spin-stack/spin#1913), and shirudo's CVE-2026-31431 mitigation, which refuses every AF_ALG
+// socket, from the operator half's upatches as shirudo-operator.sh builds it.
 func shirudoObjects(o Options) []shirudoObject {
 	return []shirudoObject{
 		{"spin-seal", filepath.Join(o.Root, "seal/bpf/seal.bpf.c")},
