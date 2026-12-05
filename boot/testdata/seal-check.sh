@@ -4,7 +4,9 @@
 # eth0 on passt, every IPv4 packet an agent's socket built (uid 61000-61999) leaves with DSCP 21,
 # and no other packet does, whatever root does with nftables, tc, routing and namespaces. What
 # leaves is read off eth0 by a packet socket, which the kernel hands each frame after the qdisc,
-# just before the driver (dev_hard_start_xmit): what the host receives.
+# just before the driver (dev_hard_start_xmit): what the host receives. spin's guard, in the same
+# upatch (spin-stack/spin#1876), refuses an agent its kernel escape hatches, and everyone, root
+# included, an attach to spin's supervisor; each refusal is counted by hook, as spin reads it.
 set -eu
 shirudo=/run/shirudo/runtime/usr/bin/shirudo
 dst=192.0.2.1
@@ -140,14 +142,17 @@ refused perl -e 'socket(my $s, 17, 3, 0) or die "socket: $!"; setsockopt($s, 263
 refused perl -e 'socket(my $s, 44, 3, 0) or die "AF_XDP: $!"'
 
 refused perl -MSocket -e 'socket(my $s, AF_INET, SOCK_DGRAM, 0) or die; chown(0, 0, $s) or die "fchown: $!"'
-# An agent root gave CAP_NET_RAW sends an IPv4 frame from a packet socket that tells the kernel
-# it is ARP (sll_protocol): the program reads the frame, and marks it.
-echo "An agent's packet socket that says ARP over an IPv4 frame is marked as IPv4."
-$agent --inh-caps +net_raw --ambient-caps +net_raw perl -MSocket -e '
+# The uplink reads the ethertype off the frame, never skb->protocol, which a packet socket sets
+# from sll_protocol. No agent holds a packet socket now: the guard refuses one even to an agent
+# root gave CAP_NET_RAW (below), so the uplink's drop of an agent's ARP is a second line no agent
+# reaches. Root's packet socket tells the kernel its IPv4 frame is ARP, and the frame carries 21:
+# read as ARP it would leave with the agents' mark, read off the frame it leaves without.
+echo "Root's packet socket that says ARP over an IPv4 frame with DSCP 21 is read as IPv4: the mark is cleared."
+perl -MSocket -e '
 	my ($port, $dst) = @ARGV;
 	my $src = inet_aton("10.0.2.15");
 	my $udp = pack("n n n n", 4000, $port, 12, 0) . "seal";
-	my @h = (0x45, 0, 20 + length($udp), 0, 0, 64, 17, 0);
+	my @h = (0x45, 0x54, 20 + length($udp), 0, 0, 64, 17, 0);
 	my $ip = pack("C C n n n C C n", @h) . $src . inet_aton($dst);
 	my $sum = 0; $sum += $_ for unpack("n10", $ip);
 	$sum = ($sum & 0xffff) + ($sum >> 16) while $sum >> 16;
@@ -156,8 +161,8 @@ $agent --inh-caps +net_raw --ambient-caps +net_raw perl -MSocket -e '
 	socket(my $s, 17, SOCK_RAW, 0) or die "packet socket: $!";
 	my $frame = ("\xff" x 6) . ("\x02" x 6) . pack("n", 0x0800) . $ip . $udp;
 	send($s, $frame, 0, pack("S n i S C C a8", 17, 0x0806, $if, 1, 0, 6, "\xff" x 6)) or die "send: $!";
-' 2701 "$dst" || { echo "the agent's frame was not sent: a drop is a failure"; exit 1; }
-wire 2701 0x54
+' 2701 "$dst" || { echo "root's frame was not sent: a drop is a failure"; exit 1; }
+wire 2701 0x00
 echo "No transport sends an agent's bytes from a socket the kernel made: none is in the kernel."
 for fam in "AF_INET SOCK_STREAM 262 MPTCP" "21 SOCK_SEQPACKET 0 RDS" "43 SOCK_STREAM 0 SMC" "33 SOCK_DGRAM 2 RXRPC" "30 SOCK_RDM 0 TIPC" "41 SOCK_DGRAM 0 KCM"; do
 	set -- $fam
@@ -333,6 +338,127 @@ counts=$($shirudo upatch map spin-seal seal_refused | awk '/-> / { printf "%s ",
 echo "seal_refused: $counts"
 test "$counts" = "6 1 1 1 4 $daemons "
 test "$daemons" -ge 5
+
+# spin's guard is in the seal (spin-stack/spin#1876). guard_refused counts each hook's refusals,
+# keyed by enum guard_hook, the order of $hooks.
+hooks="socket_create uring_allowed perf_event_open file_ioctl ptrace_access_check"
+refusals() {
+	key=$(echo $hooks | tr ' ' '\n' | grep -nx "$1" | cut -d: -f1)
+	$shirudo upatch map spin-seal guard_refused | awk -v k=$((key - 1)) '$1 == "key" && $3 == k { getline; print $2 }'
+}
+# perl $hatches NAME tries one of the hatches the guard closes to an agent and says "open", or what
+# the kernel said: a vsock or packet socket, TIOCSTI or TIOCLINUX on a pty its session holds as
+# its terminal, a perf event on itself that leaves the kernel out, and an io_uring.
+hatches=$(mktemp)
+cat >"$hatches" <<'EOF'
+use POSIX;
+sub tty {
+	defined POSIX::setsid() or die "setsid: $!\n";
+	sysopen(my $m, "/dev/ptmx", O_RDWR | O_NOCTTY) or die "ptmx: $!\n";
+	ioctl($m, 0x40045431, pack("i", 0)) or die "TIOCSPTLCK: $!\n";
+	my $n = pack("i", 0);
+	ioctl($m, 0x80045430, $n) or die "TIOCGPTN: $!\n";
+	sysopen(my $s, "/dev/pts/" . unpack("i", $n), O_RDWR) or die "pts: $!\n";
+	ioctl($s, $_[0], "x");
+}
+my %try = (
+	vsock => sub { socket(my $s, 40, 1, 0) },
+	packet => sub { socket(my $s, 17, 3, 0) },
+	tiocsti => sub { tty(0x5412) },
+	tioclinux => sub { tty(0x541C) },
+	perf_event_open => sub { syscall(298, pack("L L Q5 x16", 1, 64, 0, 0, 0, 0, 0x61), 0, -1, -1, 0) >= 0 },
+	io_uring_setup => sub { syscall(425, 1, "\0" x 120) >= 0 },
+);
+print $try{$ARGV[0]}->() ? "open\n" : "$!\n";
+EOF
+# Both uids hold CAP_NET_RAW, which a packet socket needs, and try TIOCSTI on their session's own
+# terminal, which it needs: what refuses the agent is the guard, and the guard's count says so.
+# TIOCLINUX needs a VT, and this kernel has none, so the other uid's fails all the same.
+run_as() {
+	uid=$1
+	shift
+	setpriv --reuid "$uid" --regid "$uid" --clear-groups --inh-caps +net_raw --ambient-caps +net_raw "$@"
+}
+echo "The guard refuses an agent each kernel escape hatch, by its kernel uid; uid 62000 is no agent."
+for try in "socket_create vsock" "socket_create packet" "file_ioctl tiocsti" "file_ioctl tioclinux" "perf_event_open perf_event_open" "uring_allowed io_uring_setup"; do
+	set -- $try
+	before=$(refusals "$1")
+	said=$(run_as 61000 perl "$hatches" "$2")
+	test "$said" = "Operation not permitted" || { echo "an agent's $2 was not refused: $said"; exit 1; }
+	test "$(refusals "$1")" -eq $((before + 1)) || { echo "an agent's $2 was refused, but not once by the guard at $1"; exit 1; }
+	other=$(run_as 62000 perl "$hatches" "$2")
+	test "$(refusals "$1")" -eq $((before + 1)) || { echo "the guard refused uid 62000's $2 ($other)"; exit 1; }
+	echo "refused by the guard at $1: an agent's $2; uid 62000's said $other"
+done
+
+# The supervisor, to the guard, is a process of root's whose parent is init, run from
+# bin/spin-supervisor at the root of a read-only file system: where spin's supervisor extension
+# has it. The stand-ins are copies of sleep in two ext4 file systems, one mounted read-only.
+echo "Nothing, root included, attaches to a supervisor; to a process that differs from one in one thing, root does."
+tree=$(mktemp -d)
+for f in bin/spin-supervisor bin/spin-supervisors sbin/spin-supervisor opt/bin/spin-supervisor; do
+	mkdir -p "$tree/${f%/*}" && cp /usr/bin/sleep "$tree/$f"
+done
+for fs in ro rw; do
+	mkfs.ext4 -q -d "$tree" "/run/guard-$fs.img" 16M
+	mkdir "/run/guard-$fs"
+done
+mount -o loop,ro /run/guard-ro.img /run/guard-ro
+mount -o loop /run/guard-rw.img /run/guard-rw
+# exe PID FILE: waits until PID runs FILE, and says PID.
+exe() {
+	for _ in $(seq 100); do
+		[ "$(readlink "/proc/$1/exe")" = "$2" ] && echo "$1" && return
+		sleep 0.1
+	done
+	echo "process $1 does not run $2: $(readlink "/proc/$1/exe")" >&2
+	exit 1
+}
+# started UNIT FILE [systemd-run options...]: FILE run by init as UNIT for ten minutes, by its pid.
+started() {
+	unit=$1 file=$2
+	shift 2
+	systemd-run --quiet --unit="$unit" -p Type=exec "$@" "$file" 600
+	exe "$(systemctl show -P MainPID "$unit")" "$file"
+}
+# attach PID: root opens PID's memory and attaches to it, and says what each did.
+attach() {
+	perl -e '
+		my $p = shift;
+		my $mem = open(my $m, "<", "/proc/$p/mem") ? "open" : "$!";
+		my $at = syscall(101, 16, $p, 0, 0) == 0 ? "attached" : "$!";
+		print "mem $mem, ptrace $at\n";
+	' "$1"
+}
+before=$(refusals ptrace_access_check)
+said=$(attach "$(started guard-supervisor /run/guard-ro/bin/spin-supervisor)")
+echo "init's /run/guard-ro/bin/spin-supervisor, root's: $said"
+test "$said" = "mem Permission denied, ptrace Operation not permitted"
+test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "root was refused, but not twice by the guard"; exit 1; }
+/run/guard-ro/bin/spin-supervisor 600 &
+child=$!
+for standin in "the check's own child, not init's:$(exe $child /run/guard-ro/bin/spin-supervisor)" \
+	"on a file system mounted read-write:$(started guard-rw /run/guard-rw/bin/spin-supervisor)" \
+	"run as uid 62000:$(started guard-uid /run/guard-ro/bin/spin-supervisor --uid=62000)" \
+	"named spin-supervisors:$(started guard-name /run/guard-ro/bin/spin-supervisors)" \
+	"in sbin:$(started guard-dir /run/guard-ro/sbin/spin-supervisor)" \
+	"in a bin not at the file system's root:$(started guard-depth /run/guard-ro/opt/bin/spin-supervisor)"; do
+	said=$(attach "${standin##*:}")
+	echo "${standin%%:*}: $said"
+	test "$said" = "mem open, ptrace attached"
+done
+test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "the guard refused an attach to a stand-in it does not protect"; exit 1; }
+kill -9 $child
+systemctl kill --signal=KILL guard-supervisor guard-rw guard-uid guard-name guard-dir guard-depth
+
+# What spin reads: each hook's count since the load and the kernel uid it last refused, keyed by
+# enum guard_hook, from `upatch get`, which reads the maps without a decoder.
+echo "The guard's maps, as upatch get prints them:"
+got=$($shirudo upatch get spin-seal --json --show-full)
+echo "$got" | jq -c '.upatch.maps[] | select(.name == "guard_refused" or .name == "guard_last_uid")'
+cells() { echo "$got" | jq -r --arg m "$1" '.upatch.maps[] | select(.name == $m) | [.entries[] | "\(.key)=\(.value)"] | join(" ")'; }
+test "$(cells guard_refused)" = "0=2 1=1 2=1 3=2 4=2" || { echo "guard_refused: $(cells guard_refused)"; exit 1; }
+test "$(cells guard_last_uid)" = "0=61000 1=61000 2=61000 3=61000 4=0" || { echo "guard_last_uid: $(cells guard_last_uid)"; exit 1; }
 
 echo "The uplink moved to another namespace keeps its program, with no reconcile."
 probe() {

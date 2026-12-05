@@ -135,8 +135,9 @@ const shirudoStatus = "/run/shirudo/runtime/usr/bin/shirudo status --show-full"
 //go:embed testdata/shirudo-root.sh
 var shirudoRoot string
 
-// sealCheck is spin's egress seal, signed by the operator, held against root on eth0
-// (spin-stack/spin#1901).
+// sealCheck is spin's seal, signed by the operator, held against root: its egress half on eth0
+// (spin-stack/spin#1901), and its guard, which refuses an agent the kernel's escape hatches and
+// everyone an attach to a stand-in for spin's supervisor (spin-stack/spin#1876).
 //
 //go:embed testdata/seal-check.sh
 var sealCheck string
