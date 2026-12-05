@@ -53,11 +53,7 @@ A rejected proposal's issue carries the label `rejected`; a finding that does no
 ## Trying the machine
 
 `spin-machine` (`spin-machine-dev build spin-machine`) runs the machine by hand; rebuild it after
-changing `machine/`. Without `--disk` it boots the base under a throwaway overlay; `--disk` opens
-the file as given, so never point it at `rootfs.qcow2`. A script piped to `--init /bin/sh` over
-`--console stdio` loses its first bytes: start it with ten or more blank lines. After `detach`, the
-guest notices the ejection asynchronously. Ask the guest kernel for a feature (`/dev/vhost-vsock`),
-never for its module: it has none.
+changing `machine/`. After `detach`, the guest notices the ejection asynchronously.
 
 ## Before pushing
 
