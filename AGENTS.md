@@ -13,9 +13,8 @@ for finding why one of the two moved, never a target. `docs/boot-time.md` says w
 `docs/measuring.md` how a number is taken and read.
 
 Every part of the machine may be changed: the kernel, systemd, QEMU, qboot and swtpm are ours to
-patch. Carry a patch where that part's patches live (`kernel/patches`, `qemu/patches`,
-`qemu/qboot`, `qemu/swtpm`, `image/systemd`, `image/openssh`; an experiment's systemd patch in
-`image/systemd/experiments`). A kernel patch follows the kernel's coding-style.rst, read against it
+patch. Carry a patch where that part's patches live (`internal/patched.Parts`; gates hold it). A
+kernel patch follows the kernel's coding-style.rst, read against it
 and not only checkpatch. A carried patch is not offered upstream until it has run in production:
 never ask whether to send one or draft one for sending. Record its upstream relevance in its header
 or its issue.
