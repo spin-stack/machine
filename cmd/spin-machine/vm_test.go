@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -178,5 +179,52 @@ func TestATimelineSaysEachPhaseAtItsTimeFromTheFirst(t *testing.T) {
 	want := "     0.00 ms  SaveStarted\n     1.50 ms  RAMWritten 2 MiB\n    12.25 ms  Sealed in 3ms\n"
 	if b.String() != want {
 		t.Errorf("printed\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+// A script piped to a console on stdio reaches the guest behind a newline for each byte the UART
+// can drop; a terminal, and a console that is not on stdio, get stdin as it is.
+func TestAPipedConsoleGoesInBehindTheBytesTheUARTDrops(t *testing.T) {
+	sent := func(console, script string) string {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.WriteString(script); err != nil {
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		in, err := consoleStdin(console, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	pad := strings.Repeat("\n", 16)
+	if got := sent("stdio", "echo hi\n"); got != pad+"echo hi\n" {
+		t.Errorf("console stdio: the guest is sent %q", got)
+	}
+	if got := sent("mon:stdio", ""); got != pad {
+		t.Errorf("console mon:stdio: the guest is sent %q", got)
+	}
+
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := consoleStdin("file:/var/tmp/console", f); got != f {
+		t.Error("a console on a file was handed a stdin of spin-machine's making")
+	}
+	tty, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no terminal to hand over: %v", err)
+	}
+	defer func() { _ = tty.Close() }()
+	if got, _ := consoleStdin("mon:stdio", tty); got != tty {
+		t.Error("a terminal on stdin was not handed to QEMU as it is")
 	}
 }

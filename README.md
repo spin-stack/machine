@@ -103,8 +103,8 @@ printf '\n\n\n\n\n\n\n\n\n\nmount -t proc proc /proc\necho hello from $(uname -r
 In a checkout, `spin-machine-dev build` lays the same tree out in `_output/`: `_output/bin/spin-machine
 boot --release _output` boots this checkout's machine.
 
-AGENTS.md, "Trying the machine", says why the blank lines matter and covers the rest of driving
-a guest. A guest proves things about the guest, never about its host. The machine hides `vmx`
+A script piped to that console reaches the guest whole: spin-machine sends it behind the newlines
+the UART drops. A guest proves things about the guest, never about its host. The machine hides `vmx`
 and `svm` from the CPU it shows, and the kernel has no KVM, so nothing inside a guest can nest.
 
 ## Build, test and release

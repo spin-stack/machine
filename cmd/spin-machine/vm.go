@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/spin-stack/machine/machine"
 	"github.com/spin-stack/machine/qmp"
 )
@@ -81,6 +83,34 @@ func (o diskFlags) open(release string) (machine.Disk, error) {
 	return machine.OpenDisk(d)
 }
 
+// uartFIFO is how many bytes a console on stdio can drop: what the guest's UART holds when its
+// serial driver takes it over, 16 at most, its FIFO (1 to 3 seen, 2026-12-05).
+const uartFIFO = 16
+
+// consoleStdin is QEMU's stdin. A console on stdio loses the first bytes it is sent before the
+// guest's serial driver is up, so a script piped to --init /bin/sh lost its start: piped, it goes
+// in behind a newline for each byte the UART can drop, each costing the guest a prompt. A
+// terminal is typed into once the guest is up, and is handed over as it is.
+func consoleStdin(console string, stdin *os.File) (*os.File, error) {
+	if console != "stdio" && console != "mon:stdio" {
+		return stdin, nil
+	}
+	if _, err := unix.IoctlGetTermios(int(stdin.Fd()), unix.TCGETS); err == nil {
+		return stdin, nil
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("a pipe for the console's stdin: %w", err)
+	}
+	go func() {
+		defer func() { _ = w.Close() }()
+		if _, err := io.WriteString(w, strings.Repeat("\n", uartFIFO)); err == nil {
+			_, _ = io.Copy(w, stdin)
+		}
+	}()
+	return r, nil
+}
+
 // baseOf is the base image of the release at dir.
 func baseOf(dir string) (string, error) {
 	rel, err := machine.OpenRelease(dir)
@@ -107,8 +137,12 @@ func boot(s machine.Spec, o machineFlags) error {
 	defer cancel()
 	ctx, cancelStart := context.WithTimeout(signals, time.Minute)
 	defer cancelStart()
+	stdin, err := consoleStdin(s.Console, os.Stdin)
+	if err != nil {
+		return err
+	}
 	p, err := machine.Start(ctx, s, machine.StartOptions{
-		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+		Stdin: stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Cmd: func(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} }, // mutate-exempt: TestAKilledBootTakesItsQEMU holds it, from a child whose coverage mutate does not see
 	})
 	if err != nil {
