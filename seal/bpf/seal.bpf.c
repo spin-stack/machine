@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 /*
- * spin's egress seal as a signed upatch, held against the guest's root (spin-stack/spin#1901).
+ * The seal of a shirudo workspace, one signed upatch held against the guest's root: spin's egress
+ * seal (spin-stack/spin#1901), first below, and spin's guard (spin-stack/spin#1876). One object, so
+ * that neither loads, upgrades or goes without the other, and shirudo unloads it only by a
+ * directive signed for its payload.
  *
  * The host lets an IPv4 packet with DSCP 21 reach only what its egress proxy stands in for. On
  * the uplink, the virtio-net device (class 8), this program decides every IPv4 packet's DSCP
@@ -25,9 +28,30 @@
  * daemons run what they are asked to as root, so a container an agent started through them would
  * leave as root's.
  *
+ * The guard is spin's own (internal/guest/guard), here because shirudo loads nothing unsigned.
+ * It takes from an agent what reaches past the workspace's walls:
+ *
+ *   - an AF_VSOCK socket, which reaches the host's own channels to the machine, and an AF_PACKET
+ *     one, which sends frames it wrote whole and reads an interface's;
+ *   - TIOCSTI and TIOCLINUX, which put bytes in a terminal's input for whoever reads it to run;
+ *   - perf_event_open, whose events watch other tasks and the kernel;
+ *   - io_uring, whose operations no seccomp filter sees.
+ *
+ * And nobody, root included, attaches to spin's supervisor, which holds the workspace's
+ * credentials: no ptrace, no /proc/<pid>/mem, no process_vm_readv. It is judged when someone
+ * attaches, from the target alone, so nothing marks it at exec: a process of root's whose parent
+ * is init, run from SUPERVISOR_DIR/SUPERVISOR_NAME at the root of a read-only file system, which
+ * is where spin's supervisor extension has it. Root's own build of that name, on a file system it
+ * can write, is not it. A process that meets the rule without being spin's gains only that
+ * refusal.
+ *
+ * Each refusal is counted by hook, with the kernel uid of the last caller refused, in maps of its
+ * own: spin reads them with `shirudo upatch get spin-seal --json` and quarantines the workspace.
+ *
  * The agent range and DSCP 21 are spin's agentname and netaddr.AgentDSCP. spin's agentname test
  * reads the three defines below out of this file (package seal's Source) and fails when they are
- * not spin's (spin-stack/spin#1913).
+ * not spin's (spin-stack/spin#1913); spin's guard test reads the supervisor's two and enum
+ * guard_hook the same way.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_core_read.h>
@@ -38,12 +62,16 @@
 #define AGENT_UID_FIRST 61000
 #define AGENT_UID_LAST 61999
 #define AGENT_DSCP 21
+#define SUPERVISOR_DIR "bin"
+#define SUPERVISOR_NAME "spin-supervisor"
 #define ENTRY_STAMP 0x5ea1
 
 #define ETH_HLEN 14
 #define ETH_P_IP 0x0800
 #define ETH_P_ARP 0x0806
 #define EPERM 1
+#define AF_PACKET 17
+#define AF_VSOCK 40
 #define AF_XDP 44
 #define SOL_PACKET 263
 #define PACKET_QDISC_BYPASS 20
@@ -79,6 +107,56 @@ static __always_inline int refuse(enum seal_refusal why)
 	if (n)
 		__sync_fetch_and_add(n, 1);
 	return -EPERM;
+}
+
+/* The order is spin's guard.Hooks: the unsigned guardian's denial id minus one. */
+enum guard_hook {
+	GUARD_SOCKET_CREATE,
+	GUARD_URING_ALLOWED,
+	GUARD_PERF_EVENT_OPEN,
+	GUARD_FILE_IOCTL,
+	GUARD_PTRACE_ACCESS_CHECK,
+	GUARD_HOOKS,
+};
+
+/* Keyed by enum guard_hook as a __u32: an array's key is a 32-bit integer to the kernel. */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, GUARD_HOOKS);
+	__type(key, __u32);
+	__type(value, __u64);
+} guard_refused SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, GUARD_HOOKS);
+	__type(key, __u32);
+	__type(value, __u32);
+} guard_last_uid SEC(".maps");
+
+static __always_inline int guard_refuse(enum guard_hook hook)
+{
+	__u32 key = hook;
+	__u64 *n = bpf_map_lookup_elem(&guard_refused, &key);
+	__u32 *uid = bpf_map_lookup_elem(&guard_last_uid, &key);
+
+	if (n)
+		__sync_fetch_and_add(n, 1);
+	if (uid)
+		*uid = bpf_get_current_uid_gid();
+	return -EPERM;
+}
+
+/*
+ * The caller's kernel uid, which bpf_get_current_uid_gid maps into the initial namespace, so an
+ * agent root in a user namespace of its own is still an agent; and the real one, so a setuid
+ * program an agent runs is still the agent's.
+ */
+static __always_inline bool agent(void)
+{
+	__u32 uid = bpf_get_current_uid_gid();
+
+	return uid >= AGENT_UID_FIRST && uid <= AGENT_UID_LAST;
 }
 
 enum owner {
@@ -132,8 +210,8 @@ int spin_seal_uplink(struct __sk_buff *ctx)
 
 	/*
 	 * The ethertype is read off the frame, never skb->protocol, which a packet socket sets
-	 * apart from the bytes it sends. The kernel's own ARP has no socket; an agent's packet
-	 * socket carries nothing but what can be marked.
+	 * apart from the bytes it sends. The kernel's own ARP has no socket. An agent's ARP is
+	 * dropped, though the guard refuses an agent the packet socket it would send one from.
 	 */
 	if (ctx->vlan_present)
 		return TCX_DROP;
@@ -270,6 +348,8 @@ int BPF_PROG(spin_seal_socket_create, int family, int type, int protocol, int ke
 		return ret;
 	if (family == AF_XDP && !kern)
 		return refuse(REFUSED_XDP_SOCKET);
+	if ((family == AF_VSOCK || family == AF_PACKET) && agent())
+		return guard_refuse(GUARD_SOCKET_CREATE);
 	return 0;
 }
 
@@ -369,9 +449,7 @@ static __always_inline bool listed(const char *addr, const char *entry)
 /*
  * Judged by the address the listener bound, never the path the agent opened: a hard link, a bind
  * mount or /proc/<pid>/fd/<n> reaches the same listener. An abstract address starts with a NUL
- * and is none of these. SOCK_SEQPACKET's connect runs this hook too. The uid is the kernel's
- * (bpf_get_current_uid_gid maps into the initial namespace), and the real one: a setuid program
- * an agent runs is still the agent's.
+ * and is none of these. SOCK_SEQPACKET's connect runs this hook too.
  */
 SEC("lsm/unix_stream_connect")
 int BPF_PROG(spin_seal_unix_stream_connect, struct sock *sock, struct sock *other,
@@ -379,11 +457,10 @@ int BPF_PROG(spin_seal_unix_stream_connect, struct sock *sock, struct sock *othe
 {
 	char addr[UNIX_PATH_MAX] = {};
 	struct unix_address *bound;
-	__u32 uid = bpf_get_current_uid_gid();
 
 	if (ret)
 		return ret;
-	if (uid < AGENT_UID_FIRST || uid > AGENT_UID_LAST)
+	if (!agent())
 		return 0;
 	bound = BPF_CORE_READ((struct unix_sock *)other, addr);
 	if (!bound)
@@ -396,5 +473,99 @@ int BPF_PROG(spin_seal_unix_stream_connect, struct sock *sock, struct sock *othe
 	for (int i = 0; i < sizeof(daemons) / sizeof(daemons[0]); i++)
 		if (listed(addr, daemons[i]))
 			return refuse(REFUSED_DAEMON_CONNECT);
+	return 0;
+}
+
+#define TIOCSTI 0x5412
+#define TIOCLINUX 0x541C
+
+SEC("lsm/file_ioctl")
+int BPF_PROG(spin_seal_file_ioctl, struct file *file, unsigned int cmd, unsigned long arg, int ret)
+{
+	if (ret)
+		return ret;
+	if ((cmd == TIOCSTI || cmd == TIOCLINUX) && agent())
+		return guard_refuse(GUARD_FILE_IOCTL);
+	return 0;
+}
+
+SEC("lsm/perf_event_open")
+int BPF_PROG(spin_seal_perf_event_open, int type, int ret)
+{
+	if (ret)
+		return ret;
+	return agent() ? guard_refuse(GUARD_PERF_EVENT_OPEN) : 0;
+}
+
+SEC("lsm/uring_allowed")
+int BPF_PROG(spin_seal_uring_allowed, int ret)
+{
+	if (ret)
+		return ret;
+	return agent() ? guard_refuse(GUARD_URING_ALLOWED) : 0;
+}
+
+#define PTRACE_MODE_ATTACH 0x02
+#define SB_RDONLY 0x1
+#define SUPERVISOR_NAME_MAX sizeof(SUPERVISOR_NAME)
+
+/* Whether d's name is want: the length first, so that a longer name never matches its prefix. */
+static __always_inline bool named(struct dentry *d, const char *want, __u32 len)
+{
+	char name[SUPERVISOR_NAME_MAX] = {};
+
+	if (BPF_CORE_READ(d, d_name.len) != len)
+		return false;
+	if (bpf_probe_read_kernel(name, len, BPF_CORE_READ(d, d_name.name)))
+		return false;
+	for (__u32 i = 0; i < len; i++)
+		if (name[i] != want[i])
+			return false;
+	return true;
+}
+
+/*
+ * The target's real uid; its real parent's tgid, a pid of the initial namespace, so 1 is init,
+ * which forks every unit's process; and the file its memory maps as its executable. Read-only is
+ * the superblock's flag: a writable file system bind-mounted read-only keeps a writable one.
+ */
+static __always_inline bool supervisor(struct task_struct *t)
+{
+	struct dentry *file, *dir;
+	struct super_block *sb;
+
+	if (BPF_CORE_READ(t, real_cred, uid.val) != 0)
+		return false;
+	if (BPF_CORE_READ(t, real_parent, tgid) != 1)
+		return false;
+	file = BPF_CORE_READ(t, mm, exe_file, f_path.dentry);
+	if (!file)
+		return false;
+	sb = BPF_CORE_READ(file, d_sb);
+	if (!(BPF_CORE_READ(sb, s_flags) & SB_RDONLY))
+		return false;
+	dir = BPF_CORE_READ(file, d_parent);
+	if (BPF_CORE_READ(dir, d_parent) != BPF_CORE_READ(sb, s_root))
+		return false;
+	return named(file, SUPERVISOR_NAME, sizeof(SUPERVISOR_NAME) - 1) &&
+	       named(dir, SUPERVISOR_DIR, sizeof(SUPERVISOR_DIR) - 1);
+}
+
+/*
+ * Only an attach reaches into the supervisor. The kernel asks this hook for reads too, readlink
+ * of /proc/<pid>/exe and fields of /proc/<pid>/stat, and journald does the first for every stream
+ * it is handed: refusing those would quarantine a machine that is only running. Any thread of
+ * the supervisor is the supervisor: an attach to one reads and writes it all, so the rule reads
+ * its group's leader.
+ */
+SEC("lsm/ptrace_access_check")
+int BPF_PROG(spin_seal_ptrace_access_check, struct task_struct *child, unsigned int mode, int ret)
+{
+	if (ret)
+		return ret;
+	if (!(mode & PTRACE_MODE_ATTACH))
+		return 0;
+	if (supervisor(BPF_CORE_READ(child, group_leader)))
+		return guard_refuse(GUARD_PTRACE_ACCESS_CHECK);
 	return 0;
 }
