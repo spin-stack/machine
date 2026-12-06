@@ -1205,7 +1205,7 @@ func TestAShirudoBumpComparesTheCarriedPatches(t *testing.T) {
 	}
 	git("init", "-q")
 	git("config", "uploadpack.allowAnySHA1InWant", "true")
-	put(t, filepath.Join(upstream, "testing/kernel/patches/0020-a.patch"), patch("x;", ""), 0o644)
+	put(t, filepath.Join(upstream, "kernel/patches/0020-a.patch"), patch("x;", ""), 0o644)
 	git("add", "-A")
 	git("commit", "-qm", "patches")
 	w, _ := open()

@@ -180,7 +180,7 @@
   kind: git
   source: https://github.com/spin-stack/shirudo.git
   version: spinbox
-  pin: f36ae95101a704fa5f554a632c1a131a619a423d
+  pin: 0ba17412fce436dd2a74d5ed6ed25977248b2d64
   track: branch
   bump: spin-machine-dev bump
   note: >-
@@ -191,7 +191,7 @@
     rebased, so a pin from before a rebuild is no longer on it; the bump below reads the patches
     at the new pin either way.
     Where kernel/patches 0026-0031 come from: shirudo's LSM and BPF hooks, its
-    testing/kernel/patches, each carried under its own Subject with a "from shirudo's
+    kernel/patches, each carried under its own Subject with a "from shirudo's
     testing/kernel/patches" note (kernel/README.md, "shirudo's hooks").
     `spin-machine-dev bump shirudo` moves the pin and compares shirudo's patches at the new pin
     with the ones carried here, by Subject: it fails, naming each, on a carried patch whose change

@@ -18,9 +18,11 @@ import (
 )
 
 // shirudoPatches is where shirudo keeps the kernel patches it needs, in its repository.
-const shirudoPatches = "testing/kernel/patches"
+const shirudoPatches = "kernel/patches"
 
 // shirudoNote marks a kernel patch carried from shirudo, in the note this repository adds to it.
+// The marker is part of each carried patch's bytes, which are the kernel's build inputs, so it
+// keeps the directory it names rather than following shirudoPatches.
 const shirudoNote = "from shirudo's testing/kernel/patches"
 
 // shirudoDeclined is each patch of shirudo's not carried here, by Subject, and why. An upstream
