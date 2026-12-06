@@ -1,0 +1,41 @@
+# The stand-in for go-tools' common tasks, loaded when GO_TOOLS_TASKS names nothing. The path is
+# go-tools' own: it documents the include that falls back here, so the line is the same in every
+# repository, and whether the file is there is each repository's choice. This repository commits
+# one because its own docs tell a person to run these tasks by name.
+#
+# go-tools' `task` (github.com/spin-stack/go-tools/cmd/task) unpacks the tasks every spin-stack
+# repository shares - versions, bump, release, lint:workflows, consumers - and names the unpacked
+# copy in GO_TOOLS_TASKS, which the root Taskfile's `common` include reads. Task's own binary sets
+# no such variable, and an include whose taskfile is the empty string resolves to the including
+# directory's own Taskfile.yml: the root included itself, and every command under Task's own
+# binary ended in "include cycle detected" rather than running. So the include falls back to this
+# file, and the only thing Task's own binary cannot do here is the five tasks below, each of which
+# says which binary carries it and how to install that binary.
+#
+# Nothing else belongs here: a task of this repository's own goes in the Taskfile it runs under,
+# not in the fallback for a binary that is missing.
+version: '3'
+
+tasks:
+
+  # One command for all five, by a YAML anchor: {{.TASK}} is the name the person typed, so the
+  # line names the task without five copies of it. silent, because the refusal is the whole
+  # output - Task's own "task: [versions] ..." echo in front of it would make two lines of one.
+  versions: &absent
+    desc: go-tools' `task` carries this task; Task's own binary does not. Run it for the install command.
+    silent: true
+    cmds:
+      # go.mod is where this repository pins go-tools, so the version in the line is the one the
+      # rest of the tree is built against; an install of it runs go-tools' latest release from
+      # then on, which is what the action in a workflow runs. Read with awk and not `go list -m`:
+      # a person who has no `task` may have no toolchain either, and a refusal that needs a build
+      # to print its own advice is no refusal.
+      - |
+        v="$(awk '$1 == "github.com/spin-stack/go-tools" {print $2; exit}' go.mod)"
+        echo "task: {{.TASK}} is one of the tasks go-tools' task carries (github.com/spin-stack/go-tools/cmd/task), and the task on this PATH is Task's own binary, which does not: go install github.com/spin-stack/go-tools/cmd/task@${v:-latest}" >&2
+        exit 1
+
+  bump: *absent
+  release: *absent
+  lint:workflows: *absent
+  consumers: *absent

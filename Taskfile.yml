@@ -28,8 +28,14 @@ includes:
   # them: go-tools' own file, which its task command names. RELEASE says how this repository is
   # released, and release refuses with it: release.yml builds, signs and tags with
   # spin-machine-dev release, and the common task would publish a tag with no tarball.
+  # Task's own binary sets no GO_TOOLS_TASKS, and an include whose taskfile is the empty string
+  # names the including directory: the root included itself, and every command under that binary
+  # was "include cycle detected" rather than a run. So the taskfile falls back to the path go-tools
+  # documents, .go-tools/tasks.yml, which this repository commits because its own docs tell a person
+  # to run these tasks: each of the five names there says which binary carries it.
   common:
-    taskfile: '{{.GO_TOOLS_TASKS}}'
+    taskfile: '{{.GO_TOOLS_TASKS | default `.go-tools/tasks.yml`}}'
+    optional: true
     flatten: true
     vars:
       RELEASE:
