@@ -1,0 +1,89 @@
+v20261206.01-ledger, boot 1: from the moment before QEMU is exec'd to the first login, ms
+
+   start      end       ms  window, on the kernel's clock
+              0.0     67.7  before the kernel's clock (±0.11)
+                      14.9  spin-machine, to its exec of QEMU (±0.17)
+                      28.6  QEMU's start and the held start, to its KVM_SET_CLOCK (kvm-clock's 0 3.4 before it)
+                      24.1  the firmware, the kernel's PVH entry and its setup, to the kernel's clock
+     0.0    181.3    181.3  the kernel, to PID 1's exec of init
+                      91.2  kernel (swapper/0 89.8, init 1.4)
+                      90.1  kernel threads (kworker/u65:1 85.5, modprobe 1.9, kworker/0:1 1.1)
+   181.3    837.0    655.6  PID 1, to the login's sshd-session
+                     290.3  unattributed (shirudo 163.4, (systemd-udevd) 18.0, (udev-worker) 16.2)
+                     110.8  kernel threads (kworker/0:1 53.5, kworker/0:0 24.9, kworker/0:1H 19.6)
+                     107.5  init.scope (systemd 101.3, spin-lab-handof 3.4, init 2.8)
+                      63.4  idle
+                      19.3  systemd-journald.service (systemd-journal 11.2, (systemd-journ) 5.6, 9 1.7)
+                      17.9  systemd-logind.service ((systemd-login) 11.6, systemd-logind 4.6, 9 1.5)
+                      11.0  dbus-broker.service (dbus-broker 4.2, dbus-broker-lau 3.5, (dbus-broker-l) 2.9)
+                       7.6  user@0.service ((systemd) 3.8, systemd 2.2, unix_chkpwd 1.2)
+                       6.5  systemd-tmpfiles-setup.service (systemd-tmpfile 5.0, (systemd-tmpfi) 0.7, 9 0.7)
+                       4.9  ssh.service (sshd 3.4, (sshd) 1.0, 9 0.3)
+                       4.2  systemd-sysctl.service (systemd-sysctl 2.9, (systemd-sysct) 1.0, 9 0.3)
+                       3.9  spin-supervisor.service (socat 2.5, (socat) 1.0, 9 0.3)
+                       3.4  user-runtime-dir@0.service (systemd-user-ru 2.1, (systemd-user-) 1.2, systemd 0.1)
+                       2.8  systemd-udev-load-credentials.service (udevadm 1.3, (udevadm) 1.1, 9 0.3)
+                       1.2  systemd-udevd.service (9 1.1, systemd 0.1)
+                       0.9  spin-machine-boot-rest.service (9 0.8, systemd 0.1, (systemctl) 0.1)
+   837.0    846.7      9.8  sshd-session, to sshd-auth
+                       4.7  user@0.service (systemd 2.5, 30-systemd-envi 1.7, (environment-ge 0.3)
+                       3.9  ssh.service (sshd-session 3.8, sshd-auth 0.2, sshd 0.0)
+                       0.6  systemd-udevd.service
+                       0.5  4 others under 0.5 ms each
+   846.7    868.1     21.4  the key exchange and authentication, in sshd-auth
+                      10.7  ssh.service (sshd-auth 5.9, sshd-session 4.1, unix_chkpwd 0.6)
+                       6.2  user@0.service
+                       1.3  systemd-journald.service
+                       1.1  unattributed
+                       0.9  systemd-udevd.service ((systemd-udevd) 0.8, 9 0.1)
+                       1.3  5 others under 0.5 ms each
+   868.1    875.9      7.8  authenticated: PAM's session, logind, the user's manager
+                       1.7  unattributed
+                       1.6  ssh.service (sshd-session 1.5, sshd-auth 0.1, sshd 0.0)
+                       1.3  systemd-udevd.service
+                       1.2  init.scope
+                       0.6  systemd-logind.service
+                       0.6  systemd-journald.service
+                       0.7  3 others under 0.5 ms each
+   875.9    878.5      2.6  the session's process, to the user's shell
+                       0.8  ssh.service (sshd-session 0.5, bash 0.3)
+                       0.7  init.scope
+                       1.1  7 others under 0.5 ms each
+   878.5    883.4      4.9  the shell, to the login's command
+                       2.0  systemd-udev-trigger.service (udevadm 1.0, (udevadm) 0.5, 9 0.5)
+                       1.4  ssh.service (bash 1.2, true 0.2)
+                       0.9  init.scope
+                       0.6  5 others under 0.5 ms each
+   883.4    883.8      0.4  the login's command, to its exit
+                       0.4  1 others under 0.5 ms each
+   883.8               0.7  after the command's exit, until the host had its answer
+
+67.7 before the kernel's clock + 883.8 to the command's exit + 0.7 residue = 952.2, the first login the host measured
+
+owners from PID 1's exec (181.3) to the command's exit, summed over their tasks, ms
+  running  runnable      disk  sleeping  owner
+    293.5     415.2      90.5    1971.8  unattributed
+    111.6     843.0      50.1   39787.6  kernel threads
+    110.8     103.5      83.3     404.9  init.scope
+     23.8      49.0       9.1     161.2  ssh.service
+     21.7      58.6       2.5      76.7  systemd-journald.service
+     18.7      50.1       1.4      70.9  systemd-logind.service
+     18.4      19.5       7.2      85.0  user@0.service
+     11.8      59.2       8.8     188.3  dbus-broker.service
+      6.5      13.3       6.3       0.0  systemd-tmpfiles-setup.service
+      4.5       8.7       0.9      99.0  spin-supervisor.service
+      4.2      19.8       5.9       0.0  systemd-sysctl.service
+      4.0     122.6       0.8       0.0  systemd-udevd.service
+      3.4       1.6       0.4       0.9  user-runtime-dir@0.service
+      2.8      13.8       3.3       0.0  systemd-udev-load-credentials.service
+      2.4       2.7       0.0       0.0  systemd-udev-trigger.service
+      0.9       5.1       0.0     150.0  spin-machine-boot-rest.service
+
+the login in the journal, at journald's receipt of each line
+   845.3  connection: sshd-session[160]: Connection from 127.0.0.1 port 48912 on 127.0.0.1 port 22 rdomain ""
+   852.3  key exchange offered: sshd-session[160]: debug1: SSH2_MSG_KEXINIT sent [preauth]
+   857.8  keys in use: sshd-session[160]: debug1: SSH2_MSG_NEWKEYS received [preauth]
+   868.3  authenticated: sshd-session[160]: Accepted publickey for root from 127.0.0.1 port 48912 ssh2: ED25519 SHA256:jMdBGXzcixkMtcEr8sxIIQnWu/Bn1JWdgUyHkyHAwyI
+   868.5  PAM session opened: sshd-session[160]: pam_unix(sshd:session): session opened for user root(uid=0) by root(uid=0)
+   869.6  logind's session: systemd-logind[137]: New session '2' of user 'root' with class 'user-early' and type 'tty'.
+   875.7  the command started: sshd-session[166]: Starting session: command for root from 127.0.0.1 port 48912 id 0
