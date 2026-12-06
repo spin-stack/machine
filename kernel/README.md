@@ -234,8 +234,9 @@ change nothing for it.
 
 shirudo (shirudo-dev/shirudo) enforces policy in a guest with BPF LSM programs and keeps its
 measurement register in a TPM. The kernel hooks it attaches to are not upstream yet, and shirudo
-carries them in its `testing/kernel/patches`; 0026-0031 are those, each under its own Subject
-with a note saying where it comes from. Its `kbuild` and `riscv` patches are not carried, each
+carries them in its `kernel/patches`; 0026-0031 are those, each under its own Subject
+with a note saying where it comes from. The note names `testing/kernel/patches` and stays so:
+it is in the patch's bytes, which the kernel is built from. Its `kbuild` and `riscv` patches are not carried, each
 for the reason `internal/build/shirudo.go` gives.
 
 `versions.yaml`'s `shirudo` pins the commit they are read from. `spin-machine-dev bump shirudo`
