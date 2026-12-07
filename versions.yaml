@@ -132,8 +132,8 @@
 - name: qemu-builder
   kind: image
   source: ghcr.io/spin-stack/spin-machine/builder-qemu
-  version: ccfda907766c
-  pin: sha256:8613a38e38d5a219e5fa128ddd0967fd62d666b9fefc37968646a37875990414
+  version: 54c935616bc6
+  pin: sha256:804a571ffde02bf99fd6c216a593a27aeaa857852fb41d098291a168525d4a56
   track: digest
   note: >-
     Alpine with qemu/apk.list installed (builder/Dockerfile): the static libraries QEMU links. Its
@@ -145,8 +145,8 @@
 - name: e2fsprogs-builder
   kind: image
   source: ghcr.io/spin-stack/spin-machine/builder-e2fsprogs
-  version: d65a18202527
-  pin: sha256:58d2d81667ab6344adc280765d289d9403221f07af28eb264440ae34001d9f7f
+  version: fbed607bdc38
+  pin: sha256:29f7924cdf4f2d9cef33e530272a9a44756e0f0cd5ed57242e2fc3278637c0af
   track: digest
   note: >-
     Alpine with e2fsprogs/apk.list installed (builder/Dockerfile): the static libraries
