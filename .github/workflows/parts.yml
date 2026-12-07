@@ -73,7 +73,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
@@ -118,7 +118,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
@@ -226,7 +226,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       - name: spin-machine-dev
         run: task bin
@@ -298,7 +298,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       - name: spin-machine-dev
         run: task bin
@@ -343,7 +343,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       - name: spin-machine-dev
         run: task bin
@@ -436,7 +436,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       - name: A BuildKit that reads the lanes' cache
         run: task boot:buildkit
@@ -516,7 +516,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       - name: spin-machine-dev
         run: task bin
@@ -572,7 +572,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@116dfa6befab594f25ad4553e375061e3fa80f27 # v20261128.01
+        uses: spin-stack/go-tools@d16be7bf91b03b228e6e2caeb2fdf1c53254010f # v20261129.06
 
       - name: spin-machine-dev
         run: task bin
