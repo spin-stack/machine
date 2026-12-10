@@ -1,0 +1,18 @@
+{
+  "decision": "carried",
+  "order": 588,
+  "change": "shirudo's runtime image sized as spin's control plane sizes it, its entry in whole MiB and 2 MiB more (16 MiB for v20261210.01's), in place of shirudo-gen-runtime's default of 128 MiB: shirudo's init reads the whole image through dm-verity at every boot (#951)",
+  "where": "internal/shirudo/shirudo-operator.sh",
+  "result": "the shirudo machine's first login −204.5 [−239.4, −143.3], p50/p95 1262/1344 to 1057/1112, and QEMU's RSS −113.0 MiB, against the same shirudo at 128 MiB (lab 48561251755, 20 a side); the restored login +1.7 [−2.3, +6.0] evicted and +1.6 [−5.5, +8.3] cached, within noise (lab 48560697731)",
+  "evidence": "measured, 20 a side",
+  "source": "labs 48561251755, 48560697731, 48560714108, 48561269851",
+  "issues": [
+    951
+  ],
+  "runs": [
+    48561251755,
+    48560697731,
+    48560714108,
+    48561269851
+  ]
+}

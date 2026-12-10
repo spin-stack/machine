@@ -75,10 +75,15 @@ EOF
 	signs "$keys" shirudo-gen-image --source "$work/config-root" --output initial --kind config
 	shirudo-build image verify initial --cert "$cert"
 	# The runtime image's entry is guest/shirudo-runtime, booted by guest/shirudo as its bootstrap
-	# binary. A release from before shirudo's authenticated runtime entry ships no
-	# guest/shirudo-runtime, and its shirudo-gen-runtime takes guest/shirudo alone.
+	# binary. Its image is sized as spin's control plane sizes it (spin-stack/spin#2725): the entry
+	# in whole MiB and 2 MiB more. shirudo's init reads the whole image at every boot, and the
+	# generator's default of 128 MiB cost the first login 205 ms (#951). A release from before
+	# shirudo's authenticated runtime entry ships no guest/shirudo-runtime, and its
+	# shirudo-gen-runtime takes guest/shirudo alone, in its default image of 15 MiB.
 	if [ -e "$release/guest/shirudo-runtime" ]; then
-		set -- --binary "$release/guest/shirudo-runtime" --bootstrap-binary "$release/guest/shirudo"
+		entry=$(stat -c %s "$release/guest/shirudo-runtime")
+		set -- --binary "$release/guest/shirudo-runtime" --bootstrap-binary "$release/guest/shirudo" \
+			--size $(((entry + 1048575) / 1048576 + 2))
 	else
 		set -- --binary "$release/guest/shirudo"
 	fi
