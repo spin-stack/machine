@@ -441,6 +441,7 @@ func VerifyShirudo(o Options) error {
 		filepath.Join(ShirudoOperator, "libexec/shirudo/gen-initrd/shirudo-gen-initrd"),
 		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-image"), filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"),
 		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-verity"), filepath.Join(ShirudoSigning, "gen-image/common.sh"),
+		filepath.Join(ShirudoSigning, "gen-image/shirudo-runtime-elf"),
 		filepath.Join(ShirudoOperator, "share/shirudo/vmlinux.h")} {
 		if _, err := os.Stat(filepath.Join(o.Out, f)); err != nil {
 			return fmt.Errorf("missing %s: %w", f, err)

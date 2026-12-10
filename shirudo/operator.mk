@@ -23,7 +23,7 @@ operator: tools/shirudo-build/shirudo-build $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $
 	install -d $(OPERATOR)/libexec/shirudo/gen-image $(OPERATOR)/libexec/shirudo/gen-initrd \
 		$(OPERATOR)/share/shirudo/bpf/include/bpf $(OPERATOR)/share/shirudo/systemd
 	llvm-strip -o $(OPERATOR)/libexec/shirudo/shirudo-build tools/shirudo-build/shirudo-build
-	install -m 0755 tools/gen-image/shirudo-gen-* $(OPERATOR)/libexec/shirudo/gen-image/
+	install -m 0755 tools/gen-image/shirudo-gen-* tools/gen-image/shirudo-runtime-elf $(OPERATOR)/libexec/shirudo/gen-image/
 	install -m 0644 tools/gen-image/common.sh tools/gen-image/runtime-service*.conf.in \
 		$(OPERATOR)/libexec/shirudo/gen-image/
 	install -m 0755 tools/gen-initrd/shirudo-gen-initrd tools/gen-initrd/module-setup.sh \

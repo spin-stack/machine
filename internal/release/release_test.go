@@ -105,7 +105,7 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(op, build.ShirudoClang), "clang", 0o755)
 	sign := filepath.Join(out, build.ShirudoSigning)
 	put(t, filepath.Join(sign, "shirudo-build"), "shirudo-build", 0o755)
-	for _, f := range []string{"shirudo-gen-image", "shirudo-gen-runtime", "shirudo-gen-verity"} {
+	for _, f := range []string{"shirudo-gen-image", "shirudo-gen-runtime", "shirudo-gen-verity", "shirudo-runtime-elf"} {
 		put(t, filepath.Join(sign, "gen-image", f), f, 0o755)
 	}
 	for _, f := range []string{"common.sh", "runtime-service.conf.in", "runtime-service-static.conf.in"} {
@@ -182,8 +182,8 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 			t.Errorf("%s: in the tarball %v, mode %o; want %o", f, ok, m, mode)
 		}
 	}
-	if len(got) != 54 {
-		t.Errorf("the tarball holds %d files, want 54: %v", len(got), slices.Sorted(func(yield func(string) bool) {
+	if len(got) != 55 {
+		t.Errorf("the tarball holds %d files, want 55: %v", len(got), slices.Sorted(func(yield func(string) bool) {
 			for k := range got {
 				if !yield(k) {
 					return
@@ -364,6 +364,7 @@ func TestTheOperatorHalfIsATarballOfItsOwn(t *testing.T) {
 	subset := map[string]int64{share + "shirudo/libexec/shirudo-build": 0o755,
 		share + "shirudo/libexec/gen-image/shirudo-gen-image": 0o755, share + "shirudo/libexec/gen-image/shirudo-gen-runtime": 0o755,
 		share + "shirudo/libexec/gen-image/shirudo-gen-verity": 0o755, share + "shirudo/libexec/gen-image/common.sh": 0o644,
+		share + "shirudo/libexec/gen-image/shirudo-runtime-elf":     0o755,
 		share + "shirudo/libexec/gen-image/runtime-service.conf.in": 0o644, share + "shirudo/libexec/gen-image/runtime-service-static.conf.in": 0o644,
 		share + "shirudo/units/shirudo.service": 0o644, share + "shirudo/units/shirudo-handover.service": 0o644}
 	operator := map[string]bool{}

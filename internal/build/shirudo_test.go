@@ -190,6 +190,7 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"): []byte("#!/bin/sh\n"),
 		sign("shirudo-build"):                               b, sign("gen-image/shirudo-gen-image"): []byte("#!/bin/sh\n"), sign("gen-image/shirudo-gen-runtime"): []byte("#!/bin/sh\n"),
 		sign("gen-image/shirudo-gen-verity"): []byte("#!/bin/sh\n"), sign("gen-image/common.sh"): []byte("x=1\n"),
+		sign("gen-image/shirudo-runtime-elf"):                   []byte("#!/usr/bin/python3\n"),
 		op("share/shirudo/vmlinux.h"):                           []byte("struct x;\n"),
 		filepath.Join(ShirudoUnits, "shirudo.service"):          []byte("[Service]\nExecStart=/usr/bin/shirudo init $SHIRUDO_INIT_ARGS\n"),
 		filepath.Join(ShirudoUnits, "shirudo-handover.service"): []byte("[Service]\nExecStart=/usr/bin/shirudo init $SHIRUDO_INIT_ARGS\n"),
