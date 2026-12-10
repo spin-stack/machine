@@ -91,6 +91,7 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(out, "packages.txt"), list+"bash 5.2-1 amd64\nlibc6 2.39-1 amd64\n", 0o644)
 	put(t, filepath.Join(out, "sbom/qemu.apk"), apkDB("glib-static,pcre2-static,libffi-dev,pixman-static,zlib-static,libseccomp-static,libcap-ng-static,liburing-dev,libaio-dev,gettext-static,openssl-libs-static,jemalloc-static,musl-dev,gcc"), 0o644)
 	put(t, filepath.Join(out, build.ShirudoBinary), "shirudo", 0o755)
+	put(t, filepath.Join(out, build.ShirudoRuntime), "shirudo-runtime", 0o755)
 	put(t, filepath.Join(out, build.ShirudoLicenses), "shirudo's licences", 0o644)
 	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal", 0o644)
 	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
@@ -169,7 +170,7 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 	share := "usr/share/spin-stack/"
 	got := listing(t, packed.Tarball)
 	want := map[string]int64{"LICENSE": 0o644, "NOTICE": 0o644, share + "image/rootfs.qcow2": 0o444, share + "bin/qemu-img": 0o755, share + "bin/swtpm": 0o755, share + "bin/passt": 0o755, share + "bin/spin-machine": 0o755, share + "go-licenses.txt": 0o644, share + "alpine-licenses.txt": 0o644,
-		share + "guest/shirudo": 0o755, share + "shirudo-licenses.txt": 0o644,
+		share + "guest/shirudo": 0o755, share + "guest/shirudo-runtime": 0o755, share + "shirudo-licenses.txt": 0o644,
 		share + "shirudo/objects/spin-seal.o": 0o644, share + "shirudo/objects/af-alg-block.o": 0o644, share + "shirudo/objects.json": 0o644,
 		share + "bin/debugfs": 0o755, share + "qemu/qboot.bin": 0o644, share + "qemu/qboot-mtrr.patch": 0o644, share + "qemu/qboot-pam.patch": 0o644,
 		share + "qemu/swtpm-s.patch": 0o644,
@@ -181,8 +182,8 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 			t.Errorf("%s: in the tarball %v, mode %o; want %o", f, ok, m, mode)
 		}
 	}
-	if len(got) != 53 {
-		t.Errorf("the tarball holds %d files, want 53: %v", len(got), slices.Sorted(func(yield func(string) bool) {
+	if len(got) != 54 {
+		t.Errorf("the tarball holds %d files, want 54: %v", len(got), slices.Sorted(func(yield func(string) bool) {
 			for k := range got {
 				if !yield(k) {
 					return
@@ -494,6 +495,7 @@ func TestAReleaseMissingAnythingIsRefused(t *testing.T) {
 		{"swtpm", "out:bin/swtpm", "the swtpm binary"},
 		{"passt", "out:bin/passt", "the passt binary"},
 		{"shirudo", "out:guest/shirudo", "the shirudo binary"},
+		{"shirudo's runtime entry", "out:guest/shirudo-runtime", "shirudo's runtime entry"},
 		{"shirudo's licences", "out:shirudo-licenses.txt", "shirudo's licence texts"},
 		{"what shirudo links", "out:sbom/shirudo.dpkg", "sbom/shirudo.dpkg"},
 		{"an option ROM", "out:qemu/linuxboot_dma.bin", "firmware linuxboot_dma.bin"},

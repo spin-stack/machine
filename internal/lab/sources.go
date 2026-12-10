@@ -335,8 +335,10 @@ func (s Sources) placeShirudo(what, dir string) (string, error) {
 	if _, err := build.Make(context.Background(), o, []build.Part{part}); err != nil {
 		return "", fmt.Errorf("building shirudo %s: %w", e.Pin, err)
 	}
-	if err := replace(filepath.Join(out, build.ShirudoBinary), filepath.Join(dir, build.ShirudoBinary), 0o755); err != nil {
-		return "", err
+	for _, bin := range []string{build.ShirudoBinary, build.ShirudoRuntime} {
+		if err := replace(filepath.Join(out, bin), filepath.Join(dir, bin), 0o755); err != nil {
+			return "", err
+		}
 	}
 	// The operator half, and shirudo/: the objects and the signing subset a shirudo machine is made
 	// with (internal/shirudo), whole, so that none of the release's is left beside them.

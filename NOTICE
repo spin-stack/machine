@@ -53,7 +53,7 @@ almost entirely other people's software under other people's licences:
       library and the Go modules it imports, under BSD-style licences whose
       texts usr/share/spin-stack/go-licenses.txt in a release carries.
 
-  guest/shirudo
+  guest/shirudo, guest/shirudo-runtime
       shirudo, BSD-2-Clause, for a guest. Statically linked, so it also contains
       libbpf (LGPL-2.1 OR BSD-2-Clause, used under BSD-2-Clause), OpenSSL
       (Apache-2.0), curl (curl), TPM2-TSS (BSD-2-Clause), libelf

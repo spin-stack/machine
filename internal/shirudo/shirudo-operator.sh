@@ -74,7 +74,15 @@ EOF
 	cd "$work/images"
 	signs "$keys" shirudo-gen-image --source "$work/config-root" --output initial --kind config
 	shirudo-build image verify initial --cert "$cert"
-	signs "$keys" shirudo-gen-runtime --binary "$release/guest/shirudo" --bootstrap-conf "$work/runtime.conf" \
+	# The runtime image's entry is guest/shirudo-runtime, booted by guest/shirudo as its bootstrap
+	# binary. A release from before shirudo's authenticated runtime entry ships no
+	# guest/shirudo-runtime, and its shirudo-gen-runtime takes guest/shirudo alone.
+	if [ -e "$release/guest/shirudo-runtime" ]; then
+		set -- --binary "$release/guest/shirudo-runtime" --bootstrap-binary "$release/guest/shirudo"
+	else
+		set -- --binary "$release/guest/shirudo"
+	fi
+	signs "$keys" shirudo-gen-runtime "$@" --bootstrap-conf "$work/runtime.conf" \
 		--cert "$cert" --config-cert "$cert" --output runtime --unit-output "$work/runtime-service.conf"
 	printf 'runtime.image = /var/lib/shirudo/images/runtime\nruntime.root_hash = %s\n' \
 		"$(cat runtime.roothash)" >"$work/uki-bootstrap.conf"

@@ -187,7 +187,8 @@ Linux %s
 shirudo %s
   binary:   usr/share/spin-stack/guest/shirudo, for a guest: the shirudo the kernel's hooks above
             (kernel/patches 0026-0031) come from, which an operator builds its initrd and runtime
-            image around
+            image around; usr/share/spin-stack/guest/shirudo-runtime, the same objects linked again
+            as the runtime image's entry
   source:   %s, commit %s
   licence:  BSD-2-Clause; with what is linked into it, usr/share/spin-stack/shirudo-licenses.txt
   built by: shirudo/Dockerfile: shirudo's own static target build (make target) in its build

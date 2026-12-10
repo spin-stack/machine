@@ -182,7 +182,7 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 	op := func(p string) string { return filepath.Join(ShirudoOperator, p) }
 	sign := func(p string) string { return filepath.Join(ShirudoSigning, p) }
 	for f, content := range map[string][]byte{
-		ShirudoBinary: b, ShirudoLicenses: []byte("licences"), ShirudoPackages: []byte("libc6-dev 2.43 amd64\n"),
+		ShirudoBinary: b, ShirudoRuntime: b, ShirudoLicenses: []byte("licences"), ShirudoPackages: []byte("libc6-dev 2.43 amd64\n"),
 		ShirudoOperatorPackages: []byte("dracut-core 110 amd64\n"),
 		op(ShirudoBuild):        b, op(ShirudoClang): []byte(fakeClang(llvm.Version)),
 		op("install"): []byte("#!/bin/sh\n"), op("licenses.txt"): []byte("licences"),
@@ -241,11 +241,12 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		ShirudoLicenses: "missing " + ShirudoLicenses, ShirudoPackages: "missing " + ShirudoPackages,
-		ShirudoOperatorPackages:                                        "missing " + ShirudoOperatorPackages,
-		filepath.Join(ShirudoOperator, "install"):                      "missing " + filepath.Join(ShirudoOperator, "install"),
-		filepath.Join(ShirudoOperator, "debs/wanted"):                  "missing " + filepath.Join(ShirudoOperator, "debs/wanted"),
-		filepath.Join(ShirudoOperator, ShirudoClang):                   "missing clang",
-		filepath.Join(ShirudoOperator, ShirudoBuild):                   "missing shirudo-build",
+		ShirudoOperatorPackages:                       "missing " + ShirudoOperatorPackages,
+		filepath.Join(ShirudoOperator, "install"):     "missing " + filepath.Join(ShirudoOperator, "install"),
+		filepath.Join(ShirudoOperator, "debs/wanted"): "missing " + filepath.Join(ShirudoOperator, "debs/wanted"),
+		filepath.Join(ShirudoOperator, ShirudoClang):  "missing clang",
+		filepath.Join(ShirudoOperator, ShirudoBuild):  "missing shirudo-build",
+		ShirudoRuntime: "missing shirudo-runtime",
 		filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"): "missing " + filepath.Join(ShirudoSigning, "gen-image/shirudo-gen-runtime"),
 		filepath.Join(ShirudoSigning, "shirudo-build"):                 "missing shirudo-build",
 		filepath.Join(ShirudoUnits, "shirudo-handover.service"):        "missing " + filepath.Join(ShirudoUnits, "shirudo-handover.service"),

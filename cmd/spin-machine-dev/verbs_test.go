@@ -592,6 +592,7 @@ func packed(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(out, build.ShirudoBinary), string(staticELF())+"shirudo "+sh.Pin[:7], 0o755)
+	put(t, filepath.Join(out, build.ShirudoRuntime), string(staticELF())+"shirudo "+sh.Pin[:7], 0o755)
 	put(t, filepath.Join(out, build.ShirudoLicenses), "shirudo's licences", 0o644)
 	put(t, filepath.Join(out, build.ShirudoPackages), "libc6-dev 2.43-2ubuntu2.7 amd64\n", 0o644)
 	// And its operator half: shirudo-build as static as shirudo, the pinned clang, the install and

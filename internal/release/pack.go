@@ -206,6 +206,7 @@ func shipped(o Options, top, share string) ([]file, error) {
 	// operator makes around it (build.ShirudoBinary).
 	files = append(files,
 		file{fromOut(build.ShirudoBinary), at(build.ShirudoBinary), "the shirudo binary", 0o755},
+		file{fromOut(build.ShirudoRuntime), at(build.ShirudoRuntime), "shirudo's runtime entry", 0o755},
 		file{fromOut(build.ShirudoLicenses), at(build.ShirudoLicenses), "shirudo's licence texts", 0o644})
 	// The objects an installation signs, each the build of its source (build.ShirudoObjects), every
 	// one the directory holds: ObjectsRecord names what is packed, and a list here could leave one out.
@@ -620,6 +621,7 @@ func BOM(o Options, share string) (*cdx.BOM, error) {
 	}
 	each = append(each,
 		struct{ path, version string }{build.ShirudoBinary, shirudo.Pin},
+		struct{ path, version string }{build.ShirudoRuntime, shirudo.Pin},
 		struct{ path, version string }{build.ShirudoSigning + "/shirudo-build", shirudo.Pin},
 		struct{ path, version string }{"qemu/qboot.bin", qboot.Pin},
 		struct{ path, version string }{"kernel/vmlinux", version("kernel")},

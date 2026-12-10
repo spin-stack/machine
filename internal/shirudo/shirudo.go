@@ -88,6 +88,14 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 	}
+	// The runtime image's entry: a release from before shirudo's authenticated runtime entry ships
+	// none, and its operator makes the runtime image around guest/shirudo alone (shirudo-operator.sh).
+	switch _, err := os.Stat(filepath.Join(out, build.ShirudoRuntime)); {
+	case err == nil:
+		copies = append(copies, []string{"cp", "-L", filepath.Join(out, build.ShirudoRuntime), filepath.Join(stage, "spin-stack", build.ShirudoRuntime)})
+	case !errors.Is(err, fs.ErrNotExist):
+		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
+	}
 	for _, c := range copies {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
