@@ -2,7 +2,7 @@
 date: "2026-12-10"
 order: 20
 area: shirudo
-title: shirudo's NV writer is RSA-3072 again, an accepted cost (#949, #951)
+title: "shirudo's NV writer is RSA-3072 again, an accepted cost (#949, #951)"
 issues: [951]
 prs: [949]
 runs: [48561251755, 48563047274, 48565232313, 46267750848]
