@@ -10,7 +10,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources && \
+RUN printf '%s\n' 'Types: deb-src' 'URIs: http://archive.ubuntu.com/ubuntu' 'Suites: tenacious' 'Components: main' \
+        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/tenacious-src.sources && \
     apt-get update && \
     apt-get install -y --no-install-recommends dpkg-dev devscripts
 
