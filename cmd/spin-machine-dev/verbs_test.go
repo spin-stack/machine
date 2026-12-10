@@ -1007,10 +1007,12 @@ esac`
 
 func TestQEMUCVEsJudgeAQEMUByWhatItLinked(t *testing.T) {
 	dir := checkout(t)
+	w, _ := open()
+	pinned, _ := w.pins.Get("qemu")
 	put(t, filepath.Join(dir, "_output/qemu/sources"), "hw/block/virtio-blk.c\n", 0o644)
 	calls := fakes(t, map[string]string{"git": qemuGit})
 	stdout, stderr, status := verb(t, "qemu-cves", "--local")
-	if status != 0 || !strings.Contains(stdout, "| Apply: in code it links, fixed upstream after 11.2.0-rc1 | 1 |") {
+	if status != 0 || !strings.Contains(stdout, "| Apply: in code it links, fixed upstream after "+pinned.Version+" | 1 |") {
 		t.Fatalf("exit %d: %q %s", status, stdout, stderr)
 	}
 	if !strings.Contains(read(t, filepath.Join(dir, "_output/qemu-cves/summary.md")), "CVE-2026-1001") || !strings.Contains(read(t, os.Getenv("GITHUB_STEP_SUMMARY")), "CVE-2026-1001") {
@@ -1020,7 +1022,7 @@ func TestQEMUCVEsJudgeAQEMUByWhatItLinked(t *testing.T) {
 	for _, want := range []string{
 		"git clone -q --filter=blob:none --no-checkout --shallow-since=2023-01-01 https://gitlab.com/qemu-project/qemu.git",
 		"log --no-merges --since=2023-01-01 -i -E --grep=CVE-[0-9]{4}-[0-9]{4,} --format=%x00%H%x01%B%x01 --name-only origin/master",
-		"--format=%H v11.2.0-rc1",
+		"--format=%H v" + pinned.Version,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("git ran %q, without %q", got, want)
@@ -1035,7 +1037,7 @@ func TestQEMUCVEsJudgeAQEMUByWhatItLinked(t *testing.T) {
 		t.Errorf("no sources list exited %d", status)
 	}
 	put(t, filepath.Join(dir, "_output/qemu/sources"), "hw/block/virtio-blk.c\n", 0o644)
-	for _, step := range []string{"clone", "fetch", "origin/master", "v11.2.0-rc1"} {
+	for _, step := range []string{"clone", "fetch", "origin/master", "v" + pinned.Version} {
 		_ = os.RemoveAll(filepath.Join(dir, "_output/qemu-cves"))
 		if step != "clone" {
 			put(t, filepath.Join(dir, "_output/qemu-cves/qemu/.git/HEAD"), "", 0o644)
