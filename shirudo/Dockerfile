@@ -108,15 +108,24 @@ RUN mkdir -p build/target-deps/src && cd build/target-deps/src && \
 # when they are missing, and a new vmlinux, which every kernel patch or config change is, would
 # build them again for a link that needs only shirudo's own objects compiled anew.
 RUN --network=none SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" make -j"$(nproc)" target-deps
+# `make runtime` links the same objects again as shirudo-runtime, the runtime image's entry, which
+# shirudo-gen-runtime takes as --binary with shirudo-target as --bootstrap-binary: only exec of
+# that entry gets shirudo's full role (its Documentation/internals/architecture.rst, "Authenticated
+# runtime entry").
 RUN --network=none --mount=type=bind,from=kernel,source=vmlinux,target=/kernel/vmlinux \
-    SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" make -j"$(nproc)" BPF_VMLINUX_BTF=/kernel/vmlinux target
+    SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" make -j"$(nproc)" BPF_VMLINUX_BTF=/kernel/vmlinux target && \
+    SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" make -j"$(nproc)" BPF_VMLINUX_BTF=/kernel/vmlinux runtime
 # What a guest is handed: static, no interpreter, nothing it would look for in the guest's
-# /lib. shirudo's own link already checks this (check-static-target.sh); this is the binary
-# asked again, as the release receives it. Stripped by the llvm-strip shirudo-gen-runtime strips
-# it with, so the runtime image an operator makes carries this file byte for byte.
-RUN readelf -lW shirudo-target | grep -q ' INTERP ' && { echo "shirudo-target asks for a loader"; exit 1; }; \
-    readelf -dW shirudo-target | grep -Eq '\((NEEDED|RPATH|RUNPATH)\)' && { echo "shirudo-target names a shared library"; exit 1; }; \
-    mkdir -p /out/guest && llvm-strip -o /out/guest/shirudo shirudo-target && chmod 0755 /out/guest/shirudo
+# /lib. shirudo's own link already checks this (check-static-target.sh); these are the binaries
+# asked again, as the release receives them. Stripped by the llvm-strip shirudo-gen-runtime strips
+# a static entry with, so the runtime image an operator makes carries guest/shirudo-runtime byte
+# for byte.
+RUN mkdir -p /out/guest && for b in shirudo-target:shirudo shirudo-runtime:shirudo-runtime; do \
+      src=${b%%:*}; dst=/out/guest/${b#*:}; \
+      readelf -lW "$src" | grep -q ' INTERP ' && { echo "$src asks for a loader"; exit 1; }; \
+      readelf -dW "$src" | grep -Eq '\((NEEDED|RPATH|RUNPATH)\)' && { echo "$src names a shared library"; exit 1; }; \
+      llvm-strip -o "$dst" "$src" && chmod 0755 "$dst" || exit 1; \
+    done
 # The Ubuntu packages whose static archives the binary links, each with its version, as packages.txt
 # lists the image's: the SBOM's, and the copyright files of each beside the licences of what was
 # built from source. Asked of dpkg for the archives the link took: the system archives

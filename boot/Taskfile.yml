@@ -322,7 +322,7 @@ tasks:
       # The tree's guest/shirudo is a link into the release's own tree once a release ships one
       # (v20261126.02 on), and its shirudo-operator once a release ships that: each replaced by
       # removing the link, never by writing through it, or the release's copy changes.
-      - mkdir -p "$SPIN_MACHINE_OUTPUT/guest" && rm -f "$SPIN_MACHINE_OUTPUT/guest/shirudo" && cp {{.OUTPUT_ABS}}/guest/shirudo "$SPIN_MACHINE_OUTPUT/guest/shirudo"
+      - mkdir -p "$SPIN_MACHINE_OUTPUT/guest" && for b in shirudo shirudo-runtime; do rm -f "$SPIN_MACHINE_OUTPUT/guest/$b" && cp {{.OUTPUT_ABS}}/guest/$b "$SPIN_MACHINE_OUTPUT/guest/$b" || exit 1; done
       - rm -rf "$SPIN_MACHINE_OUTPUT/shirudo-operator" && cp -a {{.OUTPUT_ABS}}/shirudo-operator "$SPIN_MACHINE_OUTPUT/shirudo-operator"
       - rm -rf "$SPIN_MACHINE_OUTPUT/shirudo" && cp -a {{.OUTPUT_ABS}}/shirudo "$SPIN_MACHINE_OUTPUT/shirudo"
       - if [ -f {{.OUTPUT_ABS}}/image/rootfs.qcow2 ]; then rm -f "$SPIN_MACHINE_OUTPUT/image/rootfs.qcow2" && cp {{.OUTPUT_ABS}}/image/rootfs.qcow2 "$SPIN_MACHINE_OUTPUT/image/rootfs.qcow2"; fi

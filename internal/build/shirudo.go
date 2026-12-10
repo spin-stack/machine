@@ -209,6 +209,12 @@ func fetchShirudoPatches(ctx context.Context, source, commit string) ([]kernelPa
 // not have, and spin's guests, which boot the same image, run none of it.
 const ShirudoBinary = "guest/shirudo"
 
+// ShirudoRuntime is the runtime image's entry, under Out: the same objects as ShirudoBinary linked
+// again by shirudo's `make runtime`, static too. shirudo-gen-runtime takes it as --binary and
+// ShirudoBinary as --bootstrap-binary, and only an exec of this entry gets shirudo's full role. A
+// release from before shirudo's authenticated runtime entry ships none.
+const ShirudoRuntime = "guest/shirudo-runtime"
+
 // ShirudoLicenses is the licence text of everything linked into ShirudoBinary, under Out.
 const ShirudoLicenses = "shirudo-licenses.txt"
 
@@ -237,7 +243,7 @@ const (
 var shirudoPins = strings.Fields("alpine ubuntu ubuntu-snapshot llvm llvm-license shirudo openssl curl tpm2-tss")
 
 func makeShirudo(ctx context.Context, o Options, p Part) error {
-	if err := emptied(o.Out, ShirudoBinary, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects, ShirudoSigning, ShirudoUnits); err != nil {
+	if err := emptied(o.Out, ShirudoBinary, ShirudoRuntime, ShirudoLicenses, ShirudoPackages, ShirudoOperator, ShirudoOperatorPackages, ShirudoObjects, ShirudoSigning, ShirudoUnits); err != nil {
 		return err
 	}
 	args, err := partArgs(o, p)
@@ -385,7 +391,8 @@ func verifyObjects(o Options) error {
 	return nil
 }
 
-// VerifyShirudo asserts the shirudo part left a static binary that says it is the pinned commit,
+// VerifyShirudo asserts the shirudo part left a static binary and its static runtime entry that say
+// they are the pinned commit,
 // with its licences and the packages it links, and the operator half: a static shirudo-build of
 // the same commit, the pinned clang, the install and the packages it installs, the signing subset
 // with its own static shirudo-build, and the objects an installation signs, each the build of its
@@ -396,7 +403,7 @@ func VerifyShirudo(o Options) error {
 		return err
 	}
 	op := filepath.Join(o.Out, ShirudoOperator)
-	for _, bin := range []string{filepath.Join(o.Out, ShirudoBinary), filepath.Join(op, ShirudoBuild), filepath.Join(o.Out, ShirudoSigning, "shirudo-build")} {
+	for _, bin := range []string{filepath.Join(o.Out, ShirudoBinary), filepath.Join(o.Out, ShirudoRuntime), filepath.Join(op, ShirudoBuild), filepath.Join(o.Out, ShirudoSigning, "shirudo-build")} {
 		if err := executable(bin); err != nil {
 			return err
 		}

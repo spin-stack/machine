@@ -56,6 +56,7 @@ One tarball, laid out as `spin-machine-dev build` lays out `_output/`, and a sec
 | `bin/swtpm` | static. The TPM of a machine that asks for one (`machine.TPM`), one beside each QEMU |
 | `bin/passt` | static. The network of a NIC on passt (`machine.NIC.Passt`, `spin-machine boot --net`), one beside each QEMU |
 | `guest/shirudo` | static, for a guest. The shirudo the kernel's hooks come from (kernel/README.md, "shirudo's hooks"), which an operator builds a shirudo machine's initrd and runtime image around |
+| `guest/shirudo-runtime` | static, for a guest. The same shirudo linked again as its runtime image's entry, which `shirudo-gen-runtime` takes as `--binary` with `guest/shirudo` as `--bootstrap-binary` |
 | `bin/spin-machine` | static. The tool that boots a machine of this release by hand (below), built from the release's commit |
 | `bin/mkfs.ext4`, `bin/debugfs`, `bin/e2fsck`, `bin/dumpe2fs`, `e2fsprogs/mke2fs.conf` | static e2fsprogs, and the defaults an ext4 for this kernel is made with |
 | `qemu/qboot.bin` and the other ROMs | qboot.bin is the BIOS a machine boots with |
