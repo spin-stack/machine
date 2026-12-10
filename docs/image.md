@@ -593,6 +593,7 @@ and `basic.target`; each of these drop-ins keeps `Conflicts=shutdown.target` and
 | `/etc/pam.d/sshd`, `/etc/pam.d/login` (`pam_motd` commented out), `/etc/motd` (empty) | removed | The distribution's MOTD scripts check for updates, count reboots and advertise a subscription: network calls and package queries in every login. | ladder: −12 on the first login (#240) | No MOTD. |
 | `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d/10-spin-user-ca.conf` | configuration | Certificates are the only way in: `PasswordAuthentication no`, `TrustedUserCAKeys` naming the file spin's supervisor writes. `PermitRootLogin yes` because spin logs in as root, by certificate. | function (docs/machine.md) | No password logins. |
 | `/etc/ssh/sshd_config.d/10-spin-kex.conf` | configuration | One key exchange, `mlkem768x25519-sha256`: post-quantum, and as cheap as curve25519 (40 against 39 ms a login), where sntrup761 took 104 (lab 43479854381). | measured (login cost) | A client older than OpenSSH 9.9 or golang.org/x/crypto/ssh v0.38.0 is refused (`image/README.md`). |
+| `/etc/ssh/sshd_config.d/10-spin-signatures.conf` | configuration | Post-quantum signatures where sshd can take them (#908): host keys `ssh-mldsa44-ed25519` and `ssh-ed25519` and no other, the hybrid first among user keys, and CAs that sign with the hybrid, Ed25519 or P-256, spin's two. | function (spin-stack/spin#2318) | A certificate from an RSA CA is refused. |
 | `/etc/sudoers.d/spin` | configuration | spin has no password, so sudo asks for none. The boundary is the VM. | function | Nothing. |
 | `getty@.service.d/term.conf`, `serial-getty@.service.d/term.conf` | configuration | The kernel command line sets `TERM=dumb` so that systemd does not query the console. A login on the console would inherit it; these give the getty `linux` and `vt220`. | function | Nothing. |
 
@@ -692,6 +693,16 @@ explains it.
   with `mlkem768x25519-sha256` took 40 ms and with curve25519 39 on the bench fleet; sntrup761x25519,
   what OpenSSH 8.5-9.8 picks, took 104, its key generation alone ~39 ms of the client's (lab
   43479854381, 2026-11-13). docs/machine.md says which clients that leaves out.
+- **Post-quantum signatures** (`10-spin-signatures.conf`, #908). OpenSSH 10.6 takes the
+  ML-DSA-44 + Ed25519 composite, `ssh-mldsa44-ed25519`, which holds while either half does.
+  `HostKeyAlgorithms` is that and Ed25519, the key spin hands over and the one its Go clients pin:
+  golang.org/x/crypto/ssh has only the pure `ssh-mldsa-*`, so spin's own logins stay on Ed25519
+  until the two stacks meet (spin-stack/spin#2318). Which host key a client is shown is the
+  client's choice: OpenSSH 10.6p2's ranks Ed25519 first, and is shown the hybrid when it asks for
+  it first. `CASignatureAlgorithms` is the hybrid, Ed25519 (spin's `sshca`) and P-256 (spin's
+  `identity`). spin's `00-spin-owner.conf` sets `PubkeyAcceptedAlgorithms` before this file, so
+  this one's holds only where spin's handoff did not run; OpenSSH's default list has the hybrid
+  in it either way. `task boot:sshd-pq` boots the image and logs into it with its own client.
 - **root lingers, spin does not.** spin logs in as root, and a login waits for its manager, so
   root's starts in the boot. Started inside the login, the manager cost the first login +44.4
   [+37.7, +52.3] (lab 45030778365); started in the boot, with the sockets' environment read once,
@@ -814,7 +825,10 @@ repeated too quickly"). Every boot here is a first boot, so keys live exactly as
   connected over TCP there were no keys and the per-connection sshd dropped every connection: over
   vsock the image could not be logged into at all (2026-11-12). A drop-in on the template, because
   `Before=sshd@.service` in the keygen unit orders against no instance.
-- **Ed25519 only**, skipped when it exists, so a VM whose provisioner placed its own key keeps it.
+- **Ed25519 and the hybrid**, `ssh-mldsa44-ed25519` at the path sshd loads by default (#908),
+  each skipped when it exists, so a VM whose provisioner placed its own key keeps it. The hybrid's
+  `ssh-keygen` took 5.8 ms against Ed25519's 5.1 in the median of 30 (laptop, 2026-12-09),
+  the process's start most of either.
   Not `ssh-keygen -A`: it also makes RSA, which was the whole cost of the unit (309 ms of
   `systemd-analyze blame` in a guest, 2026-09-24; on the host RSA 141 ms against 6 for ECDSA and 5
   for Ed25519). sshd skips a default host key that is not there, and every client since OpenSSH 6.5

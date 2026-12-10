@@ -13,6 +13,7 @@ modified /etc/pam.d/login
 modified /etc/pam.d/sshd
 modified /etc/ssh/sshd_config
 added /etc/ssh/sshd_config.d/10-spin-kex.conf
+added /etc/ssh/sshd_config.d/10-spin-signatures.conf
 added /etc/ssh/sshd_config.d/10-spin-user-ca.conf
 added /etc/sudoers.d/spin
 added /etc/systemd/journald.conf.d/volatile.conf

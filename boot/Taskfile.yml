@@ -264,6 +264,18 @@ tasks:
     cmds:
       - SPIN_SSHD_DELAY_TEST=1 go test ./boot/ -run '^TestSSHDDelaysOnlyAFailure$' -count=1 -v -timeout 5m
 
+  sshd-pq:
+    desc: >-
+      The image's sshd takes the post-quantum hybrid (#908): booted on its own, so it makes its
+      own host keys, and logged into by its own OpenSSH client. A client asking for
+      ssh-mldsa44-ed25519 is shown that host key; key agreement is mlkem768x25519-sha256; hybrid,
+      Ed25519 and P-256 CAs' certificates log in and an RSA CA's do not; a hybrid key in
+      authorized_keys logs in (sshdpq_test.go). Needs a built release, /dev/kvm and
+      /dev/vhost-vsock.
+    deps: [':tools']
+    cmds:
+      - SPIN_SSHD_PQ_TEST=1 go test ./boot/ -run '^TestSSHDTakesThePostQuantumHybrid$' -count=1 -v -timeout 5m
+
   shell:
     desc: >-
       spin-machine-dev shell over the release reaches a root prompt with systemd as PID 1, and the

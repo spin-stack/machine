@@ -496,6 +496,10 @@ jobs:
       - name: shirudo runs on this change's image
         run: task boot:shirudo-here
 
+      # shirudo-here put this change's image in the tree, so the boot below is of it.
+      - name: This change's sshd takes the post-quantum hybrid
+        run: task boot:sshd-pq
+
   # The shirudo a release ships (guest/shirudo), from the commit the kernel's hooks come from and
   # against that kernel's BTF: so after the kernel job, taking what it built as the image job
   # does, and from main's cache when the change does not reach the kernel. A shirudo bump whose
