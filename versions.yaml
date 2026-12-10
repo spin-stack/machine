@@ -40,8 +40,8 @@
 - name: qemu
   kind: download
   source: https://download.qemu.org/qemu-{version}.tar.xz
-  version: 11.2.0-rc1
-  pin: afa61391ade2f05f0b93a7510d736d22e54f74b91fd2c47d286640d595343870
+  version: 11.2.0-rc3
+  pin: cd4012189d3c678b7a6780961a581fe2eb0f9afc28cae3b971ead9d91aca0bec
   track: tags https://gitlab.com/qemu-project/qemu.git
   bump: spin-machine-dev bump
   note: >-
