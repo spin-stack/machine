@@ -68,8 +68,10 @@ echo "==> $(wc -l < "$SHARE/packages.txt") packages recorded"
 # docs/image.md, "The rebuilt packages"
 grep -qE '^systemd [^ ]+\+spin[0-9]+ ' "$SHARE/packages.txt" ||
     { echo "ERROR: the image's systemd is the archive's, not image/systemd's" >&2; exit 1; }
-grep -qE '^openssh-server [^ ]+\+spin[0-9]+ ' "$SHARE/packages.txt" ||
-    { echo "ERROR: the image's openssh-server is the archive's, not image/openssh's" >&2; exit 1; }
+for p in openssh-server openssh-client; do
+    grep -qE "^$p [^ ]+\\+spin[0-9]+ " "$SHARE/packages.txt" ||
+        { echo "ERROR: the image's $p is missing or the archive's, not image/openssh's" >&2; exit 1; }
+done
 while read -r pkg version _; do
     case "$version" in *+spin[0-9]*) ;; *) continue ;; esac
     want=$(dpkg-query --admindir="$tree/var/lib/dpkg" -W -f='${db:Status-Want}' "$pkg")
