@@ -156,7 +156,7 @@
   kind: download
   source: https://git.kernel.org/torvalds/t/linux-{version}.tar.gz
   version: 7.4-rc6
-  pin: 82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825
+  pin: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   track: kernel
   note: >-
     On a release candidate, 7.4-rc4 since 2026-11-25: 7.4 is the first series with the BPF
