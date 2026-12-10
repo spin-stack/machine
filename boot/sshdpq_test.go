@@ -33,6 +33,8 @@ func TestSSHDTakesThePostQuantumHybrid(t *testing.T) {
 	w.boot(x.ctx, t, x.overlay("top.qcow2", x.frozen, "qcow2"), []string{x.frozen, x.raw})
 
 	w.sh(t, "test -s /etc/ssh/ssh_host_mldsa44_ed25519_key.pub && test -s /etc/ssh/ssh_host_ed25519_key.pub")
+	// The login over vsock can come before systemd-ssh-generator's unix socket listens.
+	w.sh(t, "systemctl start sshd-unix-local.socket && test -S /run/ssh-unix-local/socket")
 	dir := w.sh(t, "mktemp -d")
 	ssh := "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null " +
 		"-o 'ProxyCommand=socat - UNIX-CONNECT:/run/ssh-unix-local/socket' "
