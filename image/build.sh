@@ -262,6 +262,14 @@ in_image /etc/systemd/system/systemd-logind-varlink.socket.d/10-seats.conf || {
         grep -qx 'KexAlgorithms mlkem768x25519-sha256' || {
     echo "ERROR: sshd does not offer mlkem768x25519-sha256 alone" >&2
     exit 1; }
+"$bin/debugfs" -R "cat /etc/ssh/sshd_config.d/10-spin-signatures.conf" /work/base.raw 2>/dev/null |
+        grep -qx 'HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-ed25519' || {
+    echo "ERROR: sshd does not offer the ssh-mldsa44-ed25519 host key (#908)" >&2
+    exit 1; }
+"$bin/debugfs" -R "cat /usr/lib/systemd/system/spin-machine-sshd-keygen.service" /work/base.raw 2>/dev/null |
+        grep -qF 'ssh-keygen -q -t mldsa44-ed25519' || {
+    echo "ERROR: spin-machine-sshd-keygen.service makes no ssh-mldsa44-ed25519 host key (#908)" >&2
+    exit 1; }
 sshd_version=$(awk '$1 == "openssh-server" { v = $2; sub(/^[0-9]+:/, "", v); print v }' "$SHARE/packages.txt")
 sshd_says="OpenSSH_${sshd_version%%-*} Ubuntu-${sshd_version#*-}"
 "$bin/debugfs" -R "dump -p /usr/lib/openssh/sshd-auth /work/sshd-auth" /work/base.raw 2>/dev/null

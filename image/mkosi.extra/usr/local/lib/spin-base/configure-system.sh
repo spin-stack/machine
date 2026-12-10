@@ -25,6 +25,12 @@ cat <<'EOF' > /etc/ssh/sshd_config.d/10-spin-kex.conf
 KexAlgorithms mlkem768x25519-sha256
 EOF
 
+cat <<'EOF' > /etc/ssh/sshd_config.d/10-spin-signatures.conf
+HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-ed25519
+PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519
+CASignatureAlgorithms ssh-mldsa44-ed25519,ssh-ed25519,ecdsa-sha2-nistp256
+EOF
+
 grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config || {
     echo "ERROR: sshd_config does not include sshd_config.d; the user CA would be ignored" >&2
     exit 1
