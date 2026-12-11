@@ -77,16 +77,11 @@ jobs:
 
       # The pinned upstream source, kept between runs: a day's download from git.kernel.org or
       # launchpad.net that hung failed the run (48644673454, 48379759976), and the bytes only
-      # change when the part's versions.yaml entry does. patched tree checks a kept file against
-      # its pin and fetches it again when it differs.
+      # change when the part's versions.yaml entry does (patched key). patched tree checks a kept
+      # file against its pin and fetches it again when it differs.
       - name: The pinned source's cache key
         id: source
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          entry=$(awk -v p="$PART" '/^- name: /{on=($3==p || $3==p"-source")} on' versions.yaml)
-          if [ -z "$entry" ]; then echo "no versions.yaml entry for $PART" >&2; exit 1; fi
-          echo "key=patched-download-$PART-$(printf '%s' "$entry" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        run: spin-machine-dev patched key ${{ matrix.part }}
 
       - name: Restore the pinned source
         id: restore

@@ -13,6 +13,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -76,6 +79,23 @@ func Find(name string) (Part, error) {
 		}
 	}
 	return Part{}, fmt.Errorf("no part %q with patches: one of %s", name, strings.Join(Names(), ", "))
+}
+
+// DownloadKey names what Tree keeps in dir/download for p: the part and a digest of what its
+// versions.yaml entry says the bytes are (source, version, pin, pins, archive), so it moves when
+// they can and not when the entry's note does. codeql.yml caches the downloads under it, since a
+// day's fetch from git.kernel.org or launchpad.net that hung failed the run (48644673454).
+func DownloadKey(pins *versions.Versions, p Part) (string, error) {
+	e, err := pins.Get(p.Pin)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", p.Name, err)
+	}
+	b, err := json.Marshal([]any{e.Source, e.Version, e.Pin, e.Pins, e.Archive})
+	if err != nil { // mutate-exempt: strings and a map of strings always marshal
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return "patched-download-" + p.Name + "-" + hex.EncodeToString(sum[:8]), nil
 }
 
 // Tree makes p's patched tree in dir: dir/src the tree, dir/upstream the touched files before
