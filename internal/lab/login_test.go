@@ -4,7 +4,6 @@ package lab
 
 import (
 	"bytes"
-	"crypto"
 	"errors"
 	"net"
 	"os"
@@ -14,61 +13,53 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A login offers the composite user key to an sshd that shows a composite host key, as one from #947
-// on does, and the Ed25519 key to one that has only Ed25519, as one from before does, and so never
-// spends a turn on a key the sshd refuses.
-func TestALoginOffersTheUserKeyOfTheHostKeysKind(t *testing.T) {
+// A login reaches an sshd whose host key is the composite with the composite user key, and offers
+// no other.
+func TestALoginIsTheCompositeAlone(t *testing.T) {
 	k, err := NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]struct {
-		hostKeys []func() (crypto.PrivateKey, error)
-		want     xssh.Signer
-	}{
-		"an image from spin-stack/spin#2318 on": {[]func() (crypto.PrivateKey, error){compositeKey}, k.composite},
-		"an image from #947 on":                 {[]func() (crypto.PrivateKey, error){ed25519Key, compositeKey}, k.composite},
-		"an image from before #947":             {[]func() (crypto.PrivateKey, error){ed25519Key}, k.classic},
-	} {
-		var offered []string
-		conf := &xssh.ServerConfig{
-			Config: xssh.Config{KeyExchanges: []string{xssh.KeyExchangeMLKEM768X25519}},
-			PublicKeyCallback: func(_ xssh.ConnMetadata, key xssh.PublicKey) (*xssh.Permissions, error) {
-				offered = append(offered, key.Type())
-				if !bytes.Equal(key.Marshal(), c.want.PublicKey().Marshal()) {
-					return nil, errors.New("not the key this sshd takes")
-				}
-				return nil, nil
-			},
-		}
-		for _, gen := range c.hostKeys {
-			host, err := newSigner(gen)
-			if err != nil {
-				t.Fatal(err)
+	var offered []string
+	conf := &xssh.ServerConfig{
+		Config: xssh.Config{KeyExchanges: []string{xssh.KeyExchangeMLKEM768X25519}},
+		PublicKeyCallback: func(_ xssh.ConnMetadata, key xssh.PublicKey) (*xssh.Permissions, error) {
+			offered = append(offered, key.Type())
+			if !bytes.Equal(key.Marshal(), k.Signer.PublicKey().Marshal()) {
+				return nil, errors.New("not the key in authorized_keys")
 			}
-			conf.AddHostKey(host)
-		}
-		client, server := socketPair(t)
-		served := make(chan error, 1)
-		go func() {
-			conn, _, _, err := xssh.NewServerConn(server, conf)
-			if err == nil {
-				_ = conn.Close()
-			}
-			served <- err
-		}()
-		conn, _, _, err := xssh.NewClientConn(client, "vsock", k.config(xssh.KeyExchangeMLKEM768X25519))
+			return nil, nil
+		},
+	}
+	host, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := xssh.NewSignerFromKey(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf.AddHostKey(hostSigner)
+	client, server := socketPair(t)
+	served := make(chan error, 1)
+	go func() {
+		conn, _, _, err := xssh.NewServerConn(server, conf)
 		if err == nil {
 			_ = conn.Close()
 		}
-		if err := errors.Join(err, <-served); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-		for _, o := range offered {
-			if o != c.want.PublicKey().Type() {
-				t.Errorf("%s: the login offered %v, want only %s", name, offered, c.want.PublicKey().Type())
-				break
-			}
+		served <- err
+	}()
+	conn, _, _, err := xssh.NewClientConn(client, "vsock", k.config(xssh.KeyExchangeMLKEM768X25519))
+	if err == nil {
+		_ = conn.Close()
+	}
+	if err := errors.Join(err, <-served); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range offered {
+		if o != xssh.KeyAlgoMLDSA44Ed25519 {
+			t.Errorf("the login offered %v, want only %s", offered, xssh.KeyAlgoMLDSA44Ed25519)
+			break
 		}
 	}
 }
