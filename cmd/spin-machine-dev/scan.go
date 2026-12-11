@@ -83,7 +83,7 @@ func osvScan(ctx context.Context, w workspace, tag, findings string) (int, error
 		return 0, fmt.Errorf("making a place for the SBOM: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	sbom, err := release.Signed(ctx, w.pins, tag, dir, release.Name(tag)+".cdx.json")
+	sbom, err := release.Signed(ctx, releasePolicy(), tag, dir, release.Name(tag)+".cdx.json")
 	if err != nil {
 		return 0, err
 	}
@@ -187,7 +187,7 @@ release.`,
 				if err != nil {
 					return couldNot(err)
 				}
-				if version, sources, err = release.Kernel(c.Context(), w.pins, tag, filepath.Join(dir, "release")); err != nil {
+				if version, sources, err = release.Kernel(c.Context(), releasePolicy(), tag, filepath.Join(dir, "release")); err != nil {
 					return couldNot(err)
 				}
 			}
@@ -280,7 +280,7 @@ the run's summary. Needs git and the network; gh for a release.`,
 				if err != nil {
 					return couldNot(err)
 				}
-				if version, sources, err = release.QEMU(c.Context(), w.pins, tag, filepath.Join(dir, "release")); err != nil {
+				if version, sources, err = release.QEMU(c.Context(), releasePolicy(), tag, filepath.Join(dir, "release")); err != nil {
 					return couldNot(err)
 				}
 			}

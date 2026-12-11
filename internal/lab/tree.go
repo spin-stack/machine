@@ -26,6 +26,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spin-stack/go-tools/sigcheck"
+
+	"github.com/spin-stack/machine/internal/release"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -237,6 +240,18 @@ type Sources struct {
 	Cache  string
 	GitHub *GitHub
 	Log    io.Writer
+	// Check is what a release's files are held to when they are fetched: release.Policy when nil.
+	Check sigcheck.Checker
+}
+
+// policy is what a release's files fetched for the tree are held to.
+//
+// mutate-lane: TestTheLabTalksToGitHub
+func (s Sources) policy() sigcheck.Checker {
+	if s.Check != nil {
+		return s.Check
+	}
+	return release.Policy()
 }
 
 // MakeTree lays the tree spec asks for out under dir and returns it opened: the From tree linked

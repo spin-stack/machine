@@ -582,6 +582,9 @@ var sigstore = func() (signer, error) {
 // signedBy is what every bundle release sign makes is held to: workflow at ref.
 var signedBy = release.SignedBy
 
+// releasePolicy is what a published release's files are held to when a verb fetches them.
+var releasePolicy = release.Policy
+
 // signRelease signs and attests every published file of dir, its provenance predicate, checking each
 // bundle as it goes.
 func signRelease(ctx context.Context, dir string, predicate []byte, workflow, ref string) error {

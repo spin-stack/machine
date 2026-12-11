@@ -68,14 +68,10 @@ func (s Sources) Release(tag string) (string, error) {
 	if err := os.RemoveAll(cache); err != nil {
 		return "", fmt.Errorf("clearing %s: %w", cache, err)
 	}
-	pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
-	if err != nil {
-		return "", fmt.Errorf("reading the pins release %s is verified with: %w", tag, err)
-	}
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return "", fmt.Errorf("making %s: %w", cache, err)
 	}
-	return release.Fetch(context.Background(), pins, tag, cache)
+	return release.Fetch(context.Background(), s.policy(), tag, cache)
 }
 
 // operator unpacks release tag's operator half, its second tarball, over the release at dir, the
@@ -95,11 +91,7 @@ func (s Sources) operator(tag, dir string) error {
 	if !slices.Contains(published, release.OperatorTarball(tag)) {
 		return nil
 	}
-	pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
-	if err != nil {
-		return fmt.Errorf("reading the pins release %s's operator half is verified with: %w", tag, err)
-	}
-	_, err = release.FetchOperator(context.Background(), pins, tag, filepath.Join(s.Cache, "releases", tag))
+	_, err = release.FetchOperator(context.Background(), s.policy(), tag, filepath.Join(s.Cache, "releases", tag))
 	return err
 }
 
@@ -167,17 +159,13 @@ func (s Sources) traceable(tag string) (string, error) {
 	if i < 0 {
 		return "", fmt.Errorf("release %s publishes no traceable kernel, neither %s nor %s (published beside releases from #536 on)", tag, names[0], names[1])
 	}
-	pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
-	if err != nil {
-		return "", fmt.Errorf("reading the pins release %s's traceable kernel is verified with: %w", tag, err)
-	}
 	if err := os.RemoveAll(dir + ".part"); err != nil {
 		return "", fmt.Errorf("clearing %s.part: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir+".part", 0o755); err != nil {
 		return "", fmt.Errorf("making %s.part: %w", dir, err)
 	}
-	if _, err := release.Signed(context.Background(), pins, tag, dir+".part", names[i]); err != nil {
+	if _, err := release.Signed(context.Background(), s.policy(), tag, dir+".part", names[i]); err != nil {
 		return "", fmt.Errorf("release %s's traceable kernel: %w", tag, err)
 	}
 	if err := os.Rename(dir+".part", dir); err != nil {
