@@ -839,10 +839,11 @@ func TestSignChecksEveryBundleAndThatNothingIsLeftUnattested(t *testing.T) {
 		t.Fatalf("exit %d: %s", status, stderr)
 	}
 	got := read(t, calls)
+	config := "--signing-config " + filepath.Join(dir, "_output/signing_config.json")
 	for _, want := range []string{
-		"cosign sign-blob --yes --bundle " + filepath.Join(rel, "machine.env.sigstore.json"),
+		"cosign sign-blob --yes " + config + " --bundle " + filepath.Join(rel, "machine.env.sigstore.json"),
 		"cosign verify-blob --bundle " + filepath.Join(rel, "r.tar.gz.sigstore.json") + " --certificate-identity me --certificate-oidc-issuer " + release.OIDCIssuer,
-		"cosign attest-blob --yes --type cyclonedx --predicate " + filepath.Join(rel, "r.cdx.json"),
+		"cosign attest-blob --yes " + config + " --type cyclonedx --predicate " + filepath.Join(rel, "r.cdx.json"),
 		"cosign verify-blob-attestation --type slsaprovenance1",
 		"--digestAlg sha256 --certificate-identity me",
 	} {
@@ -850,7 +851,7 @@ func TestSignChecksEveryBundleAndThatNothingIsLeftUnattested(t *testing.T) {
 			t.Errorf("cosign was not asked %q:\n%s", want, got)
 		}
 	}
-	if strings.Count(got, "cosign sign-blob") != 5 || strings.Count(got, "cosign attest-blob --yes --type slsaprovenance1") != 5 {
+	if strings.Count(got, "cosign sign-blob") != 5 || strings.Count(got, "cosign attest-blob --yes "+config+" --type slsaprovenance1") != 5 {
 		t.Errorf("not every file was signed and attested:\n%s", got)
 	}
 	bundles, _ := filepath.Glob(filepath.Join(rel, "*.sigstore.json"))
@@ -867,7 +868,7 @@ func TestSignChecksEveryBundleAndThatNothingIsLeftUnattested(t *testing.T) {
 			t.Errorf("a %s that failed exited %d", step, status)
 		}
 	}
-	fakes(t, map[string]string{"cosign": `[ "$1 $2 $3 $4" = "attest-blob --yes --type cyclonedx" ] && exit 1; while [ $# -gt 0 ]; do [ "$1" = --bundle ] && : > "$2"; shift; done`})
+	fakes(t, map[string]string{"cosign": `[ "$1" = attest-blob ] && case "$*" in *"--type cyclonedx"*) exit 1;; esac; while [ $# -gt 0 ]; do [ "$1" = --bundle ] && : > "$2"; shift; done`})
 	if _, _, status := verb(t, "release", "sign", "--identity", "me"); status != 1 {
 		t.Errorf("an SBOM attestation that failed exited %d", status)
 	}
