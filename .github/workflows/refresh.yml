@@ -61,7 +61,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: Commit as the app
         env:
@@ -118,7 +118,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: Commit as the app
         env:
@@ -177,7 +177,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

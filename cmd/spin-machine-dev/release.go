@@ -5,9 +5,10 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"crypto/sha512"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spin-stack/go-tools/attestgate"
 	"github.com/spin-stack/go-tools/provenance"
+	"github.com/spin-stack/go-tools/sigcheck"
+	"github.com/spin-stack/go-tools/sign"
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/modsign"
@@ -430,54 +433,74 @@ func releaseSignCmd() *cobra.Command {
 		Use:    "sign --identity <workflow@ref>",
 		Short:  "Sign and attest every file of _output/release, and check each bundle against the identity",
 		Hidden: true,
-		Long: `Sign and attest, with cosign, every file of _output/release as --identity - the workflow at its
-ref - and check each bundle against it: a bundle nothing verifies is a step that can quietly stop
-working. Each file gets a signature and the provenance; the tarball also its SBOM. Then nothing in
-the directory may lack an attestation (attestgate). Needs cosign and an OIDC token.
-
-An attestation is checked by the file's digest, not the file: verify-blob-attestation reads a blob
-whole and refuses one over 128 MiB, and the tarball is over 300 MB (v20261013.01 failed there).`,
+		Long: `Sign and attest, with go-tools' sign, every file of _output/release as --identity - the workflow
+at its ref - and check each bundle against it with go-tools' sigcheck: a bundle nothing verifies is
+a step that can quietly stop working. Each file gets a signature and the provenance; the tarball
+also its SBOM. Every key is ECDSA P-384 and every attestation's subject the file's SHA-384. Then
+nothing in the directory may lack an attestation (attestgate). Needs a GitHub Actions job with
+id-token: write.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			w, err := open()
 			if err != nil {
 				return err
 			}
-			if identity == "" {
-				return couldNot(errors.New("--identity names the workflow every bundle is checked against"))
+			workflow, ref, ok := strings.Cut(identity, "@")
+			if !ok || workflow == "" || ref == "" {
+				return couldNot(fmt.Errorf("--identity %q names no workflow at its ref (workflow@ref): every bundle is checked against it", identity))
 			}
-			return sign(c.Context(), c, filepath.Join(w.out, "release"), filepath.Join(w.out, "provenance.json"), identity)
+			return signRelease(c.Context(), filepath.Join(w.out, "release"), filepath.Join(w.out, "provenance.json"), workflow, ref)
 		},
 	}
 	c.Flags().StringVar(&identity, "identity", "", "the certificate identity: the workflow at its ref")
 	return c
 }
 
-// signingConfig is Sigstore's signing_config_rekor_v2.v0.2.json from its TUF repository, byte for
-// byte: Rekor v2 (log2025-1) first, v1 the fallback cosign takes once the v2 shard's validFor ends,
-// and the timestamp authority whose time a v2 entry carries in place of the log's.
-//
-//go:embed signing_config.json
-var signingConfig []byte
+// signer makes a release's bundles, each beside its file: what go-tools' sign.Sigstore does.
+type signer interface {
+	File(ctx context.Context, path string) (string, error)
+	AttestFile(ctx context.Context, path string, p sign.Predicate, predicate []byte) (string, error)
+}
 
-// sign signs and attests every published file of dir, checking each bundle as it goes.
-func sign(ctx context.Context, c *cobra.Command, dir, predicate, identity string) error {
-	config := filepath.Join(filepath.Dir(predicate), "signing_config.json")
-	if err := os.WriteFile(config, signingConfig, 0o644); err != nil {
+// sigstore is Sigstore's public instance, signing as the GitHub Actions job this runs in.
+var sigstore = func() (signer, error) {
+	token, err := sign.GitHub(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return sign.PublicGood(token)
+}
+
+// signedBy is what every bundle is held to: workflow at ref, under go-tools' pinned trust root.
+var signedBy = func(workflow, ref string) (sigcheck.Checker, error) { return sigcheck.Workflows(ref, workflow) }
+
+// signRelease signs and attests every published file of dir, checking each bundle as it goes.
+func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string) error {
+	policy, err := signedBy(workflow, ref)
+	if err != nil {
 		return couldNot(err)
 	}
-	cosign := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, "cosign", args...)
-		cmd.Stdout, cmd.Stderr = nil, c.ErrOrStderr()
-		return status(cmd.Run(), "cosign "+args[0])
+	predicate, err := os.ReadFile(provenanceFile) //nolint:gosec // written by release provenance
+	if err != nil {
+		return couldNot(fmt.Errorf("reading the provenance: %w", err))
 	}
-	attested := func(kind, bundle, file string) error {
-		sum, err := build.FileSHA256(file)
+	s, err := sigstore()
+	if err != nil {
+		return couldNot(err)
+	}
+	// checked holds the bundle a step made to the identity, over the SHA-384 of the file it is of.
+	checked := func(step, bundle string, err error, sum [sha512.Size384]byte) error {
+		if err != nil {
+			return exitError{code: 1, err: fmt.Errorf("%s: %w", step, err)}
+		}
+		raw, err := os.ReadFile(bundle) //nolint:gosec // the bundle sign just wrote
 		if err != nil {
 			return couldNot(err)
 		}
-		return cosign("verify-blob-attestation", "--type", kind, "--bundle", bundle, "--digest", sum, "--digestAlg", "sha256",
-			"--certificate-identity", identity, "--certificate-oidc-issuer", release.OIDCIssuer)
+		if err := policy.Check(raw, sum); err != nil {
+			return exitError{code: 1, err: fmt.Errorf("%s: %s: %w", step, filepath.Base(bundle), err)}
+		}
+		return nil
 	}
 	var files []string
 	for _, g := range []string{"*.tar.gz", "*.tar.gz.sha256", "machine.env", "*.cdx.json", release.TraceableVmlinux("*")} {
@@ -485,28 +508,32 @@ func sign(ctx context.Context, c *cobra.Command, dir, predicate, identity string
 		files = append(files, found...)
 	}
 	for _, f := range files {
-		steps := [][]string{
-			{"sign-blob", "--yes", "--signing-config", config, "--bundle", f + ".sigstore.json", f},
-			{"attest-blob", "--yes", "--signing-config", config, "--type", "slsaprovenance1", "--predicate", predicate, "--bundle", f + ".provenance.sigstore.json", f},
-			{"verify-blob", "--bundle", f + ".sigstore.json", "--certificate-identity", identity, "--certificate-oidc-issuer", release.OIDCIssuer, f},
+		sum, err := fileSHA384(f)
+		if err != nil {
+			return couldNot(err)
 		}
-		for _, s := range steps {
-			if err := cosign(s...); err != nil {
-				return err
-			}
+		bundle, err := s.File(ctx, f)
+		if err := checked("sign blob", bundle, err, sum); err != nil {
+			return err
 		}
-		if err := attested("slsaprovenance1", f+".provenance.sigstore.json", f); err != nil {
+		bundle, err = s.AttestFile(ctx, f, sign.Provenance, predicate)
+		if err := checked("sign attest -type slsaprovenance1", bundle, err, sum); err != nil {
 			return err
 		}
 	}
 	// The tarball's SBOM, attested over it: what it is made of, by the workflow that built it.
 	tarballs, _ := filepath.Glob(filepath.Join(dir, "*.tar.gz"))
 	for _, f := range tarballs {
-		if err := cosign("attest-blob", "--yes", "--signing-config", config, "--type", "cyclonedx", "--predicate", strings.TrimSuffix(f, ".tar.gz")+".cdx.json",
-			"--bundle", f+".cdx.sigstore.json", f); err != nil {
-			return err
+		bom, err := os.ReadFile(strings.TrimSuffix(f, ".tar.gz") + ".cdx.json") //nolint:gosec // the SBOM pack wrote beside its tarball
+		if err != nil {
+			return couldNot(err)
 		}
-		if err := attested("cyclonedx", f+".cdx.sigstore.json", f); err != nil {
+		sum, err := fileSHA384(f)
+		if err != nil {
+			return couldNot(err)
+		}
+		bundle, err := s.AttestFile(ctx, f, sign.SBOM, bom)
+		if err := checked("sign attest -type cyclonedx", bundle, err, sum); err != nil {
 			return err
 		}
 	}
@@ -523,6 +550,21 @@ func sign(ctx context.Context, c *cobra.Command, dir, predicate, identity string
 		}
 	}
 	return nil
+}
+
+// fileSHA384 is the SHA-384 of the file at path: the digest a P-384 signature is made over and an
+// attestation's subject names.
+func fileSHA384(path string) ([sha512.Size384]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // a file of the release
+	if err != nil {
+		return [sha512.Size384]byte{}, err
+	}
+	defer func() { _ = f.Close() }() // read only
+	h := sha512.New384()
+	if _, err := io.Copy(h, f); err != nil {
+		return [sha512.Size384]byte{}, fmt.Errorf("reading %s: %w", path, err)
+	}
+	return [sha512.Size384]byte(h.Sum(nil)), nil
 }
 
 func releaseTagCmd() *cobra.Command {

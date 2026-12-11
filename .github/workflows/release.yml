@@ -25,8 +25,8 @@ on:
 
 permissions:
   contents: write
-  # Keyless signing: cosign asks Sigstore for a short-lived certificate bound to this workflow at
-  # this ref, which is what a machine that takes the release holds its files to.
+  # Keyless signing: go-tools' sign asks Sigstore for a short-lived P-384 certificate bound to this
+  # workflow at this ref, which is what a machine that takes the release holds its files to.
   id-token: write
   # The BuildKit cache main's lanes write (internal/build.CacheRegistry), read here and by compat,
   # which a called workflow can be granted no more than its caller holds.
@@ -77,7 +77,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
@@ -186,7 +186,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: spin-machine-dev
         run: task bin
@@ -226,7 +226,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: spin-machine-dev
         run: task bin
@@ -236,18 +236,6 @@ jobs:
         with:
           name: release-${{ needs.release.outputs.version }}
           path: _output/release
-
-      # The cosign versions.yaml pins, which internal/release's checks build with go run: the
-      # installer's own default moves with its pin, and this keeps one version for both.
-      - name: Cosign's version
-        id: cosign
-        run: task pin NAME=cosign
-
-      # v4 is the one that installs cosign v3. Dependabot moves this pin like every other `uses:`.
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: ${{ steps.cosign.outputs.version }}
 
       # Who built each file and from what - this workflow at this commit, every pin in
       # versions.yaml - as SLSA provenance, beside the signature that says who made it. The
@@ -312,7 +300,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: spin-machine-dev
         run: task bin
@@ -331,15 +319,6 @@ jobs:
       # traceable job builds it on every change that reaches the kernel and main writes it.
       - name: Build the traceable kernel
         run: spin-machine-dev release traceable-kernel --version "$VERSION" --cache-registry --cache-export=false
-
-      - name: Cosign's version
-        id: cosign
-        run: task pin NAME=cosign
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: ${{ steps.cosign.outputs.version }}
 
       - name: Write the provenance
         run: spin-machine-dev release provenance --version "$VERSION"
@@ -405,7 +384,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: spin-machine-dev
         run: task bin
@@ -468,7 +447,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: Where the time went
         env:
@@ -506,7 +485,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       # A wake that fails is a hint lost, not a release lost: it never fails the run.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

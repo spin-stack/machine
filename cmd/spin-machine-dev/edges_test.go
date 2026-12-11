@@ -11,6 +11,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -220,17 +221,20 @@ func TestProvenanceIsWrittenForARun(t *testing.T) {
 func TestOneFileUnattestedIsRefused(t *testing.T) {
 	dir := checkout(t)
 	rel := filepath.Join(dir, "_output/release")
-	for _, f := range []string{"r.tar.gz", "r.tar.gz.sha256", "machine.env", "r.cdx.json"} {
+	// notes.txt is no file the release signs, and would leave with the rest (release upload).
+	for _, f := range []string{"r.tar.gz", "r.tar.gz.sha256", "machine.env", "r.cdx.json", "notes.txt"} {
 		put(t, filepath.Join(rel, f), f, 0o644)
 	}
-	// Every bundle but machine.env's provenance.
-	fakes(t, map[string]string{"cosign": `while [ $# -gt 0 ]; do [ "$1" = --bundle ] && case "$2" in *machine.env.provenance*) ;; *) : > "$2";; esac; shift; done`})
-	if _, stderr, status := verb(t, "release", "sign", "--identity", "me"); status != 1 || !strings.Contains(stderr, "not attested: machine.env") {
-		t.Errorf("one bundle missing: exit %d, %q", status, stderr)
+	put(t, filepath.Join(dir, "_output/provenance.json"), "{}", 0o644)
+	signing(t, &fakeSigstore{}, &fakeChecker{})
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "not attested: notes.txt.provenance.sigstore.json") {
+		t.Errorf("a file nothing signed: exit %d, %q", status, stderr)
 	}
-	fakes(t, map[string]string{"cosign": "exit 1"})
-	if _, stderr, _ := verb(t, "release", "sign", "--identity", "me"); !strings.Contains(stderr, "cosign sign-blob: ") {
-		t.Errorf("a failed signature does not say which step: %q", stderr)
+	was := sigstore
+	sigstore = func() (signer, error) { return nil, errors.New("sign: no identity token to sign with") }
+	defer func() { sigstore = was }()
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "no identity token") {
+		t.Errorf("a job that cannot sign: exit %d, %q", status, stderr)
 	}
 }
 

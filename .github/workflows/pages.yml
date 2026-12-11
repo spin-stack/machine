@@ -49,7 +49,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: spin-machine-dev
         run: task bin

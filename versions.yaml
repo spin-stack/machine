@@ -553,8 +553,6 @@
   track: github-release https://github.com/sigstore/cosign
   note: >-
     internal/release's Fetch and Signed check every published file this repository fetches
-    with it, built by go run (boot:here on the KVM runner, which has no envsubst for
-    sigstore/cosign-installer to run; lab; osv and cves). The workflows that sign install cosign
-    with that action at this version (task pin NAME=cosign hands it cosign-release), so the
-    action's pin, which Dependabot moves, moves the action and not cosign. A bump is checked with
-    task boot:here.
+    with it, built by go run (boot:here on the KVM runner; lab; osv and cves). Nothing signs with
+    it: go-tools' sign makes the P-384 signatures now (spin-stack/spin#2318), and cosign verifies
+    those and the P-256 ones of the releases before them. A bump is checked with task boot:here.

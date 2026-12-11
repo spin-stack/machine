@@ -88,7 +88,9 @@ only after it passes. Either way, it tags the commit once its files are signed, 
 Each file the release offers carries two Sigstore bundles beside it. The files are each tarball, its
 `.sha256` and the SBOM beside it, and `machine.env`. The bundles are `<file>.sigstore.json`, the signature of the workflow
 that built the file, and `<file>.provenance.sigstore.json`, its SLSA provenance (go-tools'
-`provenance`: this workflow at its commit, and every pin in `versions.yaml`). [Verify a release file](#verify-a-release-file) says how to check them.
+`provenance`: this workflow at its commit, and every pin in `versions.yaml`). go-tools' `sign` makes
+both, keyless, with an ECDSA P-384 key, and the attestation's subject is the file's SHA-384.
+[Verify a release file](#verify-a-release-file) says how to check them.
 
 One more file is published beside the release and is no part of it:
 `spin-machine-VERSION-linux-x86_64.lab-only-traceable.bzImage`, with its two bundles. It is the
@@ -104,7 +106,7 @@ build's `/lib/apk/db/installed`, extracted to `_output/sbom/`), the image's `pac
 the tarball at `usr/share/spin-stack/sbom/machine.cdx.json`, beside it as
 `spin-machine-VERSION-linux-x86_64.cdx.json`, and attested over the tarball as
 `spin-machine-VERSION-linux-x86_64.tar.gz.cdx.sigstore.json` (`cosign verify-blob-attestation --type
-cyclonedx`, with the identity in "Verify a release file"). The operator tarball's is
+cyclonedx`, with the identity and digest in "Verify a release file"). The operator tarball's is
 `usr/share/spin-stack/sbom/shirudo-operator.cdx.json` in it and
 `spin-machine-VERSION-linux-x86_64.shirudo-operator.cdx.json` beside it, attested the same way. QEMU, the kernel and qboot carry their
 patches as pedigree: each patch by its file name and its text, so the SBOM says the binary is
@@ -265,13 +267,17 @@ id=https://github.com/spin-stack/machine/.github/workflows/release.yml@refs/head
 cosign verify-blob --bundle f.sigstore.json --certificate-identity "$id" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com f
 cosign verify-blob-attestation --type slsaprovenance1 --bundle f.provenance.sigstore.json \
-  --digest "$(sha256sum f | cut -d' ' -f1)" --digestAlg sha256 \
+  --digest "$(sha384sum f | cut -d' ' -f1)" --digestAlg sha384 \
   --certificate-identity "$id" --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The second command checks the attestation by the file's digest. Given the file itself,
-`verify-blob-attestation` reads it whole and refuses one over 128 MiB
-(`COSIGN_MAX_ATTACHMENT_SIZE`), and the tarball is larger than that.
+The second command checks the attestation by the file's digest, its SHA-384: the one digest the
+subject of a go-tools attestation has. Given the file itself, `verify-blob-attestation` reads it
+whole and refuses one over 128 MiB (`COSIGN_MAX_ATTACHMENT_SIZE`), and the tarball is larger than
+that. go-tools' `sigcheck` checks both bundles in Go, and takes only a P-384 key.
+
+A release before the P-384 signatures (spin-stack/spin#2318) is signed with a P-256 key, and its
+attestation's subject is the file's SHA-256: check it with `sha256sum` and `--digestAlg sha256`.
 
 A release up to v20261120.04 was signed before the repository was renamed (2026-11-21), so its
 certificate names `spin-stack/spin-machine`: set `id` to that name to verify one.
