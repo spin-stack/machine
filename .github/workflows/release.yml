@@ -279,8 +279,8 @@ jobs:
             _output/release/*.sigstore.json
 
   # A release published before its signatures were P-384, signed again by this workflow on main:
-  # whatever fetches a release - compat's machine before, the lab, spin - holds its files to
-  # sigcheck, which takes nothing else. Its files are the ones it published, its provenance the one
+  # spin, and compat's machine before, the lab and the scans once they move to it, hold a release's
+  # files to sigcheck, which takes nothing else. Its files are the ones it published, its provenance the one
   # it was attested with, and its bundles are replaced; nothing is built, tagged or measured.
   resign:
     if: github.ref == 'refs/heads/main' && inputs.resign != ''

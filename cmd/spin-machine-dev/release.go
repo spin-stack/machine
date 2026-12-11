@@ -20,7 +20,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spin-stack/go-tools/attestgate"
 	"github.com/spin-stack/go-tools/provenance"
-	"github.com/spin-stack/go-tools/sigcheck"
 	"github.com/spin-stack/go-tools/sign"
 
 	"github.com/spin-stack/machine/internal/build"
@@ -450,7 +449,11 @@ id-token: write.`,
 			if err != nil {
 				return err
 			}
-			return signRelease(c.Context(), filepath.Join(w.out, "release"), filepath.Join(w.out, "provenance.json"), workflow, ref)
+			predicate, err := os.ReadFile(filepath.Join(w.out, "provenance.json"))
+			if err != nil {
+				return couldNot(fmt.Errorf("reading the provenance: %w", err))
+			}
+			return signRelease(c.Context(), filepath.Join(w.out, "release"), predicate, workflow, ref)
 		},
 	}
 	c.Flags().StringVar(&identity, "identity", "", "the certificate identity: the workflow at its ref")
@@ -526,18 +529,12 @@ func resign(ctx context.Context, w workspace, version, workflow, ref string) err
 	if _, err := gh(ctx, args...); err != nil {
 		return couldNot(err)
 	}
+	// Read, then written over by the tarball's new attestation, which has its name.
 	predicate, err := attestedPredicate(filepath.Join(dir, attested))
 	if err != nil {
 		return couldNot(err)
 	}
-	if err := os.Remove(filepath.Join(dir, attested)); err != nil {
-		return couldNot(err)
-	}
-	provenanceFile := filepath.Join(w.out, "provenance.json")
-	if err := os.WriteFile(provenanceFile, predicate, 0o644); err != nil { //nolint:gosec // published beside its files
-		return couldNot(err)
-	}
-	if err := signRelease(ctx, dir, provenanceFile, workflow, ref); err != nil {
+	if err := signRelease(ctx, dir, predicate, workflow, ref); err != nil {
 		return err
 	}
 	bundles, _ := filepath.Glob(filepath.Join(dir, "*"+attestgate.BundleSuffix))
@@ -582,22 +579,13 @@ var sigstore = func() (signer, error) {
 	return sign.PublicGood(token)
 }
 
-// signedBy is what every bundle is held to: workflow at ref, under go-tools' pinned trust root.
-var signedBy = func(workflow, ref string) (sigcheck.Checker, error) { return sigcheck.Workflows(ref, workflow) }
+// signedBy is what every bundle release sign makes is held to: workflow at ref.
+var signedBy = release.SignedBy
 
-// releasePolicy is what a published release's files are held to when a verb fetches them.
-var releasePolicy = release.Policy
-
-// signRelease signs and attests every published file of dir, checking each bundle as it goes.
-func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string) error {
-	policy, err := signedBy(workflow, ref)
-	if err != nil {
-		return couldNot(err)
-	}
-	predicate, err := os.ReadFile(provenanceFile) //nolint:gosec // written by release provenance
-	if err != nil {
-		return couldNot(fmt.Errorf("reading the provenance: %w", err))
-	}
+// signRelease signs and attests every published file of dir, its provenance predicate, checking each
+// bundle as it goes.
+func signRelease(ctx context.Context, dir string, predicate []byte, workflow, ref string) error {
+	policy := signedBy(workflow, ref)
 	s, err := sigstore()
 	if err != nil {
 		return couldNot(err)
