@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -944,6 +945,51 @@ func TestSignChecksEveryBundleAndThatNothingIsLeftUnattested(t *testing.T) {
 	_ = os.Remove(filepath.Join(dir, "_output/provenance.json"))
 	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "reading the provenance") {
 		t.Errorf("no provenance: exit %d, %q", status, stderr)
+	}
+}
+
+// Unstubbed, release sign is go-tools' sign as the job, held to sigcheck: outside a job with
+// id-token: write it refuses before anything is signed, and a job whose token cannot be had signs
+// nothing.
+func TestSignIsTheJobsOnSigstoresPublicInstance(t *testing.T) {
+	dir := checkout(t)
+	put(t, filepath.Join(dir, "_output/release/machine.env"), "machine.env", 0o644)
+	put(t, filepath.Join(dir, "_output/provenance.json"), "{}", 0o644)
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "id-token: write") {
+		t.Errorf("outside a job: exit %d, %q", status, stderr)
+	}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", closed.URL)
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "bearer")
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "sign blob: ") || !strings.Contains(stderr, "identity token") {
+		t.Errorf("no token to be had: exit %d, %q", status, stderr)
+	}
+	if bundles, _ := filepath.Glob(filepath.Join(dir, "_output/release/*.sigstore.json")); len(bundles) != 0 {
+		t.Errorf("bundles written with no signature: %q", bundles)
+	}
+}
+
+// A file that cannot be read, and a tarball with no SBOM beside it, are a release sign cannot finish.
+func TestSignNeedsEveryFileAndTheTarballsSBOM(t *testing.T) {
+	dir := checkout(t)
+	rel := filepath.Join(dir, "_output/release")
+	put(t, filepath.Join(dir, "_output/provenance.json"), "{}", 0o644)
+	if err := os.MkdirAll(filepath.Join(rel, "machine.env"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	signing(t, &fakeSigstore{}, &fakeChecker{})
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "machine.env") {
+		t.Errorf("a file that cannot be read: exit %d, %q", status, stderr)
+	}
+	if err := os.Remove(filepath.Join(rel, "machine.env")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(rel, "r.tar.gz"), "r.tar.gz", 0o644)
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "r.cdx.json") {
+		t.Errorf("a tarball with no SBOM: exit %d, %q", status, stderr)
 	}
 }
 

@@ -507,11 +507,13 @@ func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string)
 		found, _ := filepath.Glob(filepath.Join(dir, g))
 		files = append(files, found...)
 	}
+	sums := map[string][sha512.Size384]byte{}
 	for _, f := range files {
 		sum, err := fileSHA384(f)
 		if err != nil {
 			return couldNot(err)
 		}
+		sums[f] = sum
 		bundle, err := s.File(ctx, f)
 		if err := checked("sign blob", bundle, err, sum); err != nil {
 			return err
@@ -528,12 +530,8 @@ func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string)
 		if err != nil {
 			return couldNot(err)
 		}
-		sum, err := fileSHA384(f)
-		if err != nil {
-			return couldNot(err)
-		}
 		bundle, err := s.AttestFile(ctx, f, sign.SBOM, bom)
-		if err := checked("sign attest -type cyclonedx", bundle, err, sum); err != nil {
+		if err := checked("sign attest -type cyclonedx", bundle, err, sums[f]); err != nil {
 			return err
 		}
 	}
