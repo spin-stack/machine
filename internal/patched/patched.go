@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -90,11 +89,8 @@ func DownloadKey(pins *versions.Versions, p Part) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", p.Name, err)
 	}
-	b, err := json.Marshal([]any{e.Source, e.Version, e.Pin, e.Pins, e.Archive})
-	if err != nil { // mutate-exempt: strings and a map of strings always marshal
-		return "", err
-	}
-	sum := sha256.Sum256(b)
+	// fmt prints a map's keys sorted, so the same entry always says the same.
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q %v", e.Source, e.Version, e.Pin, e.Archive, e.Pins))
 	return "patched-download-" + p.Name + "-" + hex.EncodeToString(sum[:8]), nil
 }
 
