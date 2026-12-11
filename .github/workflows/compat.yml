@@ -95,7 +95,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
@@ -142,7 +142,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       # A builder that can read a cache Docker's own cannot.
       - name: A BuildKit that reads the lanes' cache
@@ -285,7 +285,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: A BuildKit that reads the lanes' cache
         run: task boot:buildkit
@@ -346,7 +346,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@f34d3ebccad9ad8578e9c9485a09bd9d292b8446 # v20261211.02
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: spin-machine-dev
         run: task bin

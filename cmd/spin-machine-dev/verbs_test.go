@@ -17,10 +17,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spin-stack/go-tools/sigcheck"
+	"github.com/spin-stack/go-tools/sign"
 	"github.com/spin-stack/go-tools/versions"
 
 	"github.com/spin-stack/machine/internal/build"
@@ -827,53 +830,120 @@ func TestProvenanceIsRefusedOutsideAWorkflow(t *testing.T) {
 	}
 }
 
+// fakeSigstore stands in for Sigstore: each bundle it is asked for holds the SHA-384 of the file it
+// is of and what was asked, so a check can say which file and which statement a bundle is.
+type fakeSigstore struct {
+	asked []string // "<step> <file>", in order
+	fail  string   // the step that fails: blob, slsaprovenance1 or cyclonedx
+}
+
+func (f *fakeSigstore) File(_ context.Context, path string) (string, error) {
+	return f.made("blob", path, path+".sigstore.json", nil)
+}
+
+func (f *fakeSigstore) AttestFile(_ context.Context, path string, p sign.Predicate, predicate []byte) (string, error) {
+	kind := map[sign.Predicate]string{sign.Provenance: "provenance", sign.SBOM: "cdx"}[p]
+	name := map[sign.Predicate]string{sign.Provenance: "slsaprovenance1", sign.SBOM: "cyclonedx"}[p]
+	return f.made(name, path, path+"."+kind+".sigstore.json", predicate)
+}
+
+func (f *fakeSigstore) made(step, path, bundle string, predicate []byte) (string, error) {
+	f.asked = append(f.asked, step+" "+filepath.Base(path))
+	if step == f.fail {
+		return "", errors.New("Fulcio refused")
+	}
+	body, err := os.ReadFile(path) //nolint:gosec // the test's own file
+	if err != nil {
+		return "", err
+	}
+	sum := sha512.Sum384(body)
+	return bundle, os.WriteFile(bundle, []byte(hex.EncodeToString(sum[:])+" "+step+" "+string(predicate)), 0o600)
+}
+
+// fakeChecker passes a bundle that holds the sum it is checked over, as sigcheck passes one over
+// the bytes signed, and records each.
+type fakeChecker struct {
+	identity string
+	checked  []string
+	refuse   bool
+}
+
+func (c *fakeChecker) Check(bundle []byte, sum [sha512.Size384]byte) error {
+	c.checked = append(c.checked, string(bundle))
+	if c.refuse || !strings.HasPrefix(string(bundle), hex.EncodeToString(sum[:])+" ") {
+		return errors.New("not what the workflow signed")
+	}
+	return nil
+}
+
+// signing is release sign with s in place of Sigstore and c of the policy.
+func signing(t *testing.T, s *fakeSigstore, c *fakeChecker) {
+	t.Helper()
+	was, wasBy := sigstore, signedBy
+	t.Cleanup(func() { sigstore, signedBy = was, wasBy })
+	sigstore = func() (signer, error) { return s, nil }
+	signedBy = func(workflow, ref string) (sigcheck.Checker, error) {
+		c.identity = workflow + "@" + ref
+		return c, nil
+	}
+}
+
+const releaseIdentity = "https://github.com/spin-stack/machine/.github/workflows/release.yml@refs/heads/main"
+
 func TestSignChecksEveryBundleAndThatNothingIsLeftUnattested(t *testing.T) {
 	dir := checkout(t)
 	rel := filepath.Join(dir, "_output/release")
-	for _, f := range []string{"r.tar.gz", "r.tar.gz.sha256", "machine.env", "r.cdx.json", release.TraceableVmlinux("v1")} {
+	files := []string{"r.tar.gz", "r.tar.gz.sha256", "machine.env", "r.cdx.json", release.TraceableVmlinux("v1")}
+	for _, f := range files {
 		put(t, filepath.Join(rel, f), f, 0o644)
 	}
-	// cosign writes each bundle it is asked for.
-	calls := fakes(t, map[string]string{"cosign": `while [ $# -gt 0 ]; do [ "$1" = --bundle ] && : > "$2"; shift; done`})
-	if _, stderr, status := verb(t, "release", "sign", "--identity", "me"); status != 0 {
+	put(t, filepath.Join(dir, "_output/provenance.json"), `{"buildDefinition":{}}`, 0o644)
+	s, c := &fakeSigstore{}, &fakeChecker{}
+	signing(t, s, c)
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 0 {
 		t.Fatalf("exit %d: %s", status, stderr)
 	}
-	got := read(t, calls)
-	config := "--signing-config " + filepath.Join(dir, "_output/signing_config.json")
-	for _, want := range []string{
-		"cosign sign-blob --yes " + config + " --bundle " + filepath.Join(rel, "machine.env.sigstore.json"),
-		"cosign verify-blob --bundle " + filepath.Join(rel, "r.tar.gz.sigstore.json") + " --certificate-identity me --certificate-oidc-issuer " + release.OIDCIssuer,
-		"cosign attest-blob --yes " + config + " --type cyclonedx --predicate " + filepath.Join(rel, "r.cdx.json"),
-		"cosign verify-blob-attestation --type slsaprovenance1",
-		"--digestAlg sha256 --certificate-identity me",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("cosign was not asked %q:\n%s", want, got)
+	if c.identity != releaseIdentity {
+		t.Errorf("bundles checked against %q", c.identity)
+	}
+	for _, f := range files {
+		for _, step := range []string{"blob", "slsaprovenance1"} {
+			if !slices.Contains(s.asked, step+" "+f) {
+				t.Errorf("%s was not asked of %s: %q", step, f, s.asked)
+			}
 		}
 	}
-	if strings.Count(got, "cosign sign-blob") != 5 || strings.Count(got, "cosign attest-blob --yes "+config+" --type slsaprovenance1") != 5 {
-		t.Errorf("not every file was signed and attested:\n%s", got)
+	if !slices.Contains(s.asked, "cyclonedx r.tar.gz") || len(s.asked) != 2*len(files)+1 {
+		t.Errorf("the tarball's SBOM, and nothing else, is attested besides: %q", s.asked)
 	}
-	bundles, _ := filepath.Glob(filepath.Join(rel, "*.sigstore.json"))
-	for _, b := range bundles {
-		_ = os.Remove(b)
+	if len(c.checked) != len(s.asked) {
+		t.Errorf("%d bundles made and %d checked", len(s.asked), len(c.checked))
 	}
-	fakes(t, map[string]string{"cosign": ""})
-	if _, stderr, status := verb(t, "release", "sign", "--identity", "me"); status != 1 || !strings.Contains(stderr, "not attested") {
-		t.Errorf("bundles never written: exit %d, %q", status, stderr)
+	if got := read(t, filepath.Join(rel, "r.tar.gz.cdx.sigstore.json")); !strings.HasSuffix(got, " cyclonedx r.cdx.json") {
+		t.Errorf("the SBOM attested is not the tarball's: %q", got)
 	}
-	for _, step := range []string{"sign-blob", "attest-blob", "verify-blob", "verify-blob-attestation"} {
-		fakes(t, map[string]string{"cosign": `[ "$1" = ` + step + ` ] && exit 1; while [ $# -gt 0 ]; do [ "$1" = --bundle ] && : > "$2"; shift; done`})
-		if _, _, status := verb(t, "release", "sign", "--identity", "me"); status != 1 {
-			t.Errorf("a %s that failed exited %d", step, status)
+	if got := read(t, filepath.Join(rel, "machine.env.provenance.sigstore.json")); !strings.HasSuffix(got, ` slsaprovenance1 {"buildDefinition":{}}`) {
+		t.Errorf("the provenance attested is not release provenance's: %q", got)
+	}
+
+	for _, step := range []string{"blob", "slsaprovenance1", "cyclonedx"} {
+		signing(t, &fakeSigstore{fail: step}, &fakeChecker{})
+		if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "Fulcio refused") {
+			t.Errorf("a %s that failed: exit %d, %q", step, status, stderr)
 		}
 	}
-	fakes(t, map[string]string{"cosign": `[ "$1" = attest-blob ] && case "$*" in *"--type cyclonedx"*) exit 1;; esac; while [ $# -gt 0 ]; do [ "$1" = --bundle ] && : > "$2"; shift; done`})
-	if _, _, status := verb(t, "release", "sign", "--identity", "me"); status != 1 {
-		t.Errorf("an SBOM attestation that failed exited %d", status)
+	signing(t, &fakeSigstore{}, &fakeChecker{refuse: true})
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "sign blob: ") {
+		t.Errorf("a bundle the identity does not pass: exit %d, %q", status, stderr)
 	}
-	if _, _, status := verb(t, "release", "sign"); status != 2 {
-		t.Errorf("no identity exited %d", status)
+	for _, identity := range []string{"", "me", "@refs/heads/main", releaseIdentity[:strings.Index(releaseIdentity, "@")+1]} {
+		if _, _, status := verb(t, "release", "sign", "--identity", identity); status != 2 {
+			t.Errorf("identity %q exited %d", identity, status)
+		}
+	}
+	_ = os.Remove(filepath.Join(dir, "_output/provenance.json"))
+	if _, stderr, status := verb(t, "release", "sign", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "reading the provenance") {
+		t.Errorf("no provenance: exit %d, %q", status, stderr)
 	}
 }
 
