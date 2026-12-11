@@ -6,12 +6,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha512"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,7 +77,7 @@ else. So every file is required, and a patch directory ships whole, never as a l
 	}
 	f.register(c)
 	c.Flags().StringVar(&version, "version", "", "the release's version (default: git describe --tags --always --dirty)")
-	c.AddCommand(releasePackCmd(), releaseAlpineLicensesCmd(), releaseVersionCmd(), releaseNotesCmd(), releaseProvenanceCmd(), releaseSignCmd(), releaseTagCmd(), releaseTraceableKernelCmd(), releaseUploadCmd())
+	c.AddCommand(releasePackCmd(), releaseAlpineLicensesCmd(), releaseVersionCmd(), releaseNotesCmd(), releaseProvenanceCmd(), releaseResignCmd(), releaseSignCmd(), releaseTagCmd(), releaseTraceableKernelCmd(), releaseUploadCmd())
 	return c
 }
 
@@ -445,15 +446,125 @@ id-token: write.`,
 			if err != nil {
 				return err
 			}
-			workflow, ref, ok := strings.Cut(identity, "@")
-			if !ok || workflow == "" || ref == "" {
-				return couldNot(fmt.Errorf("--identity %q names no workflow at its ref (workflow@ref): every bundle is checked against it", identity))
+			workflow, ref, err := workflowAt(identity)
+			if err != nil {
+				return err
 			}
 			return signRelease(c.Context(), filepath.Join(w.out, "release"), filepath.Join(w.out, "provenance.json"), workflow, ref)
 		},
 	}
 	c.Flags().StringVar(&identity, "identity", "", "the certificate identity: the workflow at its ref")
 	return c
+}
+
+// workflowAt is --identity split into the workflow and the ref it names.
+func workflowAt(identity string) (workflow, ref string, err error) {
+	workflow, ref, ok := strings.Cut(identity, "@")
+	if !ok || workflow == "" || ref == "" {
+		return "", "", couldNot(fmt.Errorf("--identity %q names no workflow at its ref (workflow@ref): every bundle is checked against it", identity))
+	}
+	return workflow, ref, nil
+}
+
+func releaseResignCmd() *cobra.Command {
+	var version, identity string
+	c := &cobra.Command{
+		Use:    "resign --version <version> --identity <workflow@ref>",
+		Short:  "Sign a published release's files again as --identity, and replace its bundles",
+		Hidden: true,
+		Long: `Download every file release --version published into _output/release, sign and attest each
+again as release sign does - with the provenance the release was attested with, read back from its
+tarball's provenance bundle, and the tarball's SBOM - and replace the release's bundles with the new
+ones. Its files stay as they are. For a release whose signatures are not P-384
+(spin-stack/spin#2318), which nothing that fetches a release takes. Needs gh and a GitHub Actions
+job with id-token: write.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			w, err := open()
+			if err != nil {
+				return err
+			}
+			workflow, ref, err := workflowAt(identity)
+			if err != nil {
+				return err
+			}
+			if version == "" {
+				return couldNot(errors.New("--version names the release to sign again"))
+			}
+			return resign(c.Context(), w, version, workflow, ref)
+		},
+	}
+	c.Flags().StringVar(&version, "version", "", "the published release")
+	c.Flags().StringVar(&identity, "identity", "", "the certificate identity: the workflow at its ref")
+	return c
+}
+
+// resign signs release version's published files again into w.out/release and replaces its
+// bundles with the new ones.
+func resign(ctx context.Context, w workspace, version, workflow, ref string) error {
+	dir := filepath.Join(w.out, "release")
+	if err := os.RemoveAll(dir); err != nil {
+		return couldNot(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return couldNot(err)
+	}
+	assets, err := release.Assets(ctx, version)
+	if err != nil {
+		return couldNot(err)
+	}
+	attested := release.Name(version) + ".tar.gz.provenance" + attestgate.BundleSuffix
+	if !slices.Contains(assets, attested) {
+		return exitError{code: 1, err: fmt.Errorf("release %s publishes no %s to read its provenance from", version, attested)}
+	}
+	args := []string{"release", "download", version, "-R", release.Repo, "-D", dir, "-p", attested}
+	for _, a := range assets {
+		if !strings.HasSuffix(a, attestgate.BundleSuffix) {
+			args = append(args, "-p", a)
+		}
+	}
+	if _, err := gh(ctx, args...); err != nil {
+		return couldNot(err)
+	}
+	predicate, err := attestedPredicate(filepath.Join(dir, attested))
+	if err != nil {
+		return couldNot(err)
+	}
+	if err := os.Remove(filepath.Join(dir, attested)); err != nil {
+		return couldNot(err)
+	}
+	provenanceFile := filepath.Join(w.out, "provenance.json")
+	if err := os.WriteFile(provenanceFile, predicate, 0o644); err != nil { //nolint:gosec // published beside its files
+		return couldNot(err)
+	}
+	if err := signRelease(ctx, dir, provenanceFile, workflow, ref); err != nil {
+		return err
+	}
+	bundles, _ := filepath.Glob(filepath.Join(dir, "*"+attestgate.BundleSuffix))
+	if _, err := gh(ctx, append([]string{"release", "upload", version, "-R", release.Repo, "--clobber"}, bundles...)...); err != nil {
+		return exitError{code: 1, err: err}
+	}
+	return nil
+}
+
+// attestedPredicate is the predicate of the in-toto statement the Sigstore bundle at path signs.
+func attestedPredicate(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // a bundle the release published
+	if err != nil {
+		return nil, err
+	}
+	var b struct {
+		DSSEEnvelope struct {
+			Payload []byte `json:"payload"`
+		} `json:"dsseEnvelope"`
+	}
+	var statement struct {
+		Predicate json.RawMessage `json:"predicate"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || json.Unmarshal(b.DSSEEnvelope.Payload, &statement) != nil || len(statement.Predicate) == 0 {
+		return nil, fmt.Errorf("%s is no attestation with a predicate", filepath.Base(path))
+	}
+	return statement.Predicate, nil
 }
 
 // signer makes a release's bundles, each beside its file: what go-tools' sign.Sigstore does.
@@ -473,6 +584,9 @@ var sigstore = func() (signer, error) {
 
 // signedBy is what every bundle is held to: workflow at ref, under go-tools' pinned trust root.
 var signedBy = func(workflow, ref string) (sigcheck.Checker, error) { return sigcheck.Workflows(ref, workflow) }
+
+// releasePolicy is what a published release's files are held to when a verb fetches them.
+var releasePolicy = release.Policy
 
 // signRelease signs and attests every published file of dir, checking each bundle as it goes.
 func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string) error {
@@ -509,7 +623,7 @@ func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string)
 	}
 	sums := map[string][sha512.Size384]byte{}
 	for _, f := range files {
-		sum, err := fileSHA384(f)
+		sum, err := release.FileSHA384(f)
 		if err != nil {
 			return couldNot(err)
 		}
@@ -548,21 +662,6 @@ func signRelease(ctx context.Context, dir, provenanceFile, workflow, ref string)
 		}
 	}
 	return nil
-}
-
-// fileSHA384 is the SHA-384 of the file at path: the digest a P-384 signature is made over and an
-// attestation's subject names.
-func fileSHA384(path string) ([sha512.Size384]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // a file of the release
-	if err != nil {
-		return [sha512.Size384]byte{}, err
-	}
-	defer func() { _ = f.Close() }() // read only
-	h := sha512.New384()
-	if _, err := io.Copy(h, f); err != nil {
-		return [sha512.Size384]byte{}, fmt.Errorf("reading %s: %w", path, err)
-	}
-	return [sha512.Size384]byte(h.Sum(nil)), nil
 }
 
 func releaseTagCmd() *cobra.Command {

@@ -22,6 +22,10 @@ on:
         description: "Release version, e.g. v20260909.01. Left empty, one is generated for today."
         required: false
         type: string
+      resign:
+        description: "A published release to sign again in P-384 instead (spin-stack/spin#2318): its bundles are replaced, its files stay, and nothing is built."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -44,7 +48,7 @@ jobs:
   # machine's record refuses what QEMU loads silently: on the KVM runner, before anything is
   # built here to publish (compat.yml says why).
   compat:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.resign == ''
     uses: ./.github/workflows/compat.yml
     with:
       release: true
@@ -274,6 +278,39 @@ jobs:
             _output/release/*.cdx.json
             _output/release/*.sigstore.json
 
+  # A release published before its signatures were P-384, signed again by this workflow on main:
+  # whatever fetches a release - compat's machine before, the lab, spin - holds its files to
+  # sigcheck, which takes nothing else. Its files are the ones it published, its provenance the one
+  # it was attested with, and its bundles are replaced; nothing is built, tagged or measured.
+  resign:
+    if: github.ref == 'refs/heads/main' && inputs.resign != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Task
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+
+      - name: spin-machine-dev
+        run: task bin
+
+      - name: Sign the release again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.resign }}
+          IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: spin-machine-dev release resign --version "$VERSION" --identity "$IDENTITY"
+
   # The lab's traceable kernel of the release just published: its kernel from the same source and
   # config with lockdown forced to none, which report's ledger needs to read a scheduler trace
   # (kernel/README.md, #536). Signed by this workflow as the release's files are, and published
@@ -427,7 +464,7 @@ jobs:
   # whatever the jobs above did, as a failed or slow release is the one worth reading.
   trace:
     needs: [compat, release, shirudo, publish, traceable, pause, report]
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    if: ${{ always() && github.ref == 'refs/heads/main' && inputs.resign == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -467,7 +504,7 @@ jobs:
   # nothing ship-it does reads (task ship-it:wake).
   wake:
     needs: [release, publish]
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    if: ${{ always() && github.ref == 'refs/heads/main' && inputs.resign == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

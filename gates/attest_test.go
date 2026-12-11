@@ -15,11 +15,12 @@ import (
 // YAML says only their names.
 func TestEveryUploadIsAttested(t *testing.T) {
 	g := attestgate.Gate{
-		Root:        root,
-		RequireSBOM: true,
-		MainOnly:    []string{"release.yml"},
-		UploadTasks: []string{"spin-machine-dev publish qemu", "spin-machine-dev refresh builders"},
-		AttestTasks: []string{"spin-machine-dev release sign"},
+		Root:          root,
+		RequireSBOM:   true,
+		MainOnly:      []string{"release.yml"},
+		UploadTasks:   []string{"spin-machine-dev publish qemu", "spin-machine-dev refresh builders", "spin-machine-dev release resign"},
+		AttestTasks:   []string{"spin-machine-dev release sign"},
+		SelfAttesting: []string{"spin-machine-dev release resign"},
 		NotPublished: map[string]string{
 			"fuzz.yml/fuzz/Keep the failing inputs":                                            "the inputs a fuzz target failed on, for a person to commit with the fix",
 			"ci.yml/gate/Upload Go coverage HTML":                                              "a coverage page for a person, kept seven days",

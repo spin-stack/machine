@@ -3,7 +3,9 @@
 package lab
 
 import (
+	"crypto/sha512"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -511,6 +513,16 @@ func TestAKernelRunsModulesGoIntoTheOverlay(t *testing.T) {
 // A release's traceable kernel is downloaded beside the release once its signature is release.yml's,
 // kept in the cache, and booted from there; one that is not signed is not kept. A release publishes
 // its vmlinux from #697 on, entered through PVH as the release's own, and before it a bzImage.
+// signedBy stands in for release.Policy: it passes every bundle unless it refuses them all.
+type signedBy struct{ refuse bool }
+
+func (s *signedBy) Check([]byte, [sha512.Size384]byte) error {
+	if s.refuse {
+		return errors.New("not what the workflow signed")
+	}
+	return nil
+}
+
 func TestATraceableKernelIsTheSignedOneBesideTheRelease(t *testing.T) {
 	base := fakeRelease(t, "release kernel")
 	cache, pub, bin := t.TempDir(), t.TempDir(), t.TempDir()
@@ -523,10 +535,10 @@ func TestATraceableKernelIsTheSignedOneBesideTheRelease(t *testing.T) {
 	gh := `tag=$3; [ "$2" = view ] && exec ls "` + pub + `/$tag"
 d=""; while [ $# -gt 0 ]; do case "$1" in -D) d=$2;; -p) [ -f "` + pub + `/$tag/$2" ] && cp "` + pub + `/$tag/$2" "$d/";; esac; shift; done`
 	write(t, filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+gh+"\n"))
-	write(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 1\n"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write(t, filepath.Join(base, "bin/spin-machine"), []byte(spinMachineArgs("lockdown=confidentiality")))
-	s := Sources{Checkout: checkoutRoot(t), Cache: cache, Log: io.Discard}
+	signed := &signedBy{refuse: true}
+	s := Sources{Checkout: checkoutRoot(t), Cache: cache, Log: io.Discard, Check: signed}
 	spec := TreeSpec{Name: "t", From: base, Kernel: "traceable:v1"}
 	if _, err := MakeTree(filepath.Join(t.TempDir(), "t"), spec, s); err == nil || !strings.Contains(err.Error(), "signature") {
 		t.Errorf("an unsigned traceable kernel: %v", err)
@@ -534,7 +546,7 @@ d=""; while [ $# -gt 0 ]; do case "$1" in -D) d=$2;; -p) [ -f "` + pub + `/$tag/
 	if fileExists(filepath.Join(cache, "traceable", "v1", old)) {
 		t.Error("an unsigned traceable kernel was kept")
 	}
-	write(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 0\n"))
+	signed.refuse = false
 	tr, err := MakeTree(filepath.Join(t.TempDir(), "t"), spec, s)
 	if err != nil {
 		t.Fatal(err)
