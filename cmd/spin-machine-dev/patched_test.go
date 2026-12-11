@@ -310,7 +310,9 @@ func TestPatchedKeyMovesWithThePinAndNotTheNote(t *testing.T) {
 	if got := key(); got == first {
 		t.Errorf("a new pin kept the key %s", got)
 	}
-	if _, _, status := verb(t, "patched", "key", "systemd"); status != 2 {
-		t.Errorf("a part with no entry: status %d", status)
+	for _, part := range []string{"systemd", "nope"} {
+		if _, _, status := verb(t, "patched", "key", part); status != 2 {
+			t.Errorf("patched key %s, with no entry or no such part: status %d", part, status)
+		}
 	}
 }
