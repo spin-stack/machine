@@ -3,7 +3,6 @@
 package boot_test
 
 import (
-	"crypto/ed25519"
 	"io"
 	"os"
 	"slices"
@@ -128,7 +127,7 @@ func (k *timedKey) Sign(rand io.Reader, data []byte) (*xssh.Signature, error) {
 
 func newKey(t *testing.T) xssh.Signer {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(nil)
+	key, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
 		t.Fatal(err)
 	}

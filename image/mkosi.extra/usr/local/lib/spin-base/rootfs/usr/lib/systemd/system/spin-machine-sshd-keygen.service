@@ -13,7 +13,6 @@ ConditionPathExists=!/run/spin/ssh/ssh_host_ed25519_key
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'f=/etc/ssh/ssh_host_ed25519_key; [ -e "$$f" ] || exec /usr/bin/ssh-keygen -q -t ed25519 -N "" -f "$$f"'
 ExecStart=/bin/sh -c 'f=/etc/ssh/ssh_host_mldsa44_ed25519_key; [ -e "$$f" ] || exec /usr/bin/ssh-keygen -q -t mldsa44-ed25519 -N "" -f "$$f"'
 
 [Install]

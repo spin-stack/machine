@@ -266,12 +266,13 @@ tasks:
 
   sshd-pq:
     desc: >-
-      The image's sshd takes the post-quantum hybrid (#908): booted on its own, so it makes its
-      own host keys, and logged into by its own OpenSSH client. A client asking for
-      ssh-mldsa44-ed25519 is shown that host key; key agreement is mlkem768x25519-sha256; hybrid,
-      Ed25519 and P-256 CAs' certificates log in and an RSA CA's do not; a hybrid key in
-      authorized_keys logs in (sshdpq_test.go). Needs a built release, /dev/kvm and
-      /dev/vhost-vsock.
+      The image's sshd takes the post-quantum hybrid and no classical key (#908,
+      spin-stack/spin#2318): booted on its own, so it makes its own host key, and logged into by
+      its own OpenSSH client. Its one host key is ssh-mldsa44-ed25519 and a client asking for
+      Ed25519 alone is refused; key agreement is mlkem768x25519-sha256; a hybrid key certified by
+      a hybrid CA logs in, and Ed25519, P-256 and RSA CAs' certificates and classical keys do not;
+      a hybrid key in authorized_keys logs in and an Ed25519 one does not (sshdpq_test.go). Needs
+      a built release, /dev/kvm and /dev/vhost-vsock.
     deps: [':tools']
     cmds:
       - SPIN_SSHD_PQ_TEST=1 go test ./boot/ -run '^TestSSHDTakesThePostQuantumHybrid$' -count=1 -v -timeout 5m

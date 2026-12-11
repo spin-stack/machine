@@ -4,7 +4,6 @@ package boot_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	_ "embed"
 	"fmt"
 	"os"
@@ -154,7 +153,7 @@ var shirudoSealed = []*regexp.Regexp{
 // a new login reaches it, and shirudo there is still ok with its keyring sealed and its LSM
 // attached. The checkpoint carries the TPM's state (tpm_test.go), and a resume measures nothing.
 func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, work shirudo.Work) {
-	_, key, err := ed25519.GenerateKey(nil)
+	key, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
 		t.Fatal(err)
 	}
