@@ -4,6 +4,7 @@ package lab
 
 import (
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -29,21 +30,15 @@ type Key struct {
 
 // NewKey makes the keys for one experiment.
 func NewKey() (*Key, error) {
-	login, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
-	if err != nil {
-		return nil, fmt.Errorf("making a login key: %w", err)
+	login, errLogin := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
+	host, errHost := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
+	if err := errors.Join(errLogin, errHost); err != nil {
+		return nil, fmt.Errorf("making the keys: %w", err)
 	}
-	signer, err := xssh.NewSignerFromKey(login)
-	if err != nil {
-		return nil, fmt.Errorf("making a login key: %w", err)
-	}
-	host, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
-	if err != nil {
-		return nil, fmt.Errorf("making a host key: %w", err)
-	}
-	block, err := xssh.MarshalPrivateKey(host, "")
-	if err != nil {
-		return nil, fmt.Errorf("making a host key: %w", err)
+	signer, errLogin := xssh.NewSignerFromKey(login)
+	block, errHost := xssh.MarshalPrivateKey(host, "")
+	if err := errors.Join(errLogin, errHost); err != nil {
+		return nil, fmt.Errorf("making the keys: %w", err)
 	}
 	return &Key{Signer: signer, public: xssh.MarshalAuthorizedKey(signer.PublicKey()), hostKey: string(pem.EncodeToMemory(block))}, nil
 }
