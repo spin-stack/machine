@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -273,5 +274,43 @@ func TestPatchedFuzzerNeedsTheLLVMPin(t *testing.T) {
 	put(t, filepath.Join(root, "versions.yaml"), strings.NewReplacer("- name: llvm\n", "- name: llvm-unpinned\n", "track: with llvm\n", "track: with llvm-unpinned\n").Replace(raw), 0o644)
 	if stdout, stderr, status := verb(t, "patched", "fuzzer"); status != 2 || stdout != "" || !strings.Contains(stderr, "llvm") {
 		t.Errorf("no llvm pin: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+}
+
+// key moves with what the entry says the bytes are, and not with its note; a workflow reads it
+// from the step's output.
+func TestPatchedKeyMovesWithThePinAndNotTheNote(t *testing.T) {
+	root := checkout(t)
+	entry := func(pin, note string) {
+		put(t, filepath.Join(root, "versions.yaml"), "- name: openssh-source\n  kind: download\n  source: https://h/{version}.dsc\n"+
+			"  version: 1.0\n  pin: "+pin+"\n  track: releases https://h\n  note: "+note+"\n", 0o644)
+	}
+	key := func() string {
+		t.Helper()
+		stdout, stderr, status := verb(t, "patched", "key", "openssh")
+		if status != 0 {
+			t.Fatalf("status %d: %s", status, stderr)
+		}
+		return strings.TrimSpace(stdout)
+	}
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	entry(a, "one")
+	first := key()
+	if !strings.HasPrefix(first, "patched-download-openssh-") || len(first) != len("patched-download-openssh-")+16 {
+		t.Errorf("key = %q", first)
+	}
+	if got := read(t, os.Getenv("GITHUB_OUTPUT")); got != "key="+first+"\n" {
+		t.Errorf("GITHUB_OUTPUT = %q", got)
+	}
+	entry(a, "two")
+	if got := key(); got != first {
+		t.Errorf("a new note moved the key: %s, then %s", first, got)
+	}
+	entry(b, "two")
+	if got := key(); got == first {
+		t.Errorf("a new pin kept the key %s", got)
+	}
+	if _, _, status := verb(t, "patched", "key", "systemd"); status != 2 {
+		t.Errorf("a part with no entry: status %d", status)
 	}
 }

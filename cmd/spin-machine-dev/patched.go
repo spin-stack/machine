@@ -37,6 +37,26 @@ in <out>/patched/<part>. Parts: ` + strings.Join(patched.Names(), ", ") + `.`,
 			return nil
 		},
 	}, &cobra.Command{
+		Use:   "key <part>",
+		Short: "Name what tree keeps in <out>/patched/<part>/download, for a cache of it",
+		Long: `Print the part's name and a digest of what its versions.yaml entry says its source's bytes
+are, and in a workflow the step's output key: it changes when a bump can change the download and
+not otherwise. codeql.yml restores and saves <out>/patched/<part>/download under it; tree checks a
+kept file against its pin either way.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			w, p, _, err := patchedPart(args[0])
+			if err != nil {
+				return err
+			}
+			key, err := patched.DownloadKey(w.pins, p)
+			if err != nil {
+				return couldNot(err)
+			}
+			_, _ = fmt.Fprintln(c.OutOrStdout(), key)
+			return output("key", key)
+		},
+	}, &cobra.Command{
 		Use:   "prepare <part>",
 		Short: "Build what compiling a part's touched C files needs, before an analysis traces the compiler",
 		Long: `Build in <out>/patched/<part>/src, which tree made, what compile needs, so that only the touched
