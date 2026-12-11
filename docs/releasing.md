@@ -274,17 +274,22 @@ cosign verify-blob-attestation --type slsaprovenance1 --bundle f.provenance.sigs
 The second command checks the attestation by the file's digest, its SHA-384: the one digest the
 subject of a go-tools attestation has. Given the file itself, `verify-blob-attestation` reads it
 whole and refuses one over 128 MiB (`COSIGN_MAX_ATTACHMENT_SIZE`), and the tarball is larger than
-that. go-tools' `sigcheck` checks both bundles in Go, and takes only a P-384 key.
-
-A release before the P-384 signatures (spin-stack/spin#2318) is signed with a P-256 key, and its
-attestation's subject is the file's SHA-256: check it with `sha256sum` and `--digestAlg sha256`.
-
-A release up to v20261120.04 was signed before the repository was renamed (2026-11-21), so its
-certificate names `spin-stack/spin-machine`: set `id` to that name to verify one.
+that. go-tools' `sigcheck` checks both bundles in Go, takes only a P-384 key, and is what
+`internal/release` holds every file it fetches to (`Policy`).
 
 Every release ran on `refs/heads/main`, and that is the ref its certificate names. The provenance
 says which release a file is (`buildDefinition.externalParameters.version`). Whoever takes the file
 holds it to the version they asked for.
+
+## Sign a release again
+
+A release signed before its signatures were P-384 (spin-stack/spin#2318) is one nothing fetches:
+not compat's machine before, not the lab, not spin. Run `release.yml` from main with `resign` set
+to its version. The `resign` job downloads what the release published and signs and attests every
+file again as `release.yml@refs/heads/main`. It uses the provenance the release was attested with,
+read back from its tarball's bundle, and its SBOM. Then it replaces the release's bundles
+(`spin-machine-dev release resign`). The files stay byte for byte, and nothing is built, tagged or
+measured. A run signs one release.
 
 ## Measure releases from before records
 

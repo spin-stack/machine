@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -993,6 +994,81 @@ func TestSignNeedsEveryFileAndTheTarballsSBOM(t *testing.T) {
 	}
 }
 
+// A release signed before P-384 is signed again from what it published: its files, the provenance
+// its tarball's attestation carries, and its SBOM; every new bundle replaces the old one, and its
+// files stay as they are.
+func TestResignSignsWhatTheReleasePublishedAgain(t *testing.T) {
+	dir := checkout(t)
+	pub := t.TempDir()
+	tarball := release.Name("v1") + ".tar.gz"
+	files := []string{tarball, tarball + ".sha256", "machine.env", release.Name("v1") + ".cdx.json"}
+	for _, f := range files {
+		put(t, filepath.Join(pub, f), f, 0o644)
+	}
+	statement := base64.StdEncoding.EncodeToString([]byte(`{"_type":"https://in-toto.io/Statement/v1","predicate":{"buildDefinition":{"run":1}}}`))
+	put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), `{"dsseEnvelope":{"payload":"`+statement+`"}}`, 0o644)
+	put(t, filepath.Join(pub, "machine.env.sigstore.json"), "a P-256 signature", 0o644)
+	gh := `case "$1 $2" in
+"release view") ls ` + pub + `;;
+"release download") d=""; while [ $# -gt 0 ]; do case "$1" in -D) d=$2;; -p) cp "` + pub + `/$2" "$d/";; esac; shift; done;;
+"release upload") UPLOAD;;
+esac`
+	calls := fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", ":", 1)})
+	s := &fakeSigstore{}
+	signing(t, s, &fakeChecker{})
+	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 0 {
+		t.Fatalf("exit %d: %s", status, stderr)
+	}
+	got := read(t, calls)
+	rel := filepath.Join(dir, "_output/release")
+	if !strings.Contains(got, "gh release download v1 -R spin-stack/machine -D "+rel+" -p "+tarball+".provenance.sigstore.json ") || strings.Contains(got, "-p machine.env.sigstore.json") {
+		t.Errorf("downloaded\n%s", got)
+	}
+	for _, f := range files {
+		if !strings.Contains(got, " -p "+f+" ") && !strings.Contains(got, " -p "+f+"\n") {
+			t.Errorf("%s was not downloaded:\n%s", f, got)
+		}
+	}
+	if len(s.asked) != 2*len(files)+1 {
+		t.Errorf("not every file was signed again: %q", s.asked)
+	}
+	if b := read(t, filepath.Join(rel, "machine.env.provenance.sigstore.json")); !strings.HasSuffix(b, ` slsaprovenance1 {"buildDefinition":{"run":1}}`) {
+		t.Errorf("attested with another provenance than the release's: %q", b)
+	}
+	bundles, _ := filepath.Glob(filepath.Join(rel, "*.sigstore.json"))
+	if len(bundles) != 2*len(files)+1 || !strings.Contains(got, "gh release upload v1 -R spin-stack/machine --clobber "+strings.Join(bundles, " ")+"\n") {
+		t.Errorf("uploaded %q of\n%s", bundles, got)
+	}
+
+	fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", "exit 1", 1)})
+	if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 {
+		t.Errorf("an upload that failed exited %d", status)
+	}
+	signing(t, &fakeSigstore{fail: "blob"}, &fakeChecker{})
+	fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", ":", 1)})
+	if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 {
+		t.Errorf("a signature that failed exited %d", status)
+	}
+	signing(t, &fakeSigstore{}, &fakeChecker{})
+	put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), `{"messageSignature":{}}`, 0o644)
+	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "no attestation with a predicate") {
+		t.Errorf("a provenance bundle with no statement: exit %d, %q", status, stderr)
+	}
+	_ = os.Remove(filepath.Join(pub, tarball+".provenance.sigstore.json"))
+	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "publishes no "+tarball+".provenance.sigstore.json") {
+		t.Errorf("a release with no provenance: exit %d, %q", status, stderr)
+	}
+	fakes(t, map[string]string{"gh": "exit 1"})
+	if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 {
+		t.Errorf("a release that cannot be listed exited %d", status)
+	}
+	for _, args := range [][]string{{"--identity", releaseIdentity}, {"--version", "v1"}} {
+		if _, _, status := verb(t, append([]string{"release", "resign"}, args...)...); status != 2 {
+			t.Errorf("resign %q exited %d", args, status)
+		}
+	}
+}
+
 func TestTagIsThroughTheAPI(t *testing.T) {
 	dir := checkout(t)
 	gitRepo(t, dir)
@@ -1035,14 +1111,32 @@ const ghRelease = `case "$1 $2" in
 "issue create") echo https://x/issues/1;;
 esac`
 
-// cosignPasses begins a fake go: release.Signed's go run of cosign says the signature is the
-// release's, and the rest of the body is what go does otherwise (osv-scanner).
-const cosignPasses = `case "$2" in github.com/sigstore/cosign/*) exit 0;; esac; `
+// verdict is what a fetched release's signature is held to in a test: err for every bundle,
+// counting them.
+type verdict struct {
+	err error
+	n   int
+}
+
+func (v *verdict) Check([]byte, [sha512.Size384]byte) error {
+	v.n++
+	return v.err
+}
+
+// verified holds every release a verb fetches to v, as release.Policy holds a real one.
+func verified(t *testing.T, v *verdict) *verdict {
+	t.Helper()
+	was := releasePolicy
+	t.Cleanup(func() { releasePolicy = was })
+	releasePolicy = func() (sigcheck.Checker, error) { return v, nil }
+	return v
+}
 
 func TestOSVWritesTheFindingsOfTheNewestRelease(t *testing.T) {
 	dir := checkout(t)
 	report := `{"results":[{"packages":[{"package":{"name":"curl","version":"8.5"},"vulnerabilities":[{"id":"USN-1","summary":"s"}]}]}]}`
-	calls := fakes(t, map[string]string{"gh": ghRelease, "go": cosignPasses + "echo '" + report + "'; exit 1"})
+	v := verified(t, &verdict{})
+	calls := fakes(t, map[string]string{"gh": ghRelease, "go": "echo '" + report + "'; exit 1"})
 	_, stderr, status := verb(t, "osv")
 	if status != 0 || !strings.Contains(stderr, "v20261119.01: 1 finding(s)") {
 		t.Fatalf("exit %d: %s", status, stderr)
@@ -1050,29 +1144,33 @@ func TestOSVWritesTheFindingsOfTheNewestRelease(t *testing.T) {
 	if got := read(t, filepath.Join(dir, "_output/osv.tsv")); got != "USN-1\tcurl@8.5\ts\n" {
 		t.Errorf("osv.tsv holds %q", got)
 	}
-	if got := read(t, calls); !strings.Contains(got, "/cmd/cosign@") || !strings.Contains(got, "--certificate-identity-regexp "+release.Identity) ||
-		!strings.Contains(got, "go run github.com/google/osv-scanner/v2/cmd/osv-scanner@") {
-		t.Errorf("ran %q", got)
+	if got := read(t, calls); v.n != 1 || !strings.Contains(got, "go run github.com/google/osv-scanner/v2/cmd/osv-scanner@") {
+		t.Errorf("ran %q, %d signature(s) checked", got, v.n)
 	}
 	if _, stderr, status := verb(t, "osv", "--issues"); status != 0 || !strings.Contains(read(t, calls), "gh issue create") {
 		t.Errorf("--issues: exit %d, %s", status, stderr)
 	}
-	fakes(t, map[string]string{"gh": ghRelease, "go": cosignPasses + "echo '{\"results\":[]}'"})
+	fakes(t, map[string]string{"gh": ghRelease, "go": "echo '{\"results\":[]}'"})
 	if _, _, status := verb(t, "osv"); status != 0 || read(t, filepath.Join(dir, "_output/osv.tsv")) != "" {
 		t.Errorf("no findings: exit %d, %q", status, read(t, filepath.Join(dir, "_output/osv.tsv")))
 	}
 	for name, p := range map[string]map[string]string{
-		"gh":          {"gh": "exit 1", "go": cosignPasses + "echo '{}'"},
-		"cosign":      {"gh": ghRelease, "go": "exit 1"},
-		"osv-scanner": {"gh": ghRelease, "go": cosignPasses + "exit 2"},
-		"osv JSON":    {"gh": ghRelease, "go": cosignPasses + "echo nope"},
+		"gh":          {"gh": "exit 1", "go": "echo '{}'"},
+		"osv-scanner": {"gh": ghRelease, "go": "exit 2"},
+		"osv JSON":    {"gh": ghRelease, "go": "echo nope"},
 	} {
 		fakes(t, p)
 		if _, _, status := verb(t, "osv"); status != 2 {
 			t.Errorf("a %s that failed exited %d", name, status)
 		}
 	}
-	fakes(t, map[string]string{"gh": strings.Replace(ghRelease, `"issue list") echo '[]';;`, `"issue list") exit 1;;`, 1), "go": cosignPasses + "echo '" + report + "'"})
+	v.err = errors.New("not what the workflow signed")
+	fakes(t, map[string]string{"gh": ghRelease, "go": "echo '{}'"})
+	if _, stderr, status := verb(t, "osv"); status != 2 || !strings.Contains(stderr, "signature is not") {
+		t.Errorf("an SBOM the release did not sign: exit %d, %q", status, stderr)
+	}
+	v.err = nil
+	fakes(t, map[string]string{"gh": strings.Replace(ghRelease, `"issue list") echo '[]';;`, `"issue list") exit 1;;`, 1), "go": "echo '" + report + "'"})
 	if _, _, status := verb(t, "osv", "--issues"); status != 1 {
 		t.Errorf("issues that could not be listed exited %d", status)
 	}
@@ -1169,6 +1267,7 @@ func TestQEMUCVEsJudgeAQEMUByWhatItLinked(t *testing.T) {
 
 func TestQEMUCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
 	checkout(t)
+	v := verified(t, &verdict{})
 	tar := t.TempDir()
 	share := filepath.Join(tar, "spin-machine-v20261119.01-linux-x86_64/usr/share/spin-stack")
 	put(t, filepath.Join(share, "machine.env"), "qemu_version=11.1.0\n", 0o644)
@@ -1181,15 +1280,15 @@ func TestQEMUCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
 	gh := `case "$1 $2" in
 "release view") echo v20261119.01;;
 "release download") d=""; while [ $# -gt 0 ]; do [ "$1" = -D ] && d=$2; shift; done; mkdir -p "$d"
-  cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256";;
+  cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256"; echo bundle > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sigstore.json";;
 esac`
 	calls := fakes(t, map[string]string{"gh": strings.Replace(gh, "SUM", sum, 1), "go": "", "git": qemuGit})
 	stdout, stderr, status := verb(t, "qemu-cves")
 	if status != 0 || !strings.Contains(stdout, "after 11.1.0 | 1 |") {
 		t.Fatalf("exit %d: %q %s", status, stdout, stderr)
 	}
-	if !strings.Contains(read(t, calls), "--format=%H v11.1.0") {
-		t.Error("the release's QEMU version was not the one judged")
+	if !strings.Contains(read(t, calls), "--format=%H v11.1.0") || v.n != 1 {
+		t.Errorf("the release's QEMU version was not the one judged, %d signature(s) checked", v.n)
 	}
 	fakes(t, map[string]string{"gh": "exit 1", "git": qemuGit})
 	if _, _, status := verb(t, "qemu-cves"); status != 2 {
@@ -1199,6 +1298,7 @@ esac`
 
 func TestCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
 	dir := checkout(t)
+	verified(t, &verdict{})
 	tar := t.TempDir()
 	share := filepath.Join(tar, "spin-machine-v20261119.01-linux-x86_64/usr/share/spin-stack")
 	put(t, filepath.Join(share, "machine.env"), "kernel_version=7.3.3\n", 0o644)
@@ -1211,7 +1311,7 @@ func TestCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
 	gh := `case "$1 $2" in
 "release view") echo v20261119.01;;
 "release download") d=""; while [ $# -gt 0 ]; do [ "$1" = -D ] && d=$2; shift; done; mkdir -p "$d"
-  cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256";;
+  cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256"; echo bundle > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sigstore.json";;
 esac`
 	records := `[ "$1" = clone ] && mkdir -p "$7/.git" "$7/cve/published/2026" && echo '` + cveRecord + `' > "$7/cve/published/2026/CVE-1.json"; exit 0`
 	fakes(t, map[string]string{"gh": strings.Replace(gh, "SUM", sum, 1), "go": "", "git": records})
@@ -1222,10 +1322,11 @@ esac`
 	if !strings.Contains(read(t, filepath.Join(dir, "_output/cves/summary.md")), "7.3.3") {
 		t.Error("the release's kernel version was not the one judged")
 	}
-	fakes(t, map[string]string{"gh": strings.Replace(gh, "SUM", sum, 1), "go": "exit 1", "git": records})
+	refused := verified(t, &verdict{err: errors.New("not what the workflow signed")})
 	if _, stderr, status := verb(t, "cves"); status != 2 || !strings.Contains(stderr, "signature") {
 		t.Errorf("a tarball not signed by the release: exit %d, %q", status, stderr)
 	}
+	refused.err = nil
 	fakes(t, map[string]string{"gh": "exit 1", "git": records})
 	if _, _, status := verb(t, "cves"); status != 2 {
 		t.Errorf("no release exited %d", status)

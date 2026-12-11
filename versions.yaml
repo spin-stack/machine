@@ -545,14 +545,3 @@
   version: v2.7.1
   track: github-release https://github.com/google/osv-scanner
   note: spin-machine-dev osv, which osv.yml runs daily over the newest release's SBOM. A bump is checked with it.
-
-- name: cosign
-  kind: module
-  source: github.com/sigstore/cosign/v3/cmd/cosign
-  version: v3.1.6
-  track: github-release https://github.com/sigstore/cosign
-  note: >-
-    internal/release's Fetch and Signed check every published file this repository fetches
-    with it, built by go run (boot:here on the KVM runner; lab; osv and cves). Nothing signs with
-    it: go-tools' sign makes the P-384 signatures now (spin-stack/spin#2318), and cosign verifies
-    those and the P-256 ones of the releases before them. A bump is checked with task boot:here.

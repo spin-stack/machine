@@ -272,7 +272,8 @@ func TestABumpIsOneEntryAndAtMostAVersion(t *testing.T) {
 
 func TestAnOSVScanThatFailsIsNotAFinding(t *testing.T) {
 	checkout(t)
-	fakes(t, map[string]string{"gh": ghRelease, "go": cosignPasses + `echo '{"results":[]}'; exit 2`})
+	verified(t, &verdict{})
+	fakes(t, map[string]string{"gh": ghRelease, "go": `echo '{"results":[]}'; exit 2`})
 	if _, _, status := verb(t, "osv"); status != 2 {
 		t.Errorf("osv-scanner failing with a report exited %d", status)
 	}
