@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -452,8 +453,19 @@ whole and refuses one over 128 MiB, and the tarball is over 300 MB (v20261013.01
 	return c
 }
 
+// signingConfig is Sigstore's signing_config_rekor_v2.v0.2.json from its TUF repository, byte for
+// byte: Rekor v2 (log2025-1) first, v1 the fallback cosign takes once the v2 shard's validFor ends,
+// and the timestamp authority whose time a v2 entry carries in place of the log's.
+//
+//go:embed signing_config.json
+var signingConfig []byte
+
 // sign signs and attests every published file of dir, checking each bundle as it goes.
 func sign(ctx context.Context, c *cobra.Command, dir, predicate, identity string) error {
+	config := filepath.Join(filepath.Dir(predicate), "signing_config.json")
+	if err := os.WriteFile(config, signingConfig, 0o644); err != nil {
+		return couldNot(err)
+	}
 	cosign := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "cosign", args...)
 		cmd.Stdout, cmd.Stderr = nil, c.ErrOrStderr()
@@ -474,8 +486,8 @@ func sign(ctx context.Context, c *cobra.Command, dir, predicate, identity string
 	}
 	for _, f := range files {
 		steps := [][]string{
-			{"sign-blob", "--yes", "--bundle", f + ".sigstore.json", f},
-			{"attest-blob", "--yes", "--type", "slsaprovenance1", "--predicate", predicate, "--bundle", f + ".provenance.sigstore.json", f},
+			{"sign-blob", "--yes", "--signing-config", config, "--bundle", f + ".sigstore.json", f},
+			{"attest-blob", "--yes", "--signing-config", config, "--type", "slsaprovenance1", "--predicate", predicate, "--bundle", f + ".provenance.sigstore.json", f},
 			{"verify-blob", "--bundle", f + ".sigstore.json", "--certificate-identity", identity, "--certificate-oidc-issuer", release.OIDCIssuer, f},
 		}
 		for _, s := range steps {
@@ -490,7 +502,7 @@ func sign(ctx context.Context, c *cobra.Command, dir, predicate, identity string
 	// The tarball's SBOM, attested over it: what it is made of, by the workflow that built it.
 	tarballs, _ := filepath.Glob(filepath.Join(dir, "*.tar.gz"))
 	for _, f := range tarballs {
-		if err := cosign("attest-blob", "--yes", "--type", "cyclonedx", "--predicate", strings.TrimSuffix(f, ".tar.gz")+".cdx.json",
+		if err := cosign("attest-blob", "--yes", "--signing-config", config, "--type", "cyclonedx", "--predicate", strings.TrimSuffix(f, ".tar.gz")+".cdx.json",
 			"--bundle", f+".cdx.sigstore.json", f); err != nil {
 			return err
 		}
