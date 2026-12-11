@@ -352,11 +352,10 @@ rm "$MNT/var/lib/systemd/linger/spin"
 
 // floorEdit is the first login with no systemd before it, a bound on what systemd costs and never
 // a candidate (systemd stays: what runs in a workspace expects it). Its init mounts what sshd
-// needs, makes a host key of the kind the image's sshd takes (the composite where it has
-// 10-spin-signatures.conf, #947, and Ed25519 before) and hands each vsock connection to
-// `sshd -i`; it prints the getty echo's prompt, so the probe's console column is the moment it
-// starts listening. A tree boots it with --append init=/usr/local/sbin/spin-floor, the kernel
-// taking the last init= it is given.
+// needs, makes a composite host key and hands each vsock connection to `sshd -i`; it prints the
+// getty echo's prompt, so the probe's console column is the moment it starts listening. A tree
+// boots it with --append init=/usr/local/sbin/spin-floor, the kernel taking the last init= it is
+// given.
 //
 // It is 11-13's floor (branch floor-kernel, 652fb3f). On v20261120.02, bench fleet, 2026-11-20
 // (lab 44750322384): first login 219 ms against the release's 322 in the probes' shape (2 vCPUs,
@@ -370,9 +369,7 @@ mount -t devtmpfs dev /dev 2>/dev/null
 mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
 mount -t tmpfs run /run
 mkdir -p -m 0755 /run/sshd
-t=ed25519
-[ -e /etc/ssh/sshd_config.d/10-spin-signatures.conf ] && t=mldsa44-ed25519
-ssh-keygen -q -t $t -N "" -f /run/ssh_host_key
+ssh-keygen -q -t mldsa44-ed25519 -N "" -f /run/ssh_host_key
 echo SPIN-READY-login: > /dev/ttyS0
 exec socat VSOCK-LISTEN:22,fork,reuseaddr EXEC:"/usr/sbin/sshd -i -h /run/ssh_host_key"
 `},

@@ -3,8 +3,6 @@
 package lab
 
 import (
-	"crypto"
-	"crypto/ed25519"
 	"encoding/pem"
 	"fmt"
 	"math/rand/v2"
@@ -17,15 +15,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Key is what the probes log in with: the private halves held here, the public halves written into
-// every overlay a login probe boots. There are two of each kind because the lab boots published
-// releases: one from #947 on takes the ssh-mldsa44-ed25519 composite and, from spin-stack/spin#2318,
-// nothing else, and one from before it has an sshd that does not know the composite.
+// Key is what the probes log in with: the private half held here, the public half written into
+// every overlay a login probe boots, and the host key spin's handoff places (handoff). Every key is
+// the ssh-mldsa44-ed25519 composite, as spin's are (spin-stack/spin#2318).
 type Key struct {
-	composite, classic xssh.Signer
-	public             []byte
-	// hostKeys are what spin's handoff places as the host key, one of them (handoff).
-	hostKeys struct{ composite, classic string }
+	Signer  xssh.Signer
+	public  []byte
+	hostKey string
 	// SpinsPath is a login the way spin makes one (the login option's "spin", the default) rather
 	// than the lane's: see spinsPath.
 	SpinsPath bool
@@ -33,52 +29,23 @@ type Key struct {
 
 // NewKey makes the keys for one experiment.
 func NewKey() (*Key, error) {
-	k := &Key{}
-	var err error
-	if k.composite, err = newSigner(compositeKey); err != nil {
+	login, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
 		return nil, fmt.Errorf("making a login key: %w", err)
 	}
-	if k.classic, err = newSigner(ed25519Key); err != nil {
+	signer, err := xssh.NewSignerFromKey(login)
+	if err != nil {
 		return nil, fmt.Errorf("making a login key: %w", err)
 	}
-	k.public = append(xssh.MarshalAuthorizedKey(k.composite.PublicKey()), xssh.MarshalAuthorizedKey(k.classic.PublicKey())...)
-	if k.hostKeys.composite, err = hostKeyPEM(compositeKey); err != nil {
+	host, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
 		return nil, fmt.Errorf("making a host key: %w", err)
 	}
-	if k.hostKeys.classic, err = hostKeyPEM(ed25519Key); err != nil {
+	block, err := xssh.MarshalPrivateKey(host, "")
+	if err != nil {
 		return nil, fmt.Errorf("making a host key: %w", err)
 	}
-	return k, nil
-}
-
-func compositeKey() (crypto.PrivateKey, error) {
-	return xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
-}
-
-func ed25519Key() (crypto.PrivateKey, error) {
-	_, priv, err := ed25519.GenerateKey(nil)
-	return priv, err
-}
-
-func newSigner(gen func() (crypto.PrivateKey, error)) (xssh.Signer, error) {
-	priv, err := gen()
-	if err != nil {
-		return nil, err
-	}
-	return xssh.NewSignerFromKey(priv)
-}
-
-// hostKeyPEM is a key as sshd reads a HostKey file.
-func hostKeyPEM(gen func() (crypto.PrivateKey, error)) (string, error) {
-	priv, err := gen()
-	if err != nil {
-		return "", err
-	}
-	block, err := xssh.MarshalPrivateKey(priv, "")
-	if err != nil {
-		return "", err
-	}
-	return string(pem.EncodeToMemory(block)), nil
+	return &Key{Signer: signer, public: xssh.MarshalAuthorizedKey(signer.PublicKey()), hostKey: string(pem.EncodeToMemory(block))}, nil
 }
 
 // User is who logs in: root on spin's path, whose certificates are issued for root (spin's
@@ -160,10 +127,9 @@ const spinHandoffInit = "/usr/local/sbin/spin-lab-handoff"
 // /run/spin/ssh/ssh_host_ed25519_key, on a /run mounted before systemd starts, and the drop-in
 // that names it as sshd's only HostKey. With the key there the image's keygen does not run (#515),
 // and without the handoff every probe on spin's path paid ~7 ms of it that spin's does not (#575).
-// The key is the composite, as spin's is since spin-stack/spin#2864 at the same path, where the
-// image has 10-spin-signatures.conf (#947) and so an sshd that knows it, and Ed25519 before.
-// The keys are made on the host for each experiment (NewKey); spin's guest makes one for each
-// launch, which the probes do not see, as their client checks no host key.
+// The key is the composite, as spin's is since spin-stack/spin#2864 at the same path. It is made on
+// the host for each experiment (NewKey); spin's guest makes one for each launch, which the probes
+// do not see, as their client checks no host key.
 //
 // The init is a shell that execs systemd, as vminitd does. It costs what vminitd does not do
 // in the same way, so it is kept to three execs: the key is read from a file the shell sources and
@@ -191,18 +157,11 @@ umask 077
 printf '%s\n' "$key" > /run/spin/ssh/ssh_host_ed25519_key
 exec /sbin/init
 `,
-			"/usr/local/lib/spin-lab/host-key":           "key='" + k.hostKeys.classic + "'\n",
-			"/usr/local/lib/spin-lab/host-key.composite": "key='" + k.hostKeys.composite + "'\n",
+			"/usr/local/lib/spin-lab/host-key": "key='" + k.hostKey + "'\n",
 		},
 		Setup: `chmod 0755 "$MNT` + spinHandoffInit + `"
-d="$MNT/usr/local/lib/spin-lab"
-chmod 0700 "$d"
-chmod 0600 "$d/host-key" "$d/host-key.composite"
-if [ -e "$MNT/etc/ssh/sshd_config.d/10-spin-signatures.conf" ]; then
-	mv "$d/host-key.composite" "$d/host-key"
-else
-	rm "$d/host-key.composite"
-fi
+chmod 0700 "$MNT/usr/local/lib/spin-lab"
+chmod 0600 "$MNT/usr/local/lib/spin-lab/host-key"
 `,
 	}
 }
@@ -333,23 +292,15 @@ func (k *Key) session(conn net.Conn, cid uint32, kex, command string) (string, e
 	return string(out), nil
 }
 
-// config is the client's configuration for a login as k.User, offering only the key exchange kex.
-// The user key it offers follows the host key the server shows: an sshd that shows the composite
-// takes a composite user key (#947), and one that shows Ed25519 has no composite. Offering both
-// keys instead costs one image or the other a refused key's turn in every login.
+// config is the client's configuration for a login as k.User, offering only the key exchange kex
+// and the composite host key.
 func (k *Key) config(kex string) *xssh.ClientConfig {
-	signer := k.classic
 	return &xssh.ClientConfig{
 		User: k.User(),
-		Auth: []xssh.AuthMethod{xssh.PublicKeysCallback(func() ([]xssh.Signer, error) { return []xssh.Signer{signer}, nil })},
+		Auth: []xssh.AuthMethod{xssh.PublicKeys(k.Signer)},
 		// codeql[go/insecure-hostkeycallback] vsock reaches only this host's own guest, whose keys its boot made: no key to check, no network to impersonate it on.
-		HostKeyCallback: func(_ string, _ net.Addr, key xssh.PublicKey) error {
-			if key.Type() == xssh.KeyAlgoMLDSA44Ed25519 {
-				signer = k.composite
-			}
-			return nil
-		},
-		HostKeyAlgorithms: []string{xssh.KeyAlgoMLDSA44Ed25519, xssh.KeyAlgoED25519},
+		HostKeyCallback:   xssh.InsecureIgnoreHostKey(),
+		HostKeyAlgorithms: []string{xssh.KeyAlgoMLDSA44Ed25519},
 		Config:            xssh.Config{KeyExchanges: []string{kex}},
 	}
 }
