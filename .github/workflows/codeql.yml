@@ -75,8 +75,36 @@ jobs:
       - name: spin-machine-dev
         run: task bin
 
+      # The pinned upstream source, kept between runs: a day's download from git.kernel.org or
+      # launchpad.net that hung failed the run (48644673454, 48379759976), and the bytes only
+      # change when the part's versions.yaml entry does. patched tree checks a kept file against
+      # its pin and fetches it again when it differs.
+      - name: The pinned source's cache key
+        id: source
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          entry=$(awk -v p="$PART" '/^- name: /{on=($3==p || $3==p"-source")} on' versions.yaml)
+          if [ -z "$entry" ]; then echo "no versions.yaml entry for $PART" >&2; exit 1; fi
+          echo "key=patched-download-$PART-$(printf '%s' "$entry" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pinned source
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: _output/patched/${{ matrix.part }}/download
+          key: ${{ steps.source.outputs.key }}
+
       - name: Make the patched tree
         run: spin-machine-dev patched tree ${{ matrix.part }}
+
+      # Saved as soon as it is fetched, so a later step's failure does not throw the download away.
+      - name: Keep the pinned source
+        if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: _output/patched/${{ matrix.part }}/download
+          key: ${{ steps.source.outputs.key }}
 
       - name: What a traced build needs
         if: ${{ matrix.build-mode == 'manual' }}
