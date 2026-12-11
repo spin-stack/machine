@@ -1061,9 +1061,16 @@ esac`
 		t.Errorf("a signature that failed exited %d", status)
 	}
 	signing(t, &fakeSigstore{}, &fakeChecker{})
-	put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), `{"messageSignature":{}}`, 0o644)
-	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "no attestation with a predicate") {
-		t.Errorf("a provenance bundle with no statement: exit %d, %q", status, stderr)
+	noPredicate := base64.StdEncoding.EncodeToString([]byte(`{"_type":"https://in-toto.io/Statement/v1"}`))
+	for name, bundle := range map[string]string{
+		"no statement":              `{"messageSignature":{}}`,
+		"a statement, no predicate": `{"dsseEnvelope":{"payload":"` + noPredicate + `"}}`,
+		"not JSON":                  "{",
+	} {
+		put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), bundle, 0o644)
+		if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "no attestation with a predicate") {
+			t.Errorf("a provenance bundle with %s: exit %d, %q", name, status, stderr)
+		}
 	}
 	_ = os.Remove(filepath.Join(pub, tarball+".provenance.sigstore.json"))
 	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "publishes no "+tarball+".provenance.sigstore.json") {
