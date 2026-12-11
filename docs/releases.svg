@@ -25,93 +25,95 @@
 <line x1="64.0" y1="84.0" x2="776.0" y2="84.0" stroke="#808080" stroke-opacity="0.25"/>
 <text x="56.0" y="88.0" text-anchor="end">+400</text>
 <g class="panel" data-number="cold">
-<line class="whisker" x1="87.7" y1="155.8" x2="87.7" y2="153.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="87.7" cy="154.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.01 cold: Δ -3.2 [-10.1, +4.6] within noise against v20261119.02, booted in the same run</title></circle>
-<line class="whisker" x1="103.6" y1="154.7" x2="103.6" y2="151.3" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="103.6" cy="153.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.02 cold: Δ +1.2 [-4.0, +15.7] within noise against v20261120.01, booted in the same run</title></circle>
-<line class="whisker" x1="119.4" y1="161.5" x2="119.4" y2="158.8" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="119.4" cy="160.2" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.03 cold: Δ -35.7 [-43.1, -27.6] against v20261120.02, booted in the same run</title></circle>
-<line class="whisker" x1="135.2" y1="157.6" x2="135.2" y2="155.4" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="135.2" cy="156.5" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.04 cold: Δ -14.3 [-20.4, -8.2] against v20261120.03, booted in the same run</title></circle>
-<line class="whisker" x1="151.0" y1="154.3" x2="151.0" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="151.0" cy="153.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261121.01 cold: Δ +1.1 [-1.7, +9.9] within noise against v20261120.04, booted in the same run</title></circle>
-<line class="whisker" x1="166.8" y1="154.0" x2="166.8" y2="152.4" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="166.8" cy="153.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.01 cold: Δ +5.0 [-0.2, +9.3] within noise against v20261121.01, booted in the same run</title></circle>
-<line class="whisker" x1="182.7" y1="165.4" x2="182.7" y2="162.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="182.7" cy="164.0" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.02 cold: Δ -57.4 [-65.4, -46.7] against v20261122.01, booted in the same run</title></circle>
-<line class="whisker" x1="198.5" y1="154.6" x2="198.5" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="198.5" cy="153.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.03 cold: Δ +2.3 [-3.7, +9.6] within noise against v20261122.02, booted in the same run</title></circle>
-<line class="whisker" x1="214.3" y1="154.0" x2="214.3" y2="151.6" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="214.3" cy="152.8" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.04 cold: Δ +6.8 [+0.1, +13.6] against v20261122.03, booted in the same run</title></circle>
-<line class="whisker" x1="230.1" y1="155.5" x2="230.1" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="230.1" cy="153.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.05 cold: Δ +2.8 [-8.6, +9.9] within noise against v20261122.04, booted in the same run</title></circle>
-<line class="whisker" x1="246.0" y1="155.2" x2="246.0" y2="151.9" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="246.0" cy="154.2" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.06 cold: Δ -1.1 [-6.6, +11.9] within noise against v20261122.05, booted in the same run</title></circle>
-<line class="whisker" x1="261.8" y1="156.4" x2="261.8" y2="153.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="261.8" cy="155.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.07 cold: Δ -6.5 [-13.7, +4.3] within noise against v20261122.06, booted in the same run</title></circle>
-<line class="whisker" x1="277.6" y1="157.6" x2="277.6" y2="152.8" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="277.6" cy="154.9" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.01 cold: Δ -5.0 [-20.4, +6.8] within noise against v20261122.07, booted in the same run</title></circle>
-<line class="whisker" x1="293.4" y1="157.4" x2="293.4" y2="154.1" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="293.4" cy="155.9" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.02 cold: Δ -10.6 [-19.4, -0.5] against v20261123.01, booted in the same run</title></circle>
-<line class="whisker" x1="309.2" y1="159.3" x2="309.2" y2="156.5" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="309.2" cy="158.1" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.03 cold: Δ -23.5 [-30.5, -14.3] against v20261123.02, booted in the same run</title></circle>
-<line class="whisker" x1="325.1" y1="154.3" x2="325.1" y2="152.4" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="325.1" cy="153.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.04 cold: Δ +2.1 [-1.9, +9.0] within noise against v20261123.03, booted in the same run</title></circle>
-<line class="whisker" x1="340.9" y1="156.7" x2="340.9" y2="153.6" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="340.9" cy="155.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.05 cold: Δ -5.7 [-15.5, +2.1] within noise against v20261123.04, booted in the same run</title></circle>
-<line class="whisker" x1="356.7" y1="157.0" x2="356.7" y2="154.7" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="356.7" cy="155.7" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.06 cold: Δ -9.6 [-16.9, -4.0] against v20261123.05, booted in the same run</title></circle>
-<line class="whisker" x1="372.5" y1="156.3" x2="372.5" y2="153.5" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="372.5" cy="154.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.07 cold: Δ -3.5 [-12.9, +2.9] within noise against v20261123.06, booted in the same run</title></circle>
-<line class="whisker" x1="388.4" y1="158.0" x2="388.4" y2="155.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="388.4" cy="156.5" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.08 cold: Δ -14.5 [-22.8, -6.8] against v20261123.07, booted in the same run</title></circle>
-<line class="whisker" x1="404.2" y1="155.0" x2="404.2" y2="152.6" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="404.2" cy="154.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261124.01 cold: Δ +0.0 [-5.6, +8.2] within noise against v20261123.08, booted in the same run</title></circle>
-<line class="whisker" x1="420.0" y1="153.8" x2="420.0" y2="151.1" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="420.0" cy="152.7" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.01 cold: Δ +7.7 [+1.4, +16.7] against v20261124.01, booted in the same run</title></circle>
-<line class="whisker" x1="435.8" y1="154.8" x2="435.8" y2="153.0" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="435.8" cy="154.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.02 cold: Δ -0.3 [-4.8, +5.9] within noise against v20261126.01, booted in the same run</title></circle>
-<line class="whisker" x1="451.6" y1="153.5" x2="451.6" y2="150.8" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="451.6" cy="151.9" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.03 cold: Δ +12.1 [+2.6, +18.3] against v20261126.02, booted in the same run</title></circle>
-<line class="whisker" x1="467.5" y1="154.6" x2="467.5" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="467.5" cy="153.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.04 cold: Δ +5.0 [-3.3, +9.8] within noise against v20261126.03, booted in the same run</title></circle>
-<line class="whisker" x1="483.3" y1="156.5" x2="483.3" y2="152.9" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="483.3" cy="155.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261127.01 cold: Δ -6.4 [-14.1, +6.3] within noise against v20261126.04, booted in the same run</title></circle>
-<line class="whisker" x1="499.1" y1="156.7" x2="499.1" y2="152.9" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="499.1" cy="154.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261127.02 cold: Δ -2.7 [-15.2, +6.4] within noise against v20261127.01, booted in the same run</title></circle>
-<line class="whisker" x1="514.9" y1="155.5" x2="514.9" y2="153.5" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="514.9" cy="154.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261127.03 cold: Δ -3.0 [-8.6, +2.6] within noise against v20261127.02, booted in the same run</title></circle>
-<line class="whisker" x1="546.6" y1="157.6" x2="546.6" y2="153.6" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="546.6" cy="156.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261130.02 cold: Δ -13.6 [-20.5, +2.3] within noise against v20261130.01, booted in the same run</title></circle>
-<line class="whisker" x1="562.4" y1="155.9" x2="562.4" y2="149.9" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="562.4" cy="153.3" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261130.03 cold: Δ +3.8 [-10.7, +23.6] within noise against v20261130.02, booted in the same run</title></circle>
-<line class="whisker" x1="578.2" y1="155.6" x2="578.2" y2="152.1" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="578.2" cy="154.2" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261201.01 cold: Δ -1.3 [-9.3, +10.6] within noise against v20261130.03, booted in the same run</title></circle>
-<line class="whisker" x1="594.0" y1="158.0" x2="594.0" y2="153.5" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="594.0" cy="156.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261204.01 cold: Δ -11.6 [-23.1, +2.7] within noise against v20261201.01, booted in the same run</title></circle>
-<line class="whisker" x1="609.9" y1="155.1" x2="609.9" y2="150.3" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="609.9" cy="152.9" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261204.02 cold: Δ +6.2 [-6.1, +21.1] within noise against v20261204.01, booted in the same run</title></circle>
-<line class="whisker" x1="625.7" y1="156.6" x2="625.7" y2="151.4" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="625.7" cy="154.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261204.03 cold: Δ -4.5 [-14.7, +14.8] within noise against v20261204.02, booted in the same run</title></circle>
-<line class="whisker" x1="641.5" y1="155.2" x2="641.5" y2="151.8" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="641.5" cy="153.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261205.01 cold: Δ +1.4 [-7.0, +12.7] within noise against v20261204.03, booted in the same run</title></circle>
-<line class="whisker" x1="657.3" y1="156.0" x2="657.3" y2="152.7" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="657.3" cy="153.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261206.01 cold: Δ +2.1 [-11.2, +7.2] within noise against v20261205.01, booted in the same run</title></circle>
-<line class="whisker" x1="673.2" y1="156.6" x2="673.2" y2="153.1" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="673.2" cy="155.3" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261206.02 cold: Δ -7.3 [-15.1, +5.2] within noise against v20261206.01, booted in the same run</title></circle>
-<line class="whisker" x1="689.0" y1="156.3" x2="689.0" y2="152.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="689.0" cy="154.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261207.01 cold: Δ -2.4 [-12.9, +10.1] within noise against v20261206.02, booted in the same run</title></circle>
-<line class="whisker" x1="704.8" y1="154.6" x2="704.8" y2="150.4" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="704.8" cy="152.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261208.01 cold: Δ +8.4 [-3.4, +20.5] within noise against v20261207.01, booted in the same run</title></circle>
-<line class="whisker" x1="720.6" y1="107.9" x2="720.6" y2="100.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="change" cx="720.6" cy="104.1" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261210.01 cold: Δ +285.4 [+263.4, +307.7] against v20261208.01, booted in the same run</title></circle>
-<line class="whisker" x1="736.4" y1="168.1" x2="736.4" y2="147.2" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="736.4" cy="154.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261210.02 cold: Δ -0.2 [-80.5, +38.7] within noise against v20261210.01, booted in the same run</title></circle>
-<line class="whisker" x1="752.3" y1="157.2" x2="752.3" y2="143.6" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="752.3" cy="150.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261211.01 cold: Δ +20.7 [-18.1, +59.7] within noise against v20261210.02, booted in the same run</title></circle>
-<line class="whisker" x1="768.1" y1="158.2" x2="768.1" y2="144.7" stroke="#2a78d6" stroke-width="1.5"/>
-<circle class="noise" cx="768.1" cy="151.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261211.02 cold: Δ +14.8 [-24.1, +53.3] within noise against v20261211.01, booted in the same run</title></circle>
-<text x="775.1" y="155.4">+14.8</text>
+<line class="whisker" x1="87.2" y1="155.8" x2="87.2" y2="153.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="87.2" cy="154.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.01 cold: Δ -3.2 [-10.1, +4.6] within noise against v20261119.02, booted in the same run</title></circle>
+<line class="whisker" x1="102.7" y1="154.7" x2="102.7" y2="151.3" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="102.7" cy="153.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.02 cold: Δ +1.2 [-4.0, +15.7] within noise against v20261120.01, booted in the same run</title></circle>
+<line class="whisker" x1="118.2" y1="161.5" x2="118.2" y2="158.8" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="118.2" cy="160.2" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.03 cold: Δ -35.7 [-43.1, -27.6] against v20261120.02, booted in the same run</title></circle>
+<line class="whisker" x1="133.7" y1="157.6" x2="133.7" y2="155.4" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="133.7" cy="156.5" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261120.04 cold: Δ -14.3 [-20.4, -8.2] against v20261120.03, booted in the same run</title></circle>
+<line class="whisker" x1="149.1" y1="154.3" x2="149.1" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="149.1" cy="153.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261121.01 cold: Δ +1.1 [-1.7, +9.9] within noise against v20261120.04, booted in the same run</title></circle>
+<line class="whisker" x1="164.6" y1="154.0" x2="164.6" y2="152.4" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="164.6" cy="153.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.01 cold: Δ +5.0 [-0.2, +9.3] within noise against v20261121.01, booted in the same run</title></circle>
+<line class="whisker" x1="180.1" y1="165.4" x2="180.1" y2="162.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="180.1" cy="164.0" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.02 cold: Δ -57.4 [-65.4, -46.7] against v20261122.01, booted in the same run</title></circle>
+<line class="whisker" x1="195.6" y1="154.6" x2="195.6" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="195.6" cy="153.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.03 cold: Δ +2.3 [-3.7, +9.6] within noise against v20261122.02, booted in the same run</title></circle>
+<line class="whisker" x1="211.0" y1="154.0" x2="211.0" y2="151.6" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="211.0" cy="152.8" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.04 cold: Δ +6.8 [+0.1, +13.6] against v20261122.03, booted in the same run</title></circle>
+<line class="whisker" x1="226.5" y1="155.5" x2="226.5" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="226.5" cy="153.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.05 cold: Δ +2.8 [-8.6, +9.9] within noise against v20261122.04, booted in the same run</title></circle>
+<line class="whisker" x1="242.0" y1="155.2" x2="242.0" y2="151.9" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="242.0" cy="154.2" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.06 cold: Δ -1.1 [-6.6, +11.9] within noise against v20261122.05, booted in the same run</title></circle>
+<line class="whisker" x1="257.5" y1="156.4" x2="257.5" y2="153.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="257.5" cy="155.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261122.07 cold: Δ -6.5 [-13.7, +4.3] within noise against v20261122.06, booted in the same run</title></circle>
+<line class="whisker" x1="273.0" y1="157.6" x2="273.0" y2="152.8" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="273.0" cy="154.9" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.01 cold: Δ -5.0 [-20.4, +6.8] within noise against v20261122.07, booted in the same run</title></circle>
+<line class="whisker" x1="288.4" y1="157.4" x2="288.4" y2="154.1" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="288.4" cy="155.9" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.02 cold: Δ -10.6 [-19.4, -0.5] against v20261123.01, booted in the same run</title></circle>
+<line class="whisker" x1="303.9" y1="159.3" x2="303.9" y2="156.5" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="303.9" cy="158.1" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.03 cold: Δ -23.5 [-30.5, -14.3] against v20261123.02, booted in the same run</title></circle>
+<line class="whisker" x1="319.4" y1="154.3" x2="319.4" y2="152.4" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="319.4" cy="153.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.04 cold: Δ +2.1 [-1.9, +9.0] within noise against v20261123.03, booted in the same run</title></circle>
+<line class="whisker" x1="334.9" y1="156.7" x2="334.9" y2="153.6" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="334.9" cy="155.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.05 cold: Δ -5.7 [-15.5, +2.1] within noise against v20261123.04, booted in the same run</title></circle>
+<line class="whisker" x1="350.3" y1="157.0" x2="350.3" y2="154.7" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="350.3" cy="155.7" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.06 cold: Δ -9.6 [-16.9, -4.0] against v20261123.05, booted in the same run</title></circle>
+<line class="whisker" x1="365.8" y1="156.3" x2="365.8" y2="153.5" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="365.8" cy="154.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.07 cold: Δ -3.5 [-12.9, +2.9] within noise against v20261123.06, booted in the same run</title></circle>
+<line class="whisker" x1="381.3" y1="158.0" x2="381.3" y2="155.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="381.3" cy="156.5" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261123.08 cold: Δ -14.5 [-22.8, -6.8] against v20261123.07, booted in the same run</title></circle>
+<line class="whisker" x1="396.8" y1="155.0" x2="396.8" y2="152.6" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="396.8" cy="154.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261124.01 cold: Δ +0.0 [-5.6, +8.2] within noise against v20261123.08, booted in the same run</title></circle>
+<line class="whisker" x1="412.3" y1="153.8" x2="412.3" y2="151.1" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="412.3" cy="152.7" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.01 cold: Δ +7.7 [+1.4, +16.7] against v20261124.01, booted in the same run</title></circle>
+<line class="whisker" x1="427.7" y1="154.8" x2="427.7" y2="153.0" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="427.7" cy="154.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.02 cold: Δ -0.3 [-4.8, +5.9] within noise against v20261126.01, booted in the same run</title></circle>
+<line class="whisker" x1="443.2" y1="153.5" x2="443.2" y2="150.8" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="443.2" cy="151.9" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.03 cold: Δ +12.1 [+2.6, +18.3] against v20261126.02, booted in the same run</title></circle>
+<line class="whisker" x1="458.7" y1="154.6" x2="458.7" y2="152.3" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="458.7" cy="153.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261126.04 cold: Δ +5.0 [-3.3, +9.8] within noise against v20261126.03, booted in the same run</title></circle>
+<line class="whisker" x1="474.2" y1="156.5" x2="474.2" y2="152.9" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="474.2" cy="155.1" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261127.01 cold: Δ -6.4 [-14.1, +6.3] within noise against v20261126.04, booted in the same run</title></circle>
+<line class="whisker" x1="489.7" y1="156.7" x2="489.7" y2="152.9" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="489.7" cy="154.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261127.02 cold: Δ -2.7 [-15.2, +6.4] within noise against v20261127.01, booted in the same run</title></circle>
+<line class="whisker" x1="505.1" y1="155.5" x2="505.1" y2="153.5" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="505.1" cy="154.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261127.03 cold: Δ -3.0 [-8.6, +2.6] within noise against v20261127.02, booted in the same run</title></circle>
+<line class="whisker" x1="536.1" y1="157.6" x2="536.1" y2="153.6" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="536.1" cy="156.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261130.02 cold: Δ -13.6 [-20.5, +2.3] within noise against v20261130.01, booted in the same run</title></circle>
+<line class="whisker" x1="551.6" y1="155.9" x2="551.6" y2="149.9" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="551.6" cy="153.3" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261130.03 cold: Δ +3.8 [-10.7, +23.6] within noise against v20261130.02, booted in the same run</title></circle>
+<line class="whisker" x1="567.0" y1="155.6" x2="567.0" y2="152.1" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="567.0" cy="154.2" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261201.01 cold: Δ -1.3 [-9.3, +10.6] within noise against v20261130.03, booted in the same run</title></circle>
+<line class="whisker" x1="582.5" y1="158.0" x2="582.5" y2="153.5" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="582.5" cy="156.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261204.01 cold: Δ -11.6 [-23.1, +2.7] within noise against v20261201.01, booted in the same run</title></circle>
+<line class="whisker" x1="598.0" y1="155.1" x2="598.0" y2="150.3" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="598.0" cy="152.9" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261204.02 cold: Δ +6.2 [-6.1, +21.1] within noise against v20261204.01, booted in the same run</title></circle>
+<line class="whisker" x1="613.5" y1="156.6" x2="613.5" y2="151.4" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="613.5" cy="154.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261204.03 cold: Δ -4.5 [-14.7, +14.8] within noise against v20261204.02, booted in the same run</title></circle>
+<line class="whisker" x1="629.0" y1="155.2" x2="629.0" y2="151.8" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="629.0" cy="153.8" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261205.01 cold: Δ +1.4 [-7.0, +12.7] within noise against v20261204.03, booted in the same run</title></circle>
+<line class="whisker" x1="644.4" y1="156.0" x2="644.4" y2="152.7" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="644.4" cy="153.6" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261206.01 cold: Δ +2.1 [-11.2, +7.2] within noise against v20261205.01, booted in the same run</title></circle>
+<line class="whisker" x1="659.9" y1="156.6" x2="659.9" y2="153.1" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="659.9" cy="155.3" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261206.02 cold: Δ -7.3 [-15.1, +5.2] within noise against v20261206.01, booted in the same run</title></circle>
+<line class="whisker" x1="675.4" y1="156.3" x2="675.4" y2="152.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="675.4" cy="154.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261207.01 cold: Δ -2.4 [-12.9, +10.1] within noise against v20261206.02, booted in the same run</title></circle>
+<line class="whisker" x1="690.9" y1="154.6" x2="690.9" y2="150.4" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="690.9" cy="152.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261208.01 cold: Δ +8.4 [-3.4, +20.5] within noise against v20261207.01, booted in the same run</title></circle>
+<line class="whisker" x1="706.3" y1="107.9" x2="706.3" y2="100.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="change" cx="706.3" cy="104.1" r="5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261210.01 cold: Δ +285.4 [+263.4, +307.7] against v20261208.01, booted in the same run</title></circle>
+<line class="whisker" x1="721.8" y1="168.1" x2="721.8" y2="147.2" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="721.8" cy="154.0" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261210.02 cold: Δ -0.2 [-80.5, +38.7] within noise against v20261210.01, booted in the same run</title></circle>
+<line class="whisker" x1="737.3" y1="157.2" x2="737.3" y2="143.6" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="737.3" cy="150.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261211.01 cold: Δ +20.7 [-18.1, +59.7] within noise against v20261210.02, booted in the same run</title></circle>
+<line class="whisker" x1="752.8" y1="158.2" x2="752.8" y2="144.7" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="752.8" cy="151.4" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261211.02 cold: Δ +14.8 [-24.1, +53.3] within noise against v20261211.01, booted in the same run</title></circle>
+<line class="whisker" x1="768.3" y1="159.0" x2="768.3" y2="144.7" stroke="#2a78d6" stroke-width="1.5"/>
+<circle class="noise" cx="768.3" cy="155.5" r="2.5" fill="#2a78d6" stroke="#2a78d6" stroke-opacity="0" stroke-width="12"><title>v20261211.03 cold: Δ -8.8 [-28.8, +53.2] within noise against v20261211.02, booted in the same run</title></circle>
+<text x="775.3" y="159.5">-8.8</text>
 </g>
 <line x1="64.0" y1="248.0" x2="84.0" y2="248.0" stroke="#d95926" stroke-width="2"/><text x="90.0" y="252.0">restore to first login, Δ ms</text>
 <line x1="64.0" y1="402.0" x2="776.0" y2="402.0" stroke="#808080" stroke-opacity="0.25"/>
@@ -129,140 +131,143 @@
 <line x1="64.0" y1="262.0" x2="776.0" y2="262.0" stroke="#808080" stroke-opacity="0.25"/>
 <text x="56.0" y="266.0" text-anchor="end">+60</text>
 <g class="panel" data-number="restore">
-<line class="whisker" x1="87.7" y1="335.4" x2="87.7" y2="320.8" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="87.7" cy="329.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.01 restore: Δ +2.1 [-2.9, +9.6] within noise against v20261119.02, booted in the same run</title></circle>
-<line class="whisker" x1="103.6" y1="334.3" x2="103.6" y2="324.9" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="103.6" cy="330.7" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.02 restore: Δ +1.1 [-2.0, +6.1] within noise against v20261120.01, booted in the same run</title></circle>
-<line class="whisker" x1="119.4" y1="388.2" x2="119.4" y2="382.8" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="119.4" cy="386.5" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.03 restore: Δ -46.7 [-48.2, -43.5] against v20261120.02, booted in the same run</title></circle>
-<line class="whisker" x1="135.2" y1="349.6" x2="135.2" y2="345.3" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="135.2" cy="347.4" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.04 restore: Δ -13.2 [-15.1, -11.4] against v20261120.03, booted in the same run</title></circle>
-<line class="whisker" x1="151.0" y1="337.5" x2="151.0" y2="330.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="151.0" cy="334.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261121.01 restore: Δ -2.2 [-4.7, +1.6] within noise against v20261120.04, booted in the same run</title></circle>
-<line class="whisker" x1="166.8" y1="332.9" x2="166.8" y2="326.2" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="166.8" cy="329.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.01 restore: Δ +2.5 [-0.8, +5.0] within noise against v20261121.01, booted in the same run</title></circle>
-<line class="whisker" x1="182.7" y1="349.6" x2="182.7" y2="336.7" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="182.7" cy="341.2" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.02 restore: Δ -7.9 [-15.1, -4.0] against v20261122.01, booted in the same run</title></circle>
-<line class="whisker" x1="198.5" y1="340.3" x2="198.5" y2="321.0" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="198.5" cy="326.8" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.03 restore: Δ +4.5 [-7.1, +9.4] within noise against v20261122.02, booted in the same run</title></circle>
-<line class="whisker" x1="214.3" y1="342.7" x2="214.3" y2="331.9" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="214.3" cy="338.3" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.04 restore: Δ -5.4 [-9.2, +0.1] within noise against v20261122.03, booted in the same run</title></circle>
-<line class="whisker" x1="230.1" y1="333.8" x2="230.1" y2="327.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="230.1" cy="330.8" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.05 restore: Δ +1.0 [-1.5, +4.2] within noise against v20261122.04, booted in the same run</title></circle>
-<line class="whisker" x1="246.0" y1="335.3" x2="246.0" y2="327.8" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="246.0" cy="333.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.06 restore: Δ -1.4 [-2.8, +3.6] within noise against v20261122.05, booted in the same run</title></circle>
-<line class="whisker" x1="261.8" y1="338.4" x2="261.8" y2="330.7" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="261.8" cy="335.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.07 restore: Δ -2.7 [-5.5, +1.1] within noise against v20261122.06, booted in the same run</title></circle>
-<line class="whisker" x1="277.6" y1="337.1" x2="277.6" y2="328.0" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="277.6" cy="332.7" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.01 restore: Δ -0.6 [-4.4, +3.4] within noise against v20261122.07, booted in the same run</title></circle>
-<line class="whisker" x1="293.4" y1="334.8" x2="293.4" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="293.4" cy="332.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.02 restore: Δ -0.1 [-2.4, +2.5] within noise against v20261123.01, booted in the same run</title></circle>
-<line class="whisker" x1="309.2" y1="335.4" x2="309.2" y2="332.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="309.2" cy="333.8" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.03 restore: Δ -1.5 [-2.9, -0.1] against v20261123.02, booted in the same run</title></circle>
-<line class="whisker" x1="325.1" y1="333.1" x2="325.1" y2="329.8" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="325.1" cy="331.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.04 restore: Δ +0.8 [-0.9, +1.9] within noise against v20261123.03, booted in the same run</title></circle>
-<line class="whisker" x1="340.9" y1="332.5" x2="340.9" y2="330.2" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="340.9" cy="331.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.05 restore: Δ +0.7 [-0.4, +1.5] within noise against v20261123.04, booted in the same run</title></circle>
-<line class="whisker" x1="356.7" y1="341.1" x2="356.7" y2="338.5" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="356.7" cy="340.3" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.06 restore: Δ -7.1 [-7.8, -5.6] against v20261123.05, booted in the same run</title></circle>
-<line class="whisker" x1="372.5" y1="337.6" x2="372.5" y2="334.2" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="372.5" cy="336.4" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.07 restore: Δ -3.8 [-4.8, -1.9] against v20261123.06, booted in the same run</title></circle>
-<line class="whisker" x1="388.4" y1="332.4" x2="388.4" y2="330.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="388.4" cy="331.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.08 restore: Δ +0.3 [-0.3, +1.6] within noise against v20261123.07, booted in the same run</title></circle>
-<line class="whisker" x1="404.2" y1="331.9" x2="404.2" y2="329.0" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="404.2" cy="330.7" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261124.01 restore: Δ +1.1 [+0.1, +2.6] against v20261123.08, booted in the same run</title></circle>
-<line class="whisker" x1="420.0" y1="333.2" x2="420.0" y2="331.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="420.0" cy="332.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.01 restore: Δ -0.4 [-1.0, +0.8] within noise against v20261124.01, booted in the same run</title></circle>
-<line class="whisker" x1="435.8" y1="334.2" x2="435.8" y2="330.9" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="435.8" cy="332.7" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.02 restore: Δ -0.6 [-1.9, +0.9] within noise against v20261126.01, booted in the same run</title></circle>
-<line class="whisker" x1="451.6" y1="332.9" x2="451.6" y2="330.2" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="451.6" cy="331.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.03 restore: Δ +0.4 [-0.8, +1.5] within noise against v20261126.02, booted in the same run</title></circle>
-<line class="whisker" x1="467.5" y1="333.3" x2="467.5" y2="331.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="467.5" cy="332.4" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.04 restore: Δ -0.3 [-1.1, +0.8] within noise against v20261126.03, booted in the same run</title></circle>
-<line class="whisker" x1="483.3" y1="333.2" x2="483.3" y2="330.6" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="483.3" cy="332.0" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261127.01 restore: Δ +0.0 [-1.0, +1.2] within noise against v20261126.04, booted in the same run</title></circle>
-<line class="whisker" x1="499.1" y1="336.7" x2="499.1" y2="334.8" stroke="#d95926" stroke-width="1.5"/>
-<circle class="change" cx="499.1" cy="335.7" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261127.02 restore: Δ -3.2 [-4.0, -2.4] against v20261127.01, booted in the same run</title></circle>
-<line class="whisker" x1="514.9" y1="332.9" x2="514.9" y2="330.6" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="514.9" cy="331.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261127.03 restore: Δ +0.4 [-0.8, +1.2] within noise against v20261127.02, booted in the same run</title></circle>
-<line class="whisker" x1="546.6" y1="332.2" x2="546.6" y2="325.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="546.6" cy="330.0" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261130.02 restore: Δ +1.7 [-0.2, +5.9] within noise against v20261130.01, booted in the same run</title></circle>
-<line class="whisker" x1="562.4" y1="334.4" x2="562.4" y2="331.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="562.4" cy="333.3" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261130.03 restore: Δ -1.1 [-2.1, +0.8] within noise against v20261130.02, booted in the same run</title></circle>
-<line class="whisker" x1="578.2" y1="333.6" x2="578.2" y2="327.4" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="578.2" cy="332.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261201.01 restore: Δ -0.1 [-1.4, +3.9] within noise against v20261130.03, booted in the same run</title></circle>
-<line class="whisker" x1="594.0" y1="335.1" x2="594.0" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="594.0" cy="332.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261204.01 restore: Δ -0.5 [-2.7, +2.5] within noise against v20261201.01, booted in the same run</title></circle>
-<line class="whisker" x1="609.9" y1="333.2" x2="609.9" y2="328.5" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="609.9" cy="331.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261204.02 restore: Δ +0.8 [-1.0, +3.0] within noise against v20261204.01, booted in the same run</title></circle>
-<line class="whisker" x1="625.7" y1="334.4" x2="625.7" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="625.7" cy="332.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261204.03 restore: Δ -0.2 [-2.1, +2.5] within noise against v20261204.02, booted in the same run</title></circle>
-<line class="whisker" x1="641.5" y1="333.9" x2="641.5" y2="327.3" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="641.5" cy="329.3" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261205.01 restore: Δ +2.3 [-1.6, +4.0] within noise against v20261204.03, booted in the same run</title></circle>
-<line class="whisker" x1="657.3" y1="333.6" x2="657.3" y2="329.2" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="657.3" cy="331.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261206.01 restore: Δ +0.7 [-1.4, +2.4] within noise against v20261205.01, booted in the same run</title></circle>
-<line class="whisker" x1="673.2" y1="335.7" x2="673.2" y2="327.2" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="673.2" cy="332.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261206.02 restore: Δ -0.2 [-3.2, +4.1] within noise against v20261206.01, booted in the same run</title></circle>
-<line class="whisker" x1="689.0" y1="335.4" x2="689.0" y2="329.0" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="689.0" cy="331.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261207.01 restore: Δ +0.1 [-2.9, +2.6] within noise against v20261206.02, booted in the same run</title></circle>
-<line class="whisker" x1="704.8" y1="335.5" x2="704.8" y2="328.5" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="704.8" cy="332.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261208.01 restore: Δ -0.8 [-3.0, +3.0] within noise against v20261207.01, booted in the same run</title></circle>
-<line class="whisker" x1="720.6" y1="333.4" x2="720.6" y2="330.5" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="720.6" cy="331.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261210.01 restore: Δ +0.1 [-1.2, +1.3] within noise against v20261208.01, booted in the same run</title></circle>
-<line class="whisker" x1="736.4" y1="334.3" x2="736.4" y2="329.7" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="736.4" cy="331.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261210.02 restore: Δ +0.7 [-2.0, +2.0] within noise against v20261210.01, booted in the same run</title></circle>
-<line class="whisker" x1="752.3" y1="334.2" x2="752.3" y2="327.9" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="752.3" cy="331.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261211.01 restore: Δ +0.1 [-1.9, +3.5] within noise against v20261210.02, booted in the same run</title></circle>
-<line class="whisker" x1="768.1" y1="336.2" x2="768.1" y2="327.3" stroke="#d95926" stroke-width="1.5"/>
-<circle class="noise" cx="768.1" cy="332.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261211.02 restore: Δ -0.4 [-3.6, +4.0] within noise against v20261211.01, booted in the same run</title></circle>
-<text x="775.1" y="336.5">-0.4</text>
+<line class="whisker" x1="87.2" y1="335.4" x2="87.2" y2="320.8" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="87.2" cy="329.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.01 restore: Δ +2.1 [-2.9, +9.6] within noise against v20261119.02, booted in the same run</title></circle>
+<line class="whisker" x1="102.7" y1="334.3" x2="102.7" y2="324.9" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="102.7" cy="330.7" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.02 restore: Δ +1.1 [-2.0, +6.1] within noise against v20261120.01, booted in the same run</title></circle>
+<line class="whisker" x1="118.2" y1="388.2" x2="118.2" y2="382.8" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="118.2" cy="386.5" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.03 restore: Δ -46.7 [-48.2, -43.5] against v20261120.02, booted in the same run</title></circle>
+<line class="whisker" x1="133.7" y1="349.6" x2="133.7" y2="345.3" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="133.7" cy="347.4" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261120.04 restore: Δ -13.2 [-15.1, -11.4] against v20261120.03, booted in the same run</title></circle>
+<line class="whisker" x1="149.1" y1="337.5" x2="149.1" y2="330.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="149.1" cy="334.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261121.01 restore: Δ -2.2 [-4.7, +1.6] within noise against v20261120.04, booted in the same run</title></circle>
+<line class="whisker" x1="164.6" y1="332.9" x2="164.6" y2="326.2" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="164.6" cy="329.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.01 restore: Δ +2.5 [-0.8, +5.0] within noise against v20261121.01, booted in the same run</title></circle>
+<line class="whisker" x1="180.1" y1="349.6" x2="180.1" y2="336.7" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="180.1" cy="341.2" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.02 restore: Δ -7.9 [-15.1, -4.0] against v20261122.01, booted in the same run</title></circle>
+<line class="whisker" x1="195.6" y1="340.3" x2="195.6" y2="321.0" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="195.6" cy="326.8" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.03 restore: Δ +4.5 [-7.1, +9.4] within noise against v20261122.02, booted in the same run</title></circle>
+<line class="whisker" x1="211.0" y1="342.7" x2="211.0" y2="331.9" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="211.0" cy="338.3" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.04 restore: Δ -5.4 [-9.2, +0.1] within noise against v20261122.03, booted in the same run</title></circle>
+<line class="whisker" x1="226.5" y1="333.8" x2="226.5" y2="327.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="226.5" cy="330.8" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.05 restore: Δ +1.0 [-1.5, +4.2] within noise against v20261122.04, booted in the same run</title></circle>
+<line class="whisker" x1="242.0" y1="335.3" x2="242.0" y2="327.8" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="242.0" cy="333.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.06 restore: Δ -1.4 [-2.8, +3.6] within noise against v20261122.05, booted in the same run</title></circle>
+<line class="whisker" x1="257.5" y1="338.4" x2="257.5" y2="330.7" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="257.5" cy="335.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261122.07 restore: Δ -2.7 [-5.5, +1.1] within noise against v20261122.06, booted in the same run</title></circle>
+<line class="whisker" x1="273.0" y1="337.1" x2="273.0" y2="328.0" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="273.0" cy="332.7" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.01 restore: Δ -0.6 [-4.4, +3.4] within noise against v20261122.07, booted in the same run</title></circle>
+<line class="whisker" x1="288.4" y1="334.8" x2="288.4" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="288.4" cy="332.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.02 restore: Δ -0.1 [-2.4, +2.5] within noise against v20261123.01, booted in the same run</title></circle>
+<line class="whisker" x1="303.9" y1="335.4" x2="303.9" y2="332.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="303.9" cy="333.8" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.03 restore: Δ -1.5 [-2.9, -0.1] against v20261123.02, booted in the same run</title></circle>
+<line class="whisker" x1="319.4" y1="333.1" x2="319.4" y2="329.8" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="319.4" cy="331.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.04 restore: Δ +0.8 [-0.9, +1.9] within noise against v20261123.03, booted in the same run</title></circle>
+<line class="whisker" x1="334.9" y1="332.5" x2="334.9" y2="330.2" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="334.9" cy="331.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.05 restore: Δ +0.7 [-0.4, +1.5] within noise against v20261123.04, booted in the same run</title></circle>
+<line class="whisker" x1="350.3" y1="341.1" x2="350.3" y2="338.5" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="350.3" cy="340.3" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.06 restore: Δ -7.1 [-7.8, -5.6] against v20261123.05, booted in the same run</title></circle>
+<line class="whisker" x1="365.8" y1="337.6" x2="365.8" y2="334.2" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="365.8" cy="336.4" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.07 restore: Δ -3.8 [-4.8, -1.9] against v20261123.06, booted in the same run</title></circle>
+<line class="whisker" x1="381.3" y1="332.4" x2="381.3" y2="330.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="381.3" cy="331.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261123.08 restore: Δ +0.3 [-0.3, +1.6] within noise against v20261123.07, booted in the same run</title></circle>
+<line class="whisker" x1="396.8" y1="331.9" x2="396.8" y2="329.0" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="396.8" cy="330.7" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261124.01 restore: Δ +1.1 [+0.1, +2.6] against v20261123.08, booted in the same run</title></circle>
+<line class="whisker" x1="412.3" y1="333.2" x2="412.3" y2="331.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="412.3" cy="332.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.01 restore: Δ -0.4 [-1.0, +0.8] within noise against v20261124.01, booted in the same run</title></circle>
+<line class="whisker" x1="427.7" y1="334.2" x2="427.7" y2="330.9" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="427.7" cy="332.7" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.02 restore: Δ -0.6 [-1.9, +0.9] within noise against v20261126.01, booted in the same run</title></circle>
+<line class="whisker" x1="443.2" y1="332.9" x2="443.2" y2="330.2" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="443.2" cy="331.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.03 restore: Δ +0.4 [-0.8, +1.5] within noise against v20261126.02, booted in the same run</title></circle>
+<line class="whisker" x1="458.7" y1="333.3" x2="458.7" y2="331.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="458.7" cy="332.4" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261126.04 restore: Δ -0.3 [-1.1, +0.8] within noise against v20261126.03, booted in the same run</title></circle>
+<line class="whisker" x1="474.2" y1="333.2" x2="474.2" y2="330.6" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="474.2" cy="332.0" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261127.01 restore: Δ +0.0 [-1.0, +1.2] within noise against v20261126.04, booted in the same run</title></circle>
+<line class="whisker" x1="489.7" y1="336.7" x2="489.7" y2="334.8" stroke="#d95926" stroke-width="1.5"/>
+<circle class="change" cx="489.7" cy="335.7" r="5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261127.02 restore: Δ -3.2 [-4.0, -2.4] against v20261127.01, booted in the same run</title></circle>
+<line class="whisker" x1="505.1" y1="332.9" x2="505.1" y2="330.6" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="505.1" cy="331.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261127.03 restore: Δ +0.4 [-0.8, +1.2] within noise against v20261127.02, booted in the same run</title></circle>
+<line class="whisker" x1="536.1" y1="332.2" x2="536.1" y2="325.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="536.1" cy="330.0" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261130.02 restore: Δ +1.7 [-0.2, +5.9] within noise against v20261130.01, booted in the same run</title></circle>
+<line class="whisker" x1="551.6" y1="334.4" x2="551.6" y2="331.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="551.6" cy="333.3" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261130.03 restore: Δ -1.1 [-2.1, +0.8] within noise against v20261130.02, booted in the same run</title></circle>
+<line class="whisker" x1="567.0" y1="333.6" x2="567.0" y2="327.4" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="567.0" cy="332.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261201.01 restore: Δ -0.1 [-1.4, +3.9] within noise against v20261130.03, booted in the same run</title></circle>
+<line class="whisker" x1="582.5" y1="335.1" x2="582.5" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="582.5" cy="332.6" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261204.01 restore: Δ -0.5 [-2.7, +2.5] within noise against v20261201.01, booted in the same run</title></circle>
+<line class="whisker" x1="598.0" y1="333.2" x2="598.0" y2="328.5" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="598.0" cy="331.1" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261204.02 restore: Δ +0.8 [-1.0, +3.0] within noise against v20261204.01, booted in the same run</title></circle>
+<line class="whisker" x1="613.5" y1="334.4" x2="613.5" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="613.5" cy="332.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261204.03 restore: Δ -0.2 [-2.1, +2.5] within noise against v20261204.02, booted in the same run</title></circle>
+<line class="whisker" x1="629.0" y1="333.9" x2="629.0" y2="327.3" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="629.0" cy="329.3" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261205.01 restore: Δ +2.3 [-1.6, +4.0] within noise against v20261204.03, booted in the same run</title></circle>
+<line class="whisker" x1="644.4" y1="333.6" x2="644.4" y2="329.2" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="644.4" cy="331.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261206.01 restore: Δ +0.7 [-1.4, +2.4] within noise against v20261205.01, booted in the same run</title></circle>
+<line class="whisker" x1="659.9" y1="335.7" x2="659.9" y2="327.2" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="659.9" cy="332.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261206.02 restore: Δ -0.2 [-3.2, +4.1] within noise against v20261206.01, booted in the same run</title></circle>
+<line class="whisker" x1="675.4" y1="335.4" x2="675.4" y2="329.0" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="675.4" cy="331.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261207.01 restore: Δ +0.1 [-2.9, +2.6] within noise against v20261206.02, booted in the same run</title></circle>
+<line class="whisker" x1="690.9" y1="335.5" x2="690.9" y2="328.5" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="690.9" cy="332.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261208.01 restore: Δ -0.8 [-3.0, +3.0] within noise against v20261207.01, booted in the same run</title></circle>
+<line class="whisker" x1="706.3" y1="333.4" x2="706.3" y2="330.5" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="706.3" cy="331.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261210.01 restore: Δ +0.1 [-1.2, +1.3] within noise against v20261208.01, booted in the same run</title></circle>
+<line class="whisker" x1="721.8" y1="334.3" x2="721.8" y2="329.7" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="721.8" cy="331.2" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261210.02 restore: Δ +0.7 [-2.0, +2.0] within noise against v20261210.01, booted in the same run</title></circle>
+<line class="whisker" x1="737.3" y1="334.2" x2="737.3" y2="327.9" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="737.3" cy="331.9" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261211.01 restore: Δ +0.1 [-1.9, +3.5] within noise against v20261210.02, booted in the same run</title></circle>
+<line class="whisker" x1="752.8" y1="336.2" x2="752.8" y2="327.3" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="752.8" cy="332.5" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261211.02 restore: Δ -0.4 [-3.6, +4.0] within noise against v20261211.01, booted in the same run</title></circle>
+<line class="whisker" x1="768.3" y1="336.4" x2="768.3" y2="329.1" stroke="#d95926" stroke-width="1.5"/>
+<circle class="noise" cx="768.3" cy="332.8" r="2.5" fill="#d95926" stroke="#d95926" stroke-opacity="0" stroke-width="12"><title>v20261211.03 restore: Δ -0.7 [-3.8, +2.5] within noise against v20261211.02, booted in the same run</title></circle>
+<text x="775.3" y="336.8">-0.7</text>
 </g>
-<text transform="translate(75.9 418.0) rotate(-40)" text-anchor="end">v20261119.02</text>
-<text transform="translate(91.7 418.0) rotate(-40)" text-anchor="end">v20261120.01</text>
-<text transform="translate(107.6 418.0) rotate(-40)" text-anchor="end">v20261120.02</text>
-<text transform="translate(123.4 418.0) rotate(-40)" text-anchor="end">v20261120.03</text>
-<text transform="translate(139.2 418.0) rotate(-40)" text-anchor="end">v20261120.04</text>
-<text transform="translate(155.0 418.0) rotate(-40)" text-anchor="end">v20261121.01</text>
-<text transform="translate(170.8 418.0) rotate(-40)" text-anchor="end">v20261122.01</text>
-<text transform="translate(186.7 418.0) rotate(-40)" text-anchor="end">v20261122.02</text>
-<text transform="translate(202.5 418.0) rotate(-40)" text-anchor="end">v20261122.03</text>
-<text transform="translate(218.3 418.0) rotate(-40)" text-anchor="end">v20261122.04</text>
-<text transform="translate(234.1 418.0) rotate(-40)" text-anchor="end">v20261122.05</text>
-<text transform="translate(250.0 418.0) rotate(-40)" text-anchor="end">v20261122.06</text>
-<text transform="translate(265.8 418.0) rotate(-40)" text-anchor="end">v20261122.07</text>
-<text transform="translate(281.6 418.0) rotate(-40)" text-anchor="end">v20261123.01</text>
-<text transform="translate(297.4 418.0) rotate(-40)" text-anchor="end">v20261123.02</text>
-<text transform="translate(313.2 418.0) rotate(-40)" text-anchor="end">v20261123.03</text>
-<text transform="translate(329.1 418.0) rotate(-40)" text-anchor="end">v20261123.04</text>
-<text transform="translate(344.9 418.0) rotate(-40)" text-anchor="end">v20261123.05</text>
-<text transform="translate(360.7 418.0) rotate(-40)" text-anchor="end">v20261123.06</text>
-<text transform="translate(376.5 418.0) rotate(-40)" text-anchor="end">v20261123.07</text>
-<text transform="translate(392.4 418.0) rotate(-40)" text-anchor="end">v20261123.08</text>
-<text transform="translate(408.2 418.0) rotate(-40)" text-anchor="end">v20261124.01</text>
-<text transform="translate(424.0 418.0) rotate(-40)" text-anchor="end">v20261126.01</text>
-<text transform="translate(439.8 418.0) rotate(-40)" text-anchor="end">v20261126.02</text>
-<text transform="translate(455.6 418.0) rotate(-40)" text-anchor="end">v20261126.03</text>
-<text transform="translate(471.5 418.0) rotate(-40)" text-anchor="end">v20261126.04</text>
-<text transform="translate(487.3 418.0) rotate(-40)" text-anchor="end">v20261127.01</text>
-<text transform="translate(503.1 418.0) rotate(-40)" text-anchor="end">v20261127.02</text>
-<text transform="translate(518.9 418.0) rotate(-40)" text-anchor="end">v20261127.03</text>
-<text transform="translate(534.8 418.0) rotate(-40)" text-anchor="end">v20261130.01</text>
-<text transform="translate(550.6 418.0) rotate(-40)" text-anchor="end">v20261130.02</text>
-<text transform="translate(566.4 418.0) rotate(-40)" text-anchor="end">v20261130.03</text>
-<text transform="translate(582.2 418.0) rotate(-40)" text-anchor="end">v20261201.01</text>
-<text transform="translate(598.0 418.0) rotate(-40)" text-anchor="end">v20261204.01</text>
-<text transform="translate(613.9 418.0) rotate(-40)" text-anchor="end">v20261204.02</text>
-<text transform="translate(629.7 418.0) rotate(-40)" text-anchor="end">v20261204.03</text>
-<text transform="translate(645.5 418.0) rotate(-40)" text-anchor="end">v20261205.01</text>
-<text transform="translate(661.3 418.0) rotate(-40)" text-anchor="end">v20261206.01</text>
-<text transform="translate(677.2 418.0) rotate(-40)" text-anchor="end">v20261206.02</text>
-<text transform="translate(693.0 418.0) rotate(-40)" text-anchor="end">v20261207.01</text>
-<text transform="translate(708.8 418.0) rotate(-40)" text-anchor="end">v20261208.01</text>
-<text transform="translate(724.6 418.0) rotate(-40)" text-anchor="end">v20261210.01</text>
-<text transform="translate(740.4 418.0) rotate(-40)" text-anchor="end">v20261210.02</text>
-<text transform="translate(756.3 418.0) rotate(-40)" text-anchor="end">v20261211.01</text>
-<text transform="translate(772.1 418.0) rotate(-40)" text-anchor="end">v20261211.02</text>
-<g class="shape"><line x1="143.1" y1="84.0" x2="143.1" y2="224.0" stroke="#808080" stroke-dasharray="2 4"/><line x1="143.1" y1="262.0" x2="143.1" y2="402.0" stroke="#808080" stroke-dasharray="2 4"/><text x="139.1" y="96.0" text-anchor="end">shape changes</text><title>from here: 1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin&#39;s login</title></g>
-<g class="shape"><line x1="522.8" y1="84.0" x2="522.8" y2="224.0" stroke="#808080" stroke-dasharray="2 4"/><line x1="522.8" y1="262.0" x2="522.8" y2="402.0" stroke="#808080" stroke-dasharray="2 4"/><text x="518.8" y="96.0" text-anchor="end">shape changes</text><title>from here: 1 of 16 vCPUs, 512 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin&#39;s login, a TPM and shirudo</title></g>
-<g class="shape"><line x1="554.5" y1="84.0" x2="554.5" y2="224.0" stroke="#808080" stroke-dasharray="2 4"/><line x1="554.5" y1="262.0" x2="554.5" y2="402.0" stroke="#808080" stroke-dasharray="2 4"/><text x="550.5" y="96.0" text-anchor="end">shape changes</text><title>from here: 1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin&#39;s login, a TPM and shirudo</title></g>
+<text transform="translate(75.7 418.0) rotate(-40)" text-anchor="end">v20261119.02</text>
+<text transform="translate(91.2 418.0) rotate(-40)" text-anchor="end">v20261120.01</text>
+<text transform="translate(106.7 418.0) rotate(-40)" text-anchor="end">v20261120.02</text>
+<text transform="translate(122.2 418.0) rotate(-40)" text-anchor="end">v20261120.03</text>
+<text transform="translate(137.7 418.0) rotate(-40)" text-anchor="end">v20261120.04</text>
+<text transform="translate(153.1 418.0) rotate(-40)" text-anchor="end">v20261121.01</text>
+<text transform="translate(168.6 418.0) rotate(-40)" text-anchor="end">v20261122.01</text>
+<text transform="translate(184.1 418.0) rotate(-40)" text-anchor="end">v20261122.02</text>
+<text transform="translate(199.6 418.0) rotate(-40)" text-anchor="end">v20261122.03</text>
+<text transform="translate(215.0 418.0) rotate(-40)" text-anchor="end">v20261122.04</text>
+<text transform="translate(230.5 418.0) rotate(-40)" text-anchor="end">v20261122.05</text>
+<text transform="translate(246.0 418.0) rotate(-40)" text-anchor="end">v20261122.06</text>
+<text transform="translate(261.5 418.0) rotate(-40)" text-anchor="end">v20261122.07</text>
+<text transform="translate(277.0 418.0) rotate(-40)" text-anchor="end">v20261123.01</text>
+<text transform="translate(292.4 418.0) rotate(-40)" text-anchor="end">v20261123.02</text>
+<text transform="translate(307.9 418.0) rotate(-40)" text-anchor="end">v20261123.03</text>
+<text transform="translate(323.4 418.0) rotate(-40)" text-anchor="end">v20261123.04</text>
+<text transform="translate(338.9 418.0) rotate(-40)" text-anchor="end">v20261123.05</text>
+<text transform="translate(354.3 418.0) rotate(-40)" text-anchor="end">v20261123.06</text>
+<text transform="translate(369.8 418.0) rotate(-40)" text-anchor="end">v20261123.07</text>
+<text transform="translate(385.3 418.0) rotate(-40)" text-anchor="end">v20261123.08</text>
+<text transform="translate(400.8 418.0) rotate(-40)" text-anchor="end">v20261124.01</text>
+<text transform="translate(416.3 418.0) rotate(-40)" text-anchor="end">v20261126.01</text>
+<text transform="translate(431.7 418.0) rotate(-40)" text-anchor="end">v20261126.02</text>
+<text transform="translate(447.2 418.0) rotate(-40)" text-anchor="end">v20261126.03</text>
+<text transform="translate(462.7 418.0) rotate(-40)" text-anchor="end">v20261126.04</text>
+<text transform="translate(478.2 418.0) rotate(-40)" text-anchor="end">v20261127.01</text>
+<text transform="translate(493.7 418.0) rotate(-40)" text-anchor="end">v20261127.02</text>
+<text transform="translate(509.1 418.0) rotate(-40)" text-anchor="end">v20261127.03</text>
+<text transform="translate(524.6 418.0) rotate(-40)" text-anchor="end">v20261130.01</text>
+<text transform="translate(540.1 418.0) rotate(-40)" text-anchor="end">v20261130.02</text>
+<text transform="translate(555.6 418.0) rotate(-40)" text-anchor="end">v20261130.03</text>
+<text transform="translate(571.0 418.0) rotate(-40)" text-anchor="end">v20261201.01</text>
+<text transform="translate(586.5 418.0) rotate(-40)" text-anchor="end">v20261204.01</text>
+<text transform="translate(602.0 418.0) rotate(-40)" text-anchor="end">v20261204.02</text>
+<text transform="translate(617.5 418.0) rotate(-40)" text-anchor="end">v20261204.03</text>
+<text transform="translate(633.0 418.0) rotate(-40)" text-anchor="end">v20261205.01</text>
+<text transform="translate(648.4 418.0) rotate(-40)" text-anchor="end">v20261206.01</text>
+<text transform="translate(663.9 418.0) rotate(-40)" text-anchor="end">v20261206.02</text>
+<text transform="translate(679.4 418.0) rotate(-40)" text-anchor="end">v20261207.01</text>
+<text transform="translate(694.9 418.0) rotate(-40)" text-anchor="end">v20261208.01</text>
+<text transform="translate(710.3 418.0) rotate(-40)" text-anchor="end">v20261210.01</text>
+<text transform="translate(725.8 418.0) rotate(-40)" text-anchor="end">v20261210.02</text>
+<text transform="translate(741.3 418.0) rotate(-40)" text-anchor="end">v20261211.01</text>
+<text transform="translate(756.8 418.0) rotate(-40)" text-anchor="end">v20261211.02</text>
+<text transform="translate(772.3 418.0) rotate(-40)" text-anchor="end">v20261211.03</text>
+<g class="shape"><line x1="141.4" y1="84.0" x2="141.4" y2="224.0" stroke="#808080" stroke-dasharray="2 4"/><line x1="141.4" y1="262.0" x2="141.4" y2="402.0" stroke="#808080" stroke-dasharray="2 4"/><text x="137.4" y="96.0" text-anchor="end">shape changes</text><title>from here: 1 of 16 vCPUs, 128 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin&#39;s login</title></g>
+<g class="shape"><line x1="512.9" y1="84.0" x2="512.9" y2="224.0" stroke="#808080" stroke-dasharray="2 4"/><line x1="512.9" y1="262.0" x2="512.9" y2="402.0" stroke="#808080" stroke-dasharray="2 4"/><text x="508.9" y="96.0" text-anchor="end">shape changes</text><title>from here: 1 of 16 vCPUs, 512 of 8192 MiB, 16 hotplug disks, sized to 2048 MiB, spin&#39;s login, a TPM and shirudo</title></g>
+<g class="shape"><line x1="543.8" y1="84.0" x2="543.8" y2="224.0" stroke="#808080" stroke-dasharray="2 4"/><line x1="543.8" y1="262.0" x2="543.8" y2="402.0" stroke="#808080" stroke-dasharray="2 4"/><text x="539.8" y="96.0" text-anchor="end">shape changes</text><title>from here: 1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin&#39;s login, a TPM and shirudo</title></g>
 </svg>
