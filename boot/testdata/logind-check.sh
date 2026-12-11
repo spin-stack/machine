@@ -9,7 +9,7 @@ systemctl is-active --quiet systemd-logind-varlink.socket
 echo "LOGIND_INITIAL_STATE_OK $LOGIND_EXPECT"
 
 ip link set lo up
-ssh-keygen -q -t ed25519 -N '' -f /run/logind-test-key
+ssh-keygen -q -t mldsa44-ed25519 -N '' -f /run/logind-test-key
 install -d -m 700 -o spin -g spin /home/spin/.ssh
 install -m 600 -o spin -g spin /run/logind-test-key.pub /home/spin/.ssh/authorized_keys
 systemctl start ssh.socket

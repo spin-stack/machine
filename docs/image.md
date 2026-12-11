@@ -440,7 +440,7 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 | `systemd-firstboot.service` masked | identity | Every boot is a first boot (empty machine-id), so it would run every boot. Identity comes from whoever runs the VM. | function | No first-boot prompt for locale, time zone or root password. |
 | `systemd-machine-id-commit.service` masked | identity | It writes the transient machine ID to disk, which would make a VM's ID survive into its overlay's next boot. | function | Nothing. |
 | `systemd-random-seed.service` masked | identity, removed | A saved seed in the base would be shared. virtio-rng seeds the kernel's RNG, and a restored guest reseeds through vmgenid. | function; one of group C-masks | Nothing. |
-| `spin-machine-sshd-keygen.service`, `sysinit.target.wants/spin-machine-sshd-keygen.service`, `sshd@.service.d/keygen.conf` | added, reordered | Host keys are identity, so the image ships none. Ubuntu's `sshd-keygen.service` carries `ConditionFirstBoot=yes`, which never holds in time here, so without this unit `ssh.service` fails. It makes an Ed25519 key only, from the boot's first dispatch (`DefaultDependencies=no`), so the key is made beside the rest of the boot and not inside the first login. Every sshd, including the per-connection `sshd@` for vsock, waits for it. It does not run when spin's handoff has placed spin's key at `/run/spin/ssh/ssh_host_ed25519_key` (#515). | Ed25519 only: measured, −5.0 [−8.3, −1.8] (lab 44979726719). From the first dispatch: lane 489 → 468 (lab 43483372488); in spin's shape, taken back: −0.8 [−10.5, +3.5], not a gain (lab 45034963004). Skipped on spin's path: −6.9 [−9.6, −2.4] (lab 45086250796, #515). | No ECDSA or RSA host key. A client that accepts only those cannot connect. |
+| `spin-machine-sshd-keygen.service`, `sysinit.target.wants/spin-machine-sshd-keygen.service`, `sshd@.service.d/keygen.conf` | added, reordered | Host keys are identity, so the image ships none. Ubuntu's `sshd-keygen.service` carries `ConditionFirstBoot=yes`, which never holds in time here, so without this unit `ssh.service` fails. It makes the `ssh-mldsa44-ed25519` composite only, from the boot's first dispatch (`DefaultDependencies=no`), so the key is made beside the rest of the boot and not inside the first login. Every sshd, including the per-connection `sshd@` for vsock, waits for it. It does not run when spin's handoff has placed spin's key at `/run/spin/ssh/ssh_host_ed25519_key`, a composite under Ed25519's file name since spin-stack/spin#2864 (#515). | One key: measured, −5.0 [−8.3, −1.8] (lab 44979726719). From the first dispatch: lane 489 → 468 (lab 43483372488); in spin's shape, taken back: −0.8 [−10.5, +3.5], not a gain (lab 45034963004). Skipped on spin's path: −6.9 [−9.6, −2.4] (lab 45086250796, #515). | No classical host key. A client without `ssh-mldsa44-ed25519` (OpenSSH before 10.6) cannot connect. |
 
 ## Packages
 
@@ -593,7 +593,7 @@ and `basic.target`; each of these drop-ins keeps `Conflicts=shutdown.target` and
 | `/etc/pam.d/sshd`, `/etc/pam.d/login` (`pam_motd` commented out), `/etc/motd` (empty) | removed | The distribution's MOTD scripts check for updates, count reboots and advertise a subscription: network calls and package queries in every login. | ladder: −12 on the first login (#240) | No MOTD. |
 | `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d/10-spin-user-ca.conf` | configuration | Certificates are the only way in: `PasswordAuthentication no`, `TrustedUserCAKeys` naming the file spin's supervisor writes. `PermitRootLogin yes` because spin logs in as root, by certificate. | function (docs/machine.md) | No password logins. |
 | `/etc/ssh/sshd_config.d/10-spin-kex.conf` | configuration | One key exchange, `mlkem768x25519-sha256`: post-quantum, and as cheap as curve25519 (40 against 39 ms a login), where sntrup761 took 104 (lab 43479854381). | measured (login cost) | A client older than OpenSSH 9.9 or golang.org/x/crypto/ssh v0.38.0 is refused (`image/README.md`). |
-| `/etc/ssh/sshd_config.d/10-spin-signatures.conf` | configuration | Post-quantum signatures where sshd can take them (#908): host keys `ssh-mldsa44-ed25519` and `ssh-ed25519` and no other, the hybrid first among user keys, and CAs that sign with the hybrid, Ed25519 or P-256, spin's two. | function (spin-stack/spin#2318) | A certificate from an RSA CA is refused. |
+| `/etc/ssh/sshd_config.d/10-spin-signatures.conf` | configuration | Post-quantum signatures and no classical one beside them (#908, spin-stack/spin#2318), as spin's own SSH: the host key `ssh-mldsa44-ed25519`, user keys that and a security key's Ed25519 (`sk-ssh-ed25519`), each bare or certified, and CAs that sign with the composite. | function (spin-stack/spin#2318) | An Ed25519, ECDSA or RSA key, a certificate from any CA but a composite one, and a client before OpenSSH 10.6 are refused. |
 | `/etc/sudoers.d/spin` | configuration | spin has no password, so sudo asks for none. The boundary is the VM. | function | Nothing. |
 | `getty@.service.d/term.conf`, `serial-getty@.service.d/term.conf` | configuration | The kernel command line sets `TERM=dumb` so that systemd does not query the console. A login on the console would inherit it; these give the getty `linux` and `vt220`. | function | Nothing. |
 
@@ -693,16 +693,17 @@ explains it.
   with `mlkem768x25519-sha256` took 40 ms and with curve25519 39 on the bench fleet; sntrup761x25519,
   what OpenSSH 8.5-9.8 picks, took 104, its key generation alone ~39 ms of the client's (lab
   43479854381, 2026-11-13). docs/machine.md says which clients that leaves out.
-- **Post-quantum signatures** (`10-spin-signatures.conf`, #908). OpenSSH 10.6 takes the
-  ML-DSA-44 + Ed25519 composite, `ssh-mldsa44-ed25519`, which holds while either half does.
-  `HostKeyAlgorithms` is that and Ed25519, the key spin hands over and the one its Go clients pin:
-  golang.org/x/crypto/ssh has only the pure `ssh-mldsa-*`, so spin's own logins stay on Ed25519
-  until the two stacks meet (spin-stack/spin#2318). Which host key a client is shown is the
-  client's choice: OpenSSH 10.6p2's ranks Ed25519 first, and is shown the hybrid when it asks for
-  it first. `CASignatureAlgorithms` is the hybrid, Ed25519 (spin's `sshca`) and P-256 (spin's
-  `identity`). spin's `00-spin-owner.conf` sets `PubkeyAcceptedAlgorithms` before this file, so
-  this one's holds only where spin's handoff did not run; OpenSSH's default list has the hybrid
-  in it either way. `task boot:sshd-pq` boots the image and logs into it with its own client.
+- **Post-quantum signatures** (`10-spin-signatures.conf`, #908, spin-stack/spin#2318). OpenSSH
+  10.6 takes the ML-DSA-44 + Ed25519 composite, `ssh-mldsa44-ed25519`, which holds while either
+  half does, and the image takes no classical signature beside it, as spin's own SSH takes none.
+  `HostKeyAlgorithms` is the composite alone, the key spin hands over (spin-stack/spin#2864).
+  `PubkeyAcceptedAlgorithms` is the composite and a security key's Ed25519 (`sk-ssh-ed25519`), the
+  one classical key kept, each bare or certified; `HostbasedAcceptedAlgorithms` is the composite,
+  bare or certified, as a host has no security key. `CASignatureAlgorithms` is the composite, which
+  spin's workspace and git-signing CAs sign with (spin-stack/spin#2860, #2870). spin's
+  `00-spin-owner.conf` sets `PubkeyAcceptedAlgorithms` before this file, certificates alone, so
+  this one's holds only where spin's handoff did not run. `task boot:sshd-pq` boots the image and
+  logs into it with its own client.
 - **root lingers, spin does not.** spin logs in as root, and a login waits for its manager, so
   root's starts in the boot. Started inside the login, the manager cost the first login +44.4
   [+37.7, +52.3] (lab 45030778365); started in the boot, with the sockets' environment read once,
@@ -825,8 +826,9 @@ repeated too quickly"). Every boot here is a first boot, so keys live exactly as
   connected over TCP there were no keys and the per-connection sshd dropped every connection: over
   vsock the image could not be logged into at all (2026-11-12). A drop-in on the template, because
   `Before=sshd@.service` in the keygen unit orders against no instance.
-- **Ed25519 and the hybrid**, `ssh-mldsa44-ed25519` at the path sshd loads by default (#908),
-  each skipped when it exists, so a VM whose provisioner placed its own key keeps it. The hybrid's
+- **The composite alone**, `ssh-mldsa44-ed25519` at the path sshd loads by default (#908),
+  skipped when it exists, so a VM whose provisioner placed its own key keeps it. The Ed25519 key
+  made beside it until spin-stack/spin#2318 is gone: sshd no longer offers it. The composite's
   `ssh-keygen` took 5.8 ms against Ed25519's 5.1 in the median of 30 (laptop, 2026-12-09),
   the process's start most of either.
   Not `ssh-keygen -A`: it also makes RSA, which was the whole cost of the unit (309 ms of
@@ -835,8 +837,9 @@ repeated too quickly"). Every boot here is a first boot, so keys live exactly as
   (2014) takes Ed25519. ECDSA went too: −5.0 [−8.3, −1.8] ms, sshd accepting −4.4 [−6.9, −1.9] (60
   boots each, lab 44979726719, 2026-11-22).
 - **Not when spin hands over its key** (`ConditionPathExists=!/run/spin/ssh/ssh_host_ed25519_key`,
-  #515). spin makes the workspace's key itself and pins it: its vminitd makes an Ed25519 key, the
-  launch claim carries the public half, and spin connects with that key fixed. Before it execs
+  #515). spin makes the workspace's key itself and pins it: its vminitd makes a composite key (an
+  Ed25519 one until spin-stack/spin#2864, whose file name it keeps), the launch claim carries the
+  public half, and spin connects with that key fixed. Before it execs
   systemd, vminitd writes the key to that path, with `sshd_config.d/00-spin-host-key.conf` naming
   it as sshd's only `HostKey` (spin-stack/spin at 1bd3414, `internal/guest/vminit/handoff`). A key
   made here would never be loaded, and ssh.service would wait for it. The path is spin's contract

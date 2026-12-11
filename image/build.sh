@@ -159,7 +159,7 @@ for f in /etc/hostname /etc/resolv.conf /var/lib/dbus/machine-id /var/lib/system
         exit 1
     fi
 done
-if in_image /etc/ssh/ssh_host_ed25519_key; then
+if in_image /etc/ssh/ssh_host_mldsa44_ed25519_key || in_image /etc/ssh/ssh_host_ed25519_key; then
     echo "ERROR: an SSH host key is baked into the base image" >&2
     exit 1
 fi
@@ -263,12 +263,24 @@ in_image /etc/systemd/system/systemd-logind-varlink.socket.d/10-seats.conf || {
     echo "ERROR: sshd does not offer mlkem768x25519-sha256 alone" >&2
     exit 1; }
 "$bin/debugfs" -R "cat /etc/ssh/sshd_config.d/10-spin-signatures.conf" /work/base.raw 2>/dev/null |
-        grep -qx 'HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-ed25519' || {
-    echo "ERROR: sshd does not offer the ssh-mldsa44-ed25519 host key (#908)" >&2
+        grep -qx 'HostKeyAlgorithms ssh-mldsa44-ed25519' || {
+    echo "ERROR: sshd offers a host key other than ssh-mldsa44-ed25519 (spin-stack/spin#2318)" >&2
+    exit 1; }
+"$bin/debugfs" -R "cat /etc/ssh/sshd_config.d/10-spin-signatures.conf" /work/base.raw 2>/dev/null |
+        grep -qx 'CASignatureAlgorithms ssh-mldsa44-ed25519' || {
+    echo "ERROR: sshd trusts a CA that signs with something other than ssh-mldsa44-ed25519 (spin-stack/spin#2318)" >&2
+    exit 1; }
+"$bin/debugfs" -R "cat /etc/ssh/sshd_config.d/10-spin-signatures.conf" /work/base.raw 2>/dev/null |
+        grep -qx 'PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519,sk-ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com' || {
+    echo "ERROR: sshd takes a user key other than ssh-mldsa44-ed25519 or a security key's Ed25519 (spin-stack/spin#2318)" >&2
     exit 1; }
 "$bin/debugfs" -R "cat /usr/lib/systemd/system/spin-machine-sshd-keygen.service" /work/base.raw 2>/dev/null |
         grep -qF 'ssh-keygen -q -t mldsa44-ed25519' || {
     echo "ERROR: spin-machine-sshd-keygen.service makes no ssh-mldsa44-ed25519 host key (#908)" >&2
+    exit 1; }
+"$bin/debugfs" -R "cat /usr/lib/systemd/system/spin-machine-sshd-keygen.service" /work/base.raw 2>/dev/null |
+        grep -qF 'ssh-keygen -q -t ed25519' && {
+    echo "ERROR: spin-machine-sshd-keygen.service makes an Ed25519 host key sshd no longer offers (spin-stack/spin#2318)" >&2
     exit 1; }
 sshd_version=$(awk '$1 == "openssh-server" { v = $2; sub(/^[0-9]+:/, "", v); print v }' "$SHARE/packages.txt")
 sshd_says="OpenSSH_${sshd_version%%-*} Ubuntu-${sshd_version#*-}"

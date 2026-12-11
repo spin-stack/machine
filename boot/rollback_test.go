@@ -4,7 +4,6 @@ package boot_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -95,7 +94,7 @@ func newRollback(t *testing.T) *rollback {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, key, err := ed25519.GenerateKey(nil)
+	key, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
 		t.Fatal(err)
 	}

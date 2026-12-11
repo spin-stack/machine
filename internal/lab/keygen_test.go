@@ -28,37 +28,54 @@ func setUp(t *testing.T, e Edit, root string) error {
 	return nil
 }
 
-// spin's handoff puts a fresh Ed25519 key where the drop-in tells sshd to read it, and the image's
-// keygen, as this checkout builds it, does not run when that key is there.
+// spin's handoff puts a host key where the drop-in tells sshd to read it, of the kind the image's
+// sshd takes, and the image's keygen, as this checkout builds it, does not run when that key is
+// there.
 func TestSpinsHandoffKeyIsTheOneTheKeygenStepsAsideFor(t *testing.T) {
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		t.Skip("no ssh-keygen here")
-	}
-	root := t.TempDir()
-	if err := setUp(t, spinHandoff, root); err != nil {
-		t.Fatal(err)
-	}
-	// The key as the init reads it: sourced, and printed by printf.
-	b, err := exec.Command("sh", "-c", `. "$1"; printf '%s\n' "$key"`, "sh", filepath.Join(root, "usr/local/lib/spin-lab/host-key")).Output()
+	k, err := NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := xssh.ParsePrivateKey(b)
-	if err != nil || signer.PublicKey().Type() != xssh.KeyAlgoED25519 {
-		t.Fatalf("the handed-over key: %v, %v", signer, err)
-	}
-	if fi, err := os.Stat(filepath.Join(root, spinHandoffInit)); err != nil || fi.Mode().Perm()&0o100 == 0 {
-		t.Errorf("the handoff's init is not executable: %v, %v", fi, err)
+	for name, want := range map[string]string{
+		"an image from #947 on":     xssh.KeyAlgoMLDSA44Ed25519,
+		"an image from before #947": xssh.KeyAlgoED25519,
+	} {
+		root := t.TempDir()
+		if want == xssh.KeyAlgoMLDSA44Ed25519 {
+			write(t, filepath.Join(root, "etc/ssh/sshd_config.d/10-spin-signatures.conf"), nil)
+		}
+		if err := setUp(t, k.handoff(), root); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, "usr/local/lib/spin-lab")
+		if left, err := os.ReadDir(dir); err != nil || len(left) != 1 {
+			t.Errorf("%s: the handoff leaves %v in the overlay (%v), not its one key", name, left, err)
+		}
+		if fi, err := os.Stat(filepath.Join(dir, "host-key")); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: the handed-over key's file: %v, %v", name, fi, err)
+		}
+		// The key as the init reads it: sourced, and printed by printf.
+		b, err := exec.Command("sh", "-c", `. "$1"; printf '%s\n' "$key"`, "sh", filepath.Join(dir, "host-key")).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if signer, err := xssh.ParsePrivateKey(b); err != nil || signer.PublicKey().Type() != want {
+			t.Errorf("%s: the handed-over key: %v, %v; want %s", name, signer, err, want)
+		}
+		if fi, err := os.Stat(filepath.Join(root, spinHandoffInit)); err != nil || fi.Mode().Perm()&0o100 == 0 {
+			t.Errorf("the handoff's init is not executable: %v, %v", fi, err)
+		}
 	}
 	const key = "/run/spin/ssh/ssh_host_ed25519_key"
-	init := spinHandoff.Files[spinHandoffInit]
-	if dropIn := spinHandoff.Files["/etc/ssh/sshd_config.d/00-spin-host-key.conf"]; dropIn != "HostKey "+key+"\n" ||
+	handoff := k.handoff()
+	init := handoff.Files[spinHandoffInit]
+	if dropIn := handoff.Files["/etc/ssh/sshd_config.d/00-spin-host-key.conf"]; dropIn != "HostKey "+key+"\n" ||
 		!strings.Contains(init, "\nprintf '%s\\n' \"$key\" > "+key+"\n") ||
 		!strings.HasSuffix(init, "exec /sbin/init\n") {
 		t.Errorf("the handoff places its key somewhere sshd is not told to read: %q, %q", dropIn, init)
 	}
 
-	b, err = os.ReadFile(filepath.Join(checkoutRoot(t), "image/mkosi.extra/usr/local/lib/spin-base/rootfs/usr/lib/systemd/system/spin-machine-sshd-keygen.service"))
+	b, err := os.ReadFile(filepath.Join(checkoutRoot(t), "image/mkosi.extra/usr/local/lib/spin-base/rootfs/usr/lib/systemd/system/spin-machine-sshd-keygen.service"))
 	if err != nil {
 		t.Fatal(err)
 	}

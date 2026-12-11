@@ -26,9 +26,10 @@ KexAlgorithms mlkem768x25519-sha256
 EOF
 
 cat <<'EOF' > /etc/ssh/sshd_config.d/10-spin-signatures.conf
-HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-ed25519
-PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519
-CASignatureAlgorithms ssh-mldsa44-ed25519,ssh-ed25519,ecdsa-sha2-nistp256
+HostKeyAlgorithms ssh-mldsa44-ed25519
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519,sk-ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com
+HostbasedAcceptedAlgorithms ssh-mldsa44-ed25519-cert,ssh-mldsa44-ed25519
+CASignatureAlgorithms ssh-mldsa44-ed25519
 EOF
 
 grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config || {
