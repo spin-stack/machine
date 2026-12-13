@@ -131,6 +131,7 @@ jobs:
       # Makes the trees, runs the probe, writes result.json and puts the table on the summary.
       - name: Sample memory
         run: |
+          echo "lru_gen: $(cat /sys/kernel/mm/lru_gen/enabled) min_ttl_ms=$(cat /sys/kernel/mm/lru_gen/min_ttl_ms)"; grep -rs min_ttl /etc/tmpfiles.d /usr/lib/tmpfiles.d /etc/sysctl.d /etc/systemd || true
           nproc; free -m; cat /proc/swaps; sysctl vm.dirty_ratio vm.dirty_background_ratio vm.min_free_kbytes vm.overcommit_memory vm.watermark_scale_factor
           nohup sh -c 'while :; do echo "@ $(date +%T.%N | cut -c1-12)"; grep -E "^(MemFree|MemAvailable|Cached|Dirty|Writeback|Shmem|AnonPages|Active\(file\)|Inactive\(file\)|Unevictable|Mlocked|SUnreclaim|PageTables|KReclaimable):" /proc/meminfo | tr -s " " | tr "\n" " "; echo; ps -eo rss,comm --sort=-rss | sed -n 2,6p | tr -s " " | tr "\n" ";"; echo; sleep 0.5; done' > /tmp/mem.log 2>&1 &
 
