@@ -324,13 +324,11 @@ func partArgs(o Options, p Part) ([]string, error) {
 	case "systemd":
 		args = append(args, "--build-arg", "SYSTEMD_EXPERIMENT="+o.SystemdExperiment)
 	case "shirudo":
-		for _, n := range []string{"shirudo", "tpm2-tss"} {
-			e, err := o.Pins.Get(n)
-			if err != nil {
-				return nil, err
-			}
-			args = append(args, "--build-arg", strings.ToUpper(strings.ReplaceAll(n, "-", "_"))+"_SOURCE="+e.Source)
+		e, err := o.Pins.Get("shirudo")
+		if err != nil {
+			return nil, err
 		}
+		args = append(args, "--build-arg", "SHIRUDO_SOURCE="+e.Source)
 	}
 	return args, nil
 }

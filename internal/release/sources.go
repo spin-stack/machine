@@ -95,7 +95,7 @@ func Sources(version string, pins *versions.Versions) (string, error) {
 		e.Version, e.URL(), e.Pin,
 		k.Version, k.URL(), k.Pin,
 		sh.Pin, sh.Source, sh.Pin, us.Version, ll.Version,
-		ssl.Version, ssl.URL(), ssl.Pin, c.Version, c.URL(), c.Pin, tss.Version, tss.Source, tss.Pin,
+		ssl.Version, ssl.URL(), ssl.Pin, c.Version, c.URL(), c.Pin, tss.Version, tss.URL(), tss.Pin,
 		OperatorTarball(version), ll.Version, ll.URL(), ll.Pin, us.Version,
 		version,
 		s.Version, s.Version, s.URL(), s.Pin,
@@ -212,7 +212,8 @@ curl %s, linked into shirudo
   built by: shirudo's Makefile.target-deps, unpatched, static, against the OpenSSL above
 
 TPM2-TSS %s, linked into shirudo
-  source:   %s, commit %s
+  source:   %s
+  sha256:   %s
   licence:  BSD-2-Clause
   built by: shirudo's Makefile.target-deps, static, against the OpenSSL above, with the
             patches in patches/tpm2-tss of the shirudo commit above applied

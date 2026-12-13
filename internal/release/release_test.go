@@ -589,7 +589,7 @@ func TestSourcesNameEachPartsSourceByItsPin(t *testing.T) {
 	if !strings.HasPrefix(text, "spin-machine v20261119.07\n") {
 		t.Errorf("SOURCES begins %q", text[:40])
 	}
-	for _, name := range []string{"qemu", "kernel", "e2fsprogs", "systemd-source", "openssh-source", "openssl", "curl"} {
+	for _, name := range []string{"qemu", "kernel", "e2fsprogs", "systemd-source", "openssh-source", "openssl", "curl", "tpm2-tss"} {
 		e, _ := v.Get(name)
 		if !strings.Contains(text, e.URL()) || !strings.Contains(text, e.Pin) || !strings.Contains(text, e.Version) {
 			t.Errorf("SOURCES does not name %s's %s, %s and %s", name, e.Version, e.URL(), e.Pin)
@@ -602,11 +602,8 @@ func TestSourcesNameEachPartsSourceByItsPin(t *testing.T) {
 	if !strings.Contains(text, "\nspin-machine v20261119.07\n  binary:   usr/share/spin-stack/bin/spin-machine") {
 		t.Error("SOURCES does not name spin-machine at the release's version")
 	}
-	for _, name := range []string{"shirudo", "tpm2-tss"} {
-		e, _ := v.Get(name)
-		if !strings.Contains(text, e.Source+", commit "+e.Pin) {
-			t.Errorf("SOURCES does not name %s's commit %s of %s", name, e.Pin, e.Source)
-		}
+	if sh, _ := v.Get("shirudo"); !strings.Contains(text, sh.Source+", commit "+sh.Pin) {
+		t.Errorf("SOURCES does not name shirudo's commit %s of %s", sh.Pin, sh.Source)
 	}
 	if !strings.Contains(text, "\nshirudo "+func() string { e, _ := v.Get("shirudo"); return e.Pin }()+"\n  binary:   usr/share/spin-stack/guest/shirudo") {
 		t.Error("SOURCES does not name shirudo's binary at its commit")
