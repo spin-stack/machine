@@ -429,6 +429,9 @@ jobs:
       - name: Load vhost_vsock
         run: task vsock
 
+      - name: Reclaim as spin's runners
+        run: task reclaim
+
       - name: A checkpoint stops the guest briefly
         run: spin-machine-dev lab check checkpoint-pause --tree "release=--from release:$VERSION"
 
