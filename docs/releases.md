@@ -58,8 +58,9 @@ First SSH login, ms p50/p95. Δ is the p50 against the release before it, booted
 | v20261211.01 | 1028 / 1178 | +20.7 [-18.1, +59.7] within noise | 81.9 / 87.7 | +0.1 [-1.9, +3.5] within noise | 992 / 1108 | 86.6 / 94.9 |
 | v20261211.02 | 1021 / 1204 | +14.8 [-24.1, +53.3] within noise | 80.9 / 102 | -0.4 [-3.6, +4.0] within noise | 984 / 1120 | 84.2 / 92.9 |
 | v20261211.03 | 1003 / 1096 | -8.8 [-28.8, +53.2] within noise | 83.8 / 118 | -0.7 [-3.8, +2.5] within noise | 993 / 1086 | 84.5 / 91.9 |
+| v20261213.01 | 1029 / 1113 | +22.3 [-10.1, +46.3] within noise | 83.7 / 93.7 | +0.6 [-0.1, +3.2] within noise | 999 / 1104 | 86.9 / 94.5 |
 
-v20261211.03 against the goal: cold +903 ms, restore -16 ms.
+v20261213.01 against the goal: cold +929 ms, restore -16 ms.
 
 ## Diagnostics
 
@@ -113,6 +114,7 @@ Not targets: what moves behind the goal's numbers (docs/measuring.md, "The goal"
 | v20261211.01 | 162 | 257 | 177 | 319 |
 | v20261211.02 | 168 | 257 | 176 | 319 |
 | v20261211.03 | 159 | 258 | 175 | 319 |
+| v20261213.01 | 164 | 264 | 179 | 319 |
 
 ## Bounds
 
@@ -166,6 +168,7 @@ Never candidates, measured with each release so that they stay bounds (docs/meas
 | v20261211.01 | 989 / 1084 | 860 / 983 | -128.7 [-182.2, -100.0] |
 | v20261211.02 | 992 / 1142 | 826 / 938 | -165.4 [-203.0, -138.2] |
 | v20261211.03 | 996 / 1052 | 839 / 930 | -156.4 [-186.8, -114.5] |
+| v20261213.01 | 1052 / 1148 | 853 / 917 | -199.1 [-233.2, -141.3] |
 
 ## Where each was measured
 
@@ -217,3 +220,4 @@ Never candidates, measured with each release so that they stay bounds (docs/meas
 | [v20261211.01](releases/v20261211.01.json) | 2026-12-11 | c8id.4xlarge, nested | 1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo | 20 | v20261210.02 | [48688154368](https://github.com/spin-stack/machine/actions/runs/48688154368) | [processes](releases/v20261211.01-bootchart.svg) | [units](releases/v20261211.01-plot.svg) | [ledger](releases/v20261211.01-ledger.txt) | [chain](releases/v20261211.01-chain.txt) | [order](releases/v20261211.01-order.svg) |
 | [v20261211.02](releases/v20261211.02.json) | 2026-12-11 | c8id.4xlarge, nested | 1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo | 20 | v20261211.01 | [48773116126](https://github.com/spin-stack/machine/actions/runs/48773116126) | [processes](releases/v20261211.02-bootchart.svg) | [units](releases/v20261211.02-plot.svg) | [ledger](releases/v20261211.02-ledger.txt) | [chain](releases/v20261211.02-chain.txt) | [order](releases/v20261211.02-order.svg) |
 | [v20261211.03](releases/v20261211.03.json) | 2026-12-11 | c8id.4xlarge, nested | 1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo | 20 | v20261211.02 | [48796834121](https://github.com/spin-stack/machine/actions/runs/48796834121) | [processes](releases/v20261211.03-bootchart.svg) | [units](releases/v20261211.03-plot.svg) | [ledger](releases/v20261211.03-ledger.txt) | [chain](releases/v20261211.03-chain.txt) | [order](releases/v20261211.03-order.svg) |
+| [v20261213.01](releases/v20261213.01.json) | 2026-12-13 | c8id.4xlarge, nested | 1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo | 20 | v20261211.03 | [49072667178](https://github.com/spin-stack/machine/actions/runs/49072667178) | [processes](releases/v20261213.01-bootchart.svg) | [units](releases/v20261213.01-plot.svg) | [ledger](releases/v20261213.01-ledger.txt) | [chain](releases/v20261213.01-chain.txt) | [order](releases/v20261213.01-order.svg) |
