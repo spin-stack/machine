@@ -129,8 +129,19 @@ jobs:
         run: task graphviz
 
       # Makes the trees, runs the probe, writes result.json and puts the table on the summary.
+      - name: Sample memory
+        run: |
+          nproc; free -m; cat /proc/swaps; sysctl vm.dirty_ratio vm.dirty_background_ratio vm.min_free_kbytes vm.overcommit_memory vm.watermark_scale_factor
+          nohup sh -c 'while :; do echo "@ $(date +%T.%N | cut -c1-12)"; grep -E "^(MemFree|MemAvailable|Cached|Dirty|Writeback|Shmem|AnonPages|Active\(file\)|Inactive\(file\)|Unevictable|Mlocked|SUnreclaim|PageTables|KReclaimable):" /proc/meminfo | tr -s " " | tr "\n" " "; echo; ps -eo rss,comm --sort=-rss | sed -n 2,6p | tr -s " " | tr "\n" ";"; echo; sleep 0.5; done' > /tmp/mem.log 2>&1 &
+
       - name: Run the experiment
         run: task lab:ci
+
+      - name: Memory at the end
+        if: always()
+        run: |
+          sudo dmesg -T | grep -B5 -A120 -m3 -i "invoked oom-killer" || sudo dmesg -T | tail -50
+          echo ==== last samples; tail -n 120 /tmp/mem.log
 
       # result.json, and what a probe kept beside it for a person to read: bootchart's charts.
       - name: Keep the result
