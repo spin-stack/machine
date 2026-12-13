@@ -123,6 +123,10 @@ jobs:
       - name: Load vhost_vsock
         run: task vsock
 
+      - name: Reclaim as spin's runners
+        if: inputs.probe == 'check:checkpoint-pause'
+        run: task reclaim
+
       # graphviz draws the bootchart probe's ordering graph, which it keeps as dot without it.
       - name: Install graphviz
         if: inputs.probe == 'bootchart'

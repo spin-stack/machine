@@ -6,7 +6,9 @@ import (
 	"cmp"
 	"context"
 	"debug/elf"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -310,6 +312,7 @@ const shortMemoryHeadroom = 4 << 30
 // bench, which has no swap either.
 func shortOfMemory(t *testing.T) {
 	t.Helper()
+	runnersReclaim(t)
 	size := memAvailable(t) - shortMemoryHeadroom
 	if size <= 0 {
 		t.Fatalf("the host has under %d MiB available to take", shortMemoryHeadroom>>20)
@@ -332,6 +335,25 @@ func withoutSwap(t *testing.T) {
 	}
 	if lines := strings.Split(strings.TrimSpace(string(swaps)), "\n"); len(lines) > 1 {
 		t.Skipf("this host swaps to %s, and a runner has no swap", strings.Fields(lines[1])[0])
+	}
+}
+
+// runnersReclaim fails a test on a host whose MGLRU kills where spin's runners reclaim: with
+// min_ttl_ms set, kswapd kills the largest process once every file page left is younger than it,
+// free memory or not. Taken memory makes that this test, killed with ~2 GiB free while the saves'
+// dirty pages were all under a second old (#973). spin's runners leave it 0 (spin-ami's
+// kernel/host.config); `task reclaim` sets it.
+func runnersReclaim(t *testing.T) {
+	t.Helper()
+	b, err := os.ReadFile("/sys/kernel/mm/lru_gen/min_ttl_ms")
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ttl := strings.TrimSpace(string(b)); ttl != "0" {
+		t.Fatalf("this host's MGLRU min_ttl_ms is %s, and spin's runners' is 0: kswapd would kill the test with memory free (task reclaim)", ttl)
 	}
 }
 

@@ -122,6 +122,15 @@ tasks:
     cmds:
       - '{{.SPIN_MACHINE_DEV}} vsock'
 
+  reclaim:
+    desc: >-
+      MGLRU's min_ttl_ms at 0, as on spin's runners (spin-ami's kernel/host.config): the bench's
+      kernel keeps it at 1000, where kswapd kills the largest process while ~2 GiB are free, once
+      every file page left is under a second old (#973). boot:checkpoint-pause's host short of
+      memory refuses any other value (lab.yml and release.yml run it by this name).
+    cmds:
+      - echo 0 | sudo tee /sys/kernel/mm/lru_gen/min_ttl_ms
+
   graphviz:
     desc: graphviz's dot, which draws the bootchart probe's ordering graph (lab.yml runs it by this name); the probe keeps the graph as dot without it.
     status:
