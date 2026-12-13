@@ -1,0 +1,142 @@
+{
+  "release": "v20261213.01",
+  "measured": "2026-12-13T06:05:09Z",
+  "host": "c8id.4xlarge, nested",
+  "shape": "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo",
+  "reps": 20,
+  "run": "https://github.com/spin-stack/machine/actions/runs/49072667178",
+  "numbers": {
+    "cold": {
+      "p50": 1029,
+      "p95": 1113
+    },
+    "cold-ahead": {
+      "p50": 998.6,
+      "p95": 1103.6
+    },
+    "floor": {
+      "p50": 852.8,
+      "p95": 917.2
+    },
+    "floor-lane": {
+      "p50": 1051.9,
+      "p95": 1147.9
+    },
+    "kernel-ms": {
+      "p50": 179.1,
+      "p95": 181
+    },
+    "qemu-rss-mib": {
+      "p50": 318.8,
+      "p95": 321.6
+    },
+    "restore": {
+      "p50": 83.7,
+      "p95": 93.7
+    },
+    "restore-ahead": {
+      "p50": 86.9,
+      "p95": 94.5
+    },
+    "save-ms": {
+      "p50": 163.7,
+      "p95": 172.4
+    },
+    "state-mib": {
+      "p50": 263.6,
+      "p95": 265.8
+    }
+  },
+  "against": {
+    "release": "v20261211.03",
+    "numbers": {
+      "cold": {
+        "p50": 1006.7,
+        "p95": 1101.7
+      },
+      "cold-ahead": {
+        "p50": 1006.8,
+        "p95": 1193
+      },
+      "kernel-ms": {
+        "p50": 179.8,
+        "p95": 182.7
+      },
+      "qemu-rss-mib": {
+        "p50": 318.8,
+        "p95": 320.8
+      },
+      "restore": {
+        "p50": 83.1,
+        "p95": 94.4
+      },
+      "restore-ahead": {
+        "p50": 87.2,
+        "p95": 89.9
+      },
+      "save-ms": {
+        "p50": 165.3,
+        "p95": 179.5
+      },
+      "state-mib": {
+        "p50": 264.5,
+        "p95": 266.1
+      }
+    },
+    "delta": {
+      "cold": {
+        "p50": 22.3,
+        "lo": -10.1,
+        "hi": 46.3
+      },
+      "cold-ahead": {
+        "p50": -8.3,
+        "lo": -54.5,
+        "hi": 30.5
+      },
+      "kernel-ms": {
+        "p50": -0.8,
+        "lo": -2.3,
+        "hi": 0.7
+      },
+      "qemu-rss-mib": {
+        "p50": -0,
+        "lo": -0.9,
+        "hi": 1.8
+      },
+      "restore": {
+        "p50": 0.6,
+        "lo": -0.1,
+        "hi": 3.2
+      },
+      "restore-ahead": {
+        "p50": -0.3,
+        "lo": -2,
+        "hi": 3.3
+      },
+      "save-ms": {
+        "p50": -1.6,
+        "lo": -6.5,
+        "hi": 2.8
+      },
+      "state-mib": {
+        "p50": -1,
+        "lo": -7.7,
+        "hi": 8.6
+      }
+    }
+  },
+  "bounds": {
+    "floor": {
+      "p50": -199.1,
+      "lo": -233.2,
+      "hi": -141.3
+    }
+  },
+  "bootchart": "v20261213.01-bootchart.svg",
+  "plot": "v20261213.01-plot.svg",
+  "ledger": "v20261213.01-ledger.txt",
+  "chain": "v20261213.01-chain.txt",
+  "order": "v20261213.01-order.dot",
+  "graph": "v20261213.01-order.svg"
+}
