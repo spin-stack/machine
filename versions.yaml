@@ -180,7 +180,7 @@
   kind: git
   source: https://github.com/spin-stack/shirudo.git
   version: spinbox
-  pin: c1811cb909925d1d6129dd966707412572b32f73
+  pin: 266f82b887e1f2775ba838eb6b2363494a764e02
   track: branch
   bump: spin-machine-dev bump
   note: >-
@@ -207,8 +207,8 @@
 - name: openssl
   kind: download
   source: https://github.com/openssl/openssl/releases/download/openssl-{version}/openssl-{version}.tar.gz
-  version: 3.5.9
-  pin: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+  version: 3.5.10
+  pin: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
   track: follows shirudo's Makefile.target-deps at the shirudo pin
   note: >-
     shirudo/Dockerfile: the OpenSSL statically linked into guest/shirudo, at the version shirudo's
@@ -218,8 +218,8 @@
 - name: curl
   kind: download
   source: https://curl.se/download/curl-{version}.tar.xz
-  version: 8.18.0
-  pin: 40df79166e74aa20149365e11ee4c798a46ad57c34e4f68fd13100e2c9a91946
+  version: 8.24.0
+  pin: fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
   track: follows shirudo's Makefile.target-deps at the shirudo pin
   note: >-
     shirudo/Dockerfile: the libcurl statically linked into guest/shirudo, built against the
@@ -227,15 +227,15 @@
     with shirudo, as openssl does.
 
 - name: tpm2-tss
-  kind: git
-  source: https://github.com/tpm2-software/tpm2-tss.git
-  version: 4.2.0
-  pin: 506c5e6db0c8514f321dc16a0da2580483f3df04
+  kind: download
+  source: https://github.com/tpm2-software/tpm2-tss/releases/download/{version}/tpm2-tss-{version}.tar.gz
+  version: 4.2.1
+  pin: d4aadbc1610876385a370494bbfd7d994356f446dff60cd09eea5933befb1471
   track: follows shirudo's Makefile.target-deps at the shirudo pin
   note: >-
-    shirudo/Dockerfile: the TPM2-TSS statically linked into guest/shirudo, the tag's commit,
-    at the version shirudo's Makefile.target-deps names at the shirudo pin. Moves with shirudo,
-    as openssl does.
+    shirudo/Dockerfile: the TPM2-TSS statically linked into guest/shirudo, the release tarball
+    at the version and sha256 shirudo's Makefile.target-deps names at the shirudo pin, which also
+    checks its maintainer's signature. Moves with shirudo, as openssl does.
 
 - name: ubuntu-snapshot
   kind: date

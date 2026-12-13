@@ -13,9 +13,10 @@
 # (the `kernel` build context, _output/kernel): left to itself shirudo's Makefile reads the
 # build host's /sys/kernel/btf/vmlinux, and the binary would depend on whichever runner made it.
 #
-# Every tarball is checked against versions.yaml's sha256 and TPM2-TSS against its commit before
-# shirudo's Makefile sees it: placed where Makefile.target-deps looks, it downloads nothing. The
-# versions it builds are shirudo's, and the build refuses a pin that names other ones.
+# Every tarball is checked against versions.yaml's sha256 before shirudo's Makefile sees it:
+# placed where Makefile.target-deps looks, with TPM2-TSS's signature and its maintainer's key, which
+# the Makefile checks against the fingerprint it pins, it downloads nothing. The versions it builds
+# are shirudo's, and the build refuses a pin that names other ones.
 ARG ALPINE_IMAGE
 ARG UBUNTU_IMAGE
 
@@ -79,9 +80,8 @@ ARG OPENSSL_VERSION
 ARG OPENSSL_SHA256
 ARG CURL_VERSION
 ARG CURL_SHA256
-ARG TPM2_TSS_SOURCE
 ARG TPM2_TSS_VERSION
-ARG TPM2_TSS_COMMIT
+ARG TPM2_TSS_SHA256
 ARG LLVM_VERSION
 COPY --from=source /src/shirudo /src/shirudo
 WORKDIR /src/shirudo
@@ -95,10 +95,11 @@ RUN for v in OPENSSL:"${OPENSSL_VERSION}" CURL:"${CURL_VERSION}" TSS:"${TPM2_TSS
 RUN mkdir -p build/target-deps/src && cd build/target-deps/src && \
     curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" -o "openssl-${OPENSSL_VERSION}.tar.gz" && \
     curl -fsSL "https://curl.se/download/curl-${CURL_VERSION}.tar.xz" -o "curl-${CURL_VERSION}.tar.xz" && \
-    printf '%s  %s\n' "${OPENSSL_SHA256}" "openssl-${OPENSSL_VERSION}.tar.gz" "${CURL_SHA256}" "curl-${CURL_VERSION}.tar.xz" | sha256sum -c - && \
-    git init -q "tpm2-tss-${TPM2_TSS_VERSION}" && cd "tpm2-tss-${TPM2_TSS_VERSION}" && \
-    git fetch -q --depth 1 "${TPM2_TSS_SOURCE}" "${TPM2_TSS_COMMIT}" && git checkout -q FETCH_HEAD && \
-    test "$(git rev-parse HEAD)" = "${TPM2_TSS_COMMIT}"
+    curl -fsSL "https://github.com/tpm2-software/tpm2-tss/releases/download/${TPM2_TSS_VERSION}/tpm2-tss-${TPM2_TSS_VERSION}.tar.gz" -o "tpm2-tss-${TPM2_TSS_VERSION}.tar.gz" && \
+    curl -fsSL "https://github.com/tpm2-software/tpm2-tss/releases/download/${TPM2_TSS_VERSION}/tpm2-tss-${TPM2_TSS_VERSION}.tar.gz.asc" -o "tpm2-tss-${TPM2_TSS_VERSION}.tar.gz.asc" && \
+    curl -fsSL https://github.com/moritzbuhl.gpg -o tpm2-tss-release-key.asc && \
+    printf '%s  %s\n' "${OPENSSL_SHA256}" "openssl-${OPENSSL_VERSION}.tar.gz" "${CURL_SHA256}" "curl-${CURL_VERSION}.tar.xz" \
+      "${TPM2_TSS_SHA256}" "tpm2-tss-${TPM2_TSS_VERSION}.tar.gz" | sha256sum -c -
 # Without a network: every input is in place above, and a download shirudo's Makefile adds after a
 # bump fails here, by name, instead of entering the release unpinned. SOURCE_DATE_EPOCH is the
 # commit's: OpenSSL writes its build's wall clock into the binary ("built on:") otherwise, and two
