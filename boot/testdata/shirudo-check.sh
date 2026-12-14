@@ -16,6 +16,16 @@ journalctl -b -u shirudo-initrd.service --no-pager -o cat | grep -q '^init: comp
 sh /shirudo-root.sh
 journalctl -b -u shirudo-initrd.service -u shirudo.service -u shirudo-handover.service --no-pager -o short-monotonic
 
+# The first NIC's coldplug starts the reconcile, which refuses while the initrd's eventlog record is
+# still pending, so a unit that ran before the handover adopted it failed on about half the boots
+# (#1005). A shirudo from spin-stack/shirudo 7ff10eae on orders it after the handover.
+if [ -e /etc/udev/rules.d/90-shirudo-xdp-reconcile.rules ] &&
+	journalctl -b -u shirudo-xdp-reconcile.service --no-pager -o cat | grep -q 'Failed with result'; then
+	journalctl -b -u shirudo-xdp-reconcile.service -u shirudo-handover.service --no-pager -o short-monotonic
+	echo "shirudo-xdp-reconcile.service failed in this boot"
+	exit 1
+fi
+
 # PCR 11 holds systemd's boot phases, enter-initrd and leave-initrd at least, measured before
 # shirudo's init in the initrd reads it: the machine asks a guest with a TPM for a measured OS on
 # its command line, as it boots no UKI (#773). An image whose systemd measures only under a UKI
