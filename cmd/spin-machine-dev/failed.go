@@ -4,7 +4,6 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -29,18 +28,11 @@ title, open or closed, is not opened again.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			title := failedOnMainTitle(args[0], cmp.Or(day, time.Now().UTC().Format(time.DateOnly)))
-			url, err := issueTitled(c.Context(), title)
-			if err != nil {
+			body := "The daily " + args[0] + " run on main failed: " + run + ". Its log says which job and why, " +
+				"and the workflow's header says what it checks and how a failure is answered.\n"
+			if _, err := openIssue(c, title, func() (string, error) { return body, nil }); err != nil {
 				return couldNot(err)
 			}
-			if url == "" {
-				body := "The daily " + args[0] + " run on main failed: " + run + ". Its log says which job and why, " +
-					"and the workflow's header says what it checks and how a failure is answered.\n"
-				if url, err = gh(c.Context(), "issue", "create", "-R", github().Repo, "--title", title, "--body", body); err != nil {
-					return couldNot(fmt.Errorf("opening %q: %w", title, err))
-				}
-			}
-			say(c, "%s: %s", title, url)
 			return nil
 		},
 	}

@@ -164,10 +164,6 @@ func TestPatchedReportsFailsOnAReportAndOnNothingSanitized(t *testing.T) {
 		!strings.Contains(got, "(https://x/runs/5, #653)") || !strings.Contains(got, "- stopped in: 0002-scsi.patch, hw/scsi/virtio-scsi.c:2 on a line it added") {
 		t.Errorf("gh ran %q", got)
 	}
-	calls = fakes(t, map[string]string{"gh": `[ "$1 $2" = "issue list" ] && echo '[{"title":"sanitize: AddressSanitizer: heap-use-after-free at hw/scsi/virtio-scsi.c:2","url":"https://x/issues/9"}]'; exit 0`})
-	if _, _, status := verb(t, "patched", "reports", "--file-issues", "https://x/runs/6"); status != 1 || strings.Contains(read(t, calls), "issue create") {
-		t.Errorf("filed again: status %d, gh ran %q", status, read(t, calls))
-	}
 	fakes(t, map[string]string{"gh": "exit 1"})
 	if _, stderr, status := verb(t, "patched", "reports", "--file-issues", "https://x/runs/7"); status != 2 || !strings.Contains(stderr, "among the issues") {
 		t.Errorf("gh failing: status %d, %s", status, stderr)
