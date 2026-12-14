@@ -5,10 +5,10 @@ package boot_test
 import (
 	"io"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/spin-stack/machine/internal/lab"
 	xssh "golang.org/x/crypto/ssh"
 )
 
@@ -69,8 +69,9 @@ func TestSSHDDelaysOnlyAFailure(t *testing.T) {
 		_ = c.Close()
 		signed = append(signed, answered.Sub(k.signed))
 	}
-	t.Logf("a login's signed request answered in %s, the median of %d: %v", median(signed), logins, signed)
-	if m := median(signed); m >= minimumDelay {
+	m, _ := lab.Percentile(signed, .5)
+	t.Logf("a login's signed request answered in %s, the median of %d: %v", m, logins, signed)
+	if m >= minimumDelay {
 		t.Errorf("the signed request that logs in took %s in the median: sshd delays a login after PK_OK or after its success", m)
 	}
 }
@@ -136,10 +137,4 @@ func newKey(t *testing.T) xssh.Signer {
 		t.Fatal(err)
 	}
 	return s
-}
-
-func median(d []time.Duration) time.Duration {
-	s := slices.Clone(d)
-	slices.Sort(s)
-	return s[len(s)/2]
 }
