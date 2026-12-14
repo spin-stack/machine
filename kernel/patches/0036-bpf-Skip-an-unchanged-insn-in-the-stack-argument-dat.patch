@@ -12,11 +12,12 @@ Transfer only an insn whose input changed since it was last
 transferred. Its output would be the one it gave then, and joining
 that output into a successor again changes nothing: a join only moves
 its input down the lattice, and whatever it already took stays below
-the result of any later join (checked for the join of every pair of
-values, over random chains of later joins, in user space). So every
+the result of any later join (checked in user space for every chain
+of later joins over 72 values closed under the join: every kind, and
+offset sets past the four the join keeps). So every
 pass changes what it changed before, the iteration stops after the
-same pass, and the fixed point is the same. The level 2 log prints
-every transferred insn, so with it every insn is transferred as before.
+same pass, and the fixed point is the same. The level 2 log shows
+every pass's transfers and joins, so with it nothing is skipped.
 
 half_spis_to_slots() tested both halves of every slot up to the
 widest stack. Visit the set bits instead; a slot still counts only
@@ -32,11 +33,11 @@ Local patch for this machine. Not upstream.
 
 Assisted-by: LLM
 ---
- kernel/bpf/liveness.c | 45 +++++++++++++++++++++++++++++++++----------
- 1 file changed, 35 insertions(+), 10 deletions(-)
+ kernel/bpf/liveness.c | 47 ++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 37 insertions(+), 10 deletions(-)
 
 diff --git a/kernel/bpf/liveness.c b/kernel/bpf/liveness.c
-index 75d9af4921de..0a2ddf0bec80 100644
+index 75d9af4921de..27e6a85b0dc7 100644
 --- a/kernel/bpf/liveness.c
 +++ b/kernel/bpf/liveness.c
 @@ -721,11 +721,12 @@ static int cmp_instances(const void *pa, const void *pb)
@@ -67,11 +68,12 @@ index 75d9af4921de..0a2ddf0bec80 100644
  	int i, p, r, err = -ENOMEM;
  
  	at_in = kvmalloc_objs(*at_in, len, GFP_KERNEL_ACCOUNT);
-@@ -2008,6 +2011,11 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+@@ -2008,6 +2011,12 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
  	if (!at_stack_out)
  		goto err_free;
  
-+	dirty = bitmap_alloc(len, GFP_KERNEL_ACCOUNT);
++	dirty = kvmalloc_array(BITS_TO_LONGS(len), sizeof(*dirty),
++			       GFP_KERNEL_ACCOUNT);
 +	if (!dirty)
 +		goto err_free;
 +	bitmap_fill(dirty, len);
@@ -79,7 +81,7 @@ index 75d9af4921de..0a2ddf0bec80 100644
  	for (i = 0; i < len; i++) {
  		for (r = 0; r < MAX_AT_TRACK_REGS; r++)
  			at_in[i][r] = unvisited;
-@@ -2050,6 +2058,18 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+@@ -2050,6 +2059,19 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
  		if (!arg_is_visited(&at_in[i][0]) && !arg_is_visited(&at_in[i][1]))
  			continue;
  
@@ -89,7 +91,8 @@ index 75d9af4921de..0a2ddf0bec80 100644
 +		 * a successor that already took it changes nothing: a join
 +		 * only moves down the lattice, and what it moved past stays
 +		 * absorbed. So skipping it leaves every pass, and the fixed
-+		 * point, as they were. The level 2 log prints every insn.
++		 * point, as they were. The level 2 log keeps every pass's
++		 * transfers and joins, so it skips nothing.
 +		 */
 +		if (skip_clean && !test_bit(i, dirty))
 +			continue;
@@ -98,7 +101,7 @@ index 75d9af4921de..0a2ddf0bec80 100644
  		memcpy(at_out, at_in[i], sizeof(at_out));
  		memcpy(at_stack_out, &at_stack_in[(size_t)i * nslots], nslots * sizeof(*at_stack_out));
  
-@@ -2069,14 +2089,18 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+@@ -2069,14 +2091,18 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
  				continue;
  			ti = target - start;
  
@@ -122,11 +125,11 @@ index 75d9af4921de..0a2ddf0bec80 100644
  		}
  	}
  	if (changed)
-@@ -2122,6 +2146,7 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+@@ -2122,6 +2148,7 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
  	err = 0;
  
  err_free:
-+	bitmap_free(dirty);
++	kvfree(dirty);
  	kvfree(at_stack_out);
  	kvfree(at_stack_in);
  	kvfree(at_in);
