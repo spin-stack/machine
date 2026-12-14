@@ -1560,6 +1560,9 @@ func TestDetachDisk(t *testing.T) {
 				return ret(`"ext"`)
 			}
 			return ret(`"other"`)
+		case "query-block":
+			return ret(`[{"qdev": "/machine/peripheral/hd0", "inserted": {"node-name": "d-other-0"}},
+				{"qdev": "/machine/peripheral/hd4", "inserted": {"node-name": "d-ext-0"}}]`)
 		case "device_del":
 			return deleted("hd4") + "\n" + ok
 		case "query-named-block-nodes":
@@ -1611,6 +1614,34 @@ func TestDetachDisk(t *testing.T) {
 	}
 }
 
+// A disk whose top another client of the machine sealed reads that client's overlay, which a
+// detach could not let go of once the device went: it is refused while the guest still has the
+// disk, and nothing is taken away (#1035).
+func TestADiskSealedUnderAnotherClientsOverlayIsNotDetached(t *testing.T) {
+	for _, qdev := range []string{"/machine/peripheral/hd4", "hd4"} {
+		f := &fakeQEMU{answer: func(c call) string {
+			switch c.Command {
+			case "qom-list":
+				return ret(`[{"name": "hd4", "type": "child<scsi-hd>"}]`)
+			case "qom-get":
+				return ret(`"ext"`)
+			case "query-block":
+				return ret(`[{"qdev": "` + qdev + `", "inserted": {"node-name": "spin1"}}]`)
+			case "device_del":
+				return deleted("hd4") + "\n" + ok
+			}
+			return ok
+		}}
+		err := f.attach(t).DetachDisk(ctx(t), "ext")
+		if err == nil || !strings.Contains(err.Error(), "it reads spin1") {
+			t.Errorf("qdev %s: DetachDisk = %v, want it refused for the overlay spin1", qdev, err)
+		}
+		if cmds := f.commands(); slices.Contains(cmds, "device_del") || slices.Contains(cmds, "blockdev-del") {
+			t.Errorf("qdev %s: commands %v: the disk was taken away", qdev, cmds)
+		}
+	}
+}
+
 // deleted is DEVICE_DELETED for the device id.
 func deleted(id string) string {
 	return `{"event": "DEVICE_DELETED", "data": {"device": "` + id + `", "path": "/machine/peripheral/` + id + `"}}`
@@ -1625,6 +1656,8 @@ func TestARemovalWaitsForItsOwnDeletion(t *testing.T) {
 			return deleted("hd4") + "\n" + ret(`[{"name": "hd4", "type": "child<scsi-hd>"}]`)
 		case "qom-get":
 			return ret(`"ext"`)
+		case "query-block":
+			return ret(`[]`)
 		case "device_del":
 			return deleted("hd40") + "\n" + ok
 		}

@@ -196,12 +196,13 @@ func TestCommandsOverTheMonitor(t *testing.T) {
 		},
 		wantErr: "attaching it at target 0",
 	}, {
-		name:    "detach",
-		replies: []string{ok, `{"return": [{"name": "hd0", "type": "child<scsi-hd>"}]}`, `{"return": "ext"}`, ev("hd0", ok), `{"return": []}`},
+		name: "detach",
+		replies: []string{ok, `{"return": [{"name": "hd0", "type": "child<scsi-hd>"}]}`, `{"return": "ext"}`,
+			`{"return": [{"qdev": "/machine/peripheral/hd0", "inserted": {"node-name": "d-ext-0"}}]}`, ev("hd0", ok), `{"return": []}`},
 		do: func(_ *testing.T, sock string) error {
 			return detach(detachFlags{qmp: sock, serial: "ext", timeout: time.Minute})
 		},
-		asked: []string{"qom-list", "qom-get", "device_del", "query-named-block-nodes"},
+		asked: []string{"qom-list", "qom-get", "query-block", "device_del", "query-named-block-nodes"},
 	}, {
 		name: "detach a disk the machine does not have",
 		// No hot disk, no place and no node of its serial left (machine's releaseLeft).

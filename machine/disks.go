@@ -410,6 +410,15 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 		return m.releaseLeft(ctx, serial)
 	}
 	id := hotDiskID(hot[i].Target)
+	// A disk whose top another client of the machine sealed (spin's storage, blockdev-snapshot)
+	// reads an overlay this package did not make, backed by the disk's top: once the device
+	// went, its top could not be deleted under that overlay, and the overlay, its images and its
+	// set would stay open in QEMU for good (#1035). It is refused while the guest still has it.
+	if top, err := m.readBy(ctx, id); err != nil {
+		return fmt.Errorf("detaching disk %q: %w", serial, err)
+	} else if top != "" && top != diskNode(serial, 0) {
+		return fmt.Errorf("detaching disk %q: it reads %s, which another client of the machine put over its top, and which this package cannot let go of: the disk stays attached", serial, top)
+	}
 	if err := m.unplug(ctx, id); err != nil {
 		return fmt.Errorf("detaching disk %q: %w", serial, err)
 	}
@@ -418,6 +427,21 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 	m.held.set(serial, "", DiskLimit{})
 	_, err = m.releaseImages(ctx, serial)
 	return err
+}
+
+// readBy is the node device id reads, as query-block says, or "" for a device QEMU lists with
+// nothing in it or not at all.
+func (m *QEMU) readBy(ctx context.Context, id string) (string, error) {
+	blocks, err := qmp.Do(ctx, m.c, qmp.QueryBlock, qmp.None{})
+	if err != nil {
+		return "", fmt.Errorf("listing the machine's disks: %w", err)
+	}
+	for _, b := range blocks {
+		if b.Inserted != nil && (b.QDev == id || b.QDev == peripheral+id) {
+			return b.Inserted.NodeName, nil
+		}
+	}
+	return "", nil
 }
 
 // releaseLeft lets go of what a detach whose device QEMU let go, and whose caller gave up before
