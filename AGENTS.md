@@ -31,5 +31,8 @@ changing `machine/`. After `detach`, the guest notices the ejection asynchronous
 
 ## Before pushing
 
-Run `task lint test mutate` after `git fetch origin`. `/tmp` may be a tmpfs: put scratch under
+Run `task lint test mutate` after `git fetch origin`. A branch that grows an area of the tree
+(`machine`, `qmp`, `seal`, `cmd`, `internal`, `boot`, `gates` or `other`, code and tests apart)
+says by how much and why in a commit's trailer, `Grows: <area> <code|tests> <lines> <why>`, which
+`growth` in `task lint` prints when one is missing. `/tmp` may be a tmpfs: put scratch under
 `/var/tmp/<name>` and point `TMPDIR` there.

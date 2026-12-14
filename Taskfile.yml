@@ -271,6 +271,10 @@ tasks:
       # The Task running this one, which taskgate asks for the task names a workflow step runs.
       - taskgate -common -allow .github/taskgate-allow.txt -task {{.TASK_EXE}} -command spin-machine-dev
       - sfw check
+      # An area of the tree that ends the branch with more lines than main has fails unless a
+      # commit of the branch says by how many and why, in a `Grows:` trailer: a growth is decided
+      # in the commit that makes it. Only Go is counted; _test.go and testdata/ are tests.
+      - growth -base origin/main -summary "${GITHUB_STEP_SUMMARY:-}" -areas machine,qmp,seal,cmd,internal,boot,gates
       - task: lint:workflows
 
   mutate:
