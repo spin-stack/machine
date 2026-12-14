@@ -615,15 +615,19 @@ func TestACheckpointThatFailsIsCancelled(t *testing.T) {
 // A checkpoint whose context ends at its seal, as spin's does when its time runs out, still
 // cancels its migration and lets go of the state's descriptor set, on a bound of their own: a QEMU
 // that answers is not left holding the state's file, and one that does not answer has Checkpoint
-// return within answerWait saying so, for its caller to stop it (#1011).
+// return within answerWait of each saying so, for its caller to stop it (#1011). A cancel answered
+// past its bound is said to be unanswered and still has the set removed after it.
 func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		answers bool
-		unwound []string
+		name string
+		// late is how long QEMU takes to answer the cancel, never when below zero.
+		late     time.Duration
+		noAnswer bool
+		unwound  []string
 	}{
-		{"QEMU answers", true, []string{"migrate_cancel", "remove-fd"}},
-		{"QEMU stops answering", false, []string{"migrate_cancel"}},
+		{"QEMU answers", 0, false, []string{"migrate_cancel", "remove-fd"}},
+		{"QEMU answers the cancel past its bound", answerWait + answerWait/5, true, []string{"migrate_cancel", "remove-fd"}},
+		{"QEMU stops answering", -1, true, []string{"migrate_cancel"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			silent := make(chan struct{})
@@ -637,8 +641,12 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 				case "add-fd":
 					return ret(`{"fdset-id": 3}`)
 				case "migrate_cancel":
-					if !tc.answers {
-						<-silent
+					select {
+					case <-silent:
+					case <-time.After(tc.late):
+						if tc.late < 0 {
+							<-silent
+						}
 					}
 				}
 				return ok
@@ -665,8 +673,8 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 			if err == nil {
 				t.Fatal("Checkpoint = <nil>, want the seal's end")
 			}
-			if errors.Is(err, ErrNoAnswer) == tc.answers {
-				t.Errorf("Checkpoint = %v, saying QEMU did not answer: %t, want %t", err, !tc.answers, !tc.answers)
+			if errors.Is(err, ErrNoAnswer) != tc.noAnswer {
+				t.Errorf("Checkpoint = %v, saying QEMU did not answer: %t, want %t", err, !tc.noAnswer, tc.noAnswer)
 			}
 			cmds := f.commands()
 			if i := slices.Index(cmds, "migrate_cancel"); i < 0 || !slices.Equal(cmds[i:], tc.unwound) {
