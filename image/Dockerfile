@@ -1,5 +1,27 @@
 # docs/image.md, "The toolchain"
 ARG UBUNTU_IMAGE
+
+# shirudo's reconcile units, from shirudo's tree at the commit versions.yaml pins, with ExecStart
+# naming the runtime image's binary (docs/image.md, "shirudo's reconcile"). Only the commit's
+# tree is fetched; each file read is checked against it.
+FROM ${UBUNTU_IMAGE} AS shirudo
+RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates git && \
+    rm -rf /var/lib/apt/lists/*
+ARG SHIRUDO_SOURCE
+ARG SHIRUDO_COMMIT
+WORKDIR /src
+RUN git init -q . && git remote add origin "${SHIRUDO_SOURCE}" && \
+    git fetch -q --depth 1 --filter=blob:none origin "${SHIRUDO_COMMIT}" && \
+    test "$(git rev-parse FETCH_HEAD)" = "${SHIRUDO_COMMIT}" && \
+    git checkout -q FETCH_HEAD -- systemd/shirudo-xdp-reconcile.service.in systemd/shirudo-xdp-reconcile.timer \
+        systemd/90-shirudo-xdp-reconcile.rules && \
+    etc=/out/usr/local/lib/spin-base/rootfs/etc && \
+    install -D -m 0644 systemd/shirudo-xdp-reconcile.timer "$etc/systemd/system/shirudo-xdp-reconcile.timer" && \
+    install -D -m 0644 systemd/90-shirudo-xdp-reconcile.rules "$etc/udev/rules.d/90-shirudo-xdp-reconcile.rules" && \
+    sed 's|@bindir@|/run/shirudo/runtime/usr/bin|g' systemd/shirudo-xdp-reconcile.service.in \
+        >"$etc/systemd/system/shirudo-xdp-reconcile.service" && \
+    ! grep -rn '@[a-z_]*@' /out
+
 FROM ${UBUNTU_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -65,6 +87,7 @@ ENV TASK_VERSION=${TASK_VERSION} TASK_SHA256=${TASK_SHA256_LINUX_AMD64} \
 
 COPY image/mkosi.conf image/mkosi.postinst.chroot /work/
 COPY image/mkosi.extra /work/mkosi.extra
+COPY --from=shirudo /out /work/mkosi.extra
 COPY image/deviations.py image/deviations.txt /usr/local/share/spin-image/
 COPY image/build.sh /usr/local/bin/build-base-image
 RUN chmod +x /usr/local/bin/build-base-image /work/mkosi.postinst.chroot \

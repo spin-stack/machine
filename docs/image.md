@@ -1010,9 +1010,11 @@ runs none of it until `shirudo upatch reconcile` runs. A container's veth is suc
 spin's egress seal tells a container's traffic from an agent's by the stamp its entry program sets
 on the veth, so until reconcile reaches it a container's packets leave as an agent's
 (spin-stack/spin#1915). The rule, the unit and the timer are shirudo's own (`systemd/90-shirudo-xdp-reconcile.rules`,
-`shirudo-xdp-reconcile.service.in` and `shirudo-xdp-reconcile.timer` in spin-stack/shirudo), with
+`shirudo-xdp-reconcile.service.in` and `shirudo-xdp-reconcile.timer` in spin-stack/shirudo), taken
+from shirudo's tree at the commit versions.yaml pins when the image is built (image/Dockerfile), with
 `ExecStart` naming the runtime image's binary, which is where a shirudo machine's shirudo runs from
-(`/run/shirudo/runtime`). The rule starts the unit through `SYSTEMD_WANTS` rather than `RUN+=`,
+(`/run/shirudo/runtime`). There is no copy here: a fix to shirudo's units reaches the image with the
+pin, which rebuilds it. The rule starts the unit through `SYSTEMD_WANTS` rather than `RUN+=`,
 because a child of udevd inherits its seccomp filter and gets no task mark from shirudo. They are in
 the image, not among the files an operator puts on a shirudo machine's root, so that every workspace
 has them. The timer runs a pass a minute after the last one ended. udev alone misses two cases.
@@ -1023,9 +1025,8 @@ In both cases the container's packets leave as an agent's until the next pass. T
 A reconcile refuses while the initrd's eventlog record is pending, and the first NIC's coldplug starts
 one before the handover has adopted it, often before the handover's job is queued, since the
 machine reaches `spin-machine-login.target` before `multi-user.target` pulls the handover in, so
-`After=` orders nothing. The image's unit therefore skips while the record is pending, and the
-handover starts a pass once it has adopted it (#1005, lab 49250497894). The image's unit is the one
-that runs, and its settings are shirudo's but for `ExecStart`.
+`After=` orders nothing. The unit therefore skips while the record is pending, and the
+handover starts a pass once it has adopted it (#1005, lab 49250497894).
 `boot:shirudo` measures the time from `docker run` to the entry program on the veth.
 
 ### Timers
