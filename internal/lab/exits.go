@@ -181,6 +181,16 @@ func (exitsProbe) Measure(_ context.Context, m *Measurement) error {
 	if err != nil {
 		return err
 	}
+	// The histograms are read first, as close to the login as they can be: the guest's boot goes
+	// on after it, and its exits with it (#1089).
+	var hist strings.Builder
+	for _, h := range exitsHists {
+		out, err := asRootSh("cat /sys/kernel/tracing/" + h.file)
+		if err != nil {
+			return fmt.Errorf("reading the host's %s histogram: %w", h.name, err)
+		}
+		fmt.Fprintf(&hist, "== %s\n%s\n", h.name, out)
+	}
 	if err := plugged(); err != nil {
 		return err
 	}
@@ -189,14 +199,6 @@ func (exitsProbe) Measure(_ context.Context, m *Measurement) error {
 	stats, err := readKVMStats(ctx, sock)
 	if err != nil {
 		return err
-	}
-	var hist strings.Builder
-	for _, h := range exitsHists {
-		out, err := asRootSh("cat /sys/kernel/tracing/" + h.file)
-		if err != nil {
-			return fmt.Errorf("reading the host's %s histogram: %w", h.name, err)
-		}
-		fmt.Fprintf(&hist, "== %s\n%s\n", h.name, out)
 	}
 	reasons := parseExitHist(hist.String())
 	if len(reasons) == 0 {
