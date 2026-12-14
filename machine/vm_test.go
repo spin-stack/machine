@@ -613,6 +613,38 @@ func TestACheckpointThatFailsIsCancelled(t *testing.T) {
 	}
 }
 
+// A migrate QEMU refused started nothing, and is not cancelled: the migration QEMU has, if any, is
+// another's, a second checkpoint's or another client's, and a cancel would fail it under its
+// owner. The state's set is still let go.
+func TestARefusedCheckpointCancelsNoMigration(t *testing.T) {
+	var sets fdsets
+	f := &fakeQEMU{answer: migrations(func(c call) string {
+		if r, ok := recordAnswers(c); ok {
+			return r
+		}
+		if r, ok := sets.answer(c); ok {
+			return r
+		}
+		switch c.Command {
+		case "query-hotpluggable-cpus", "qom-list":
+			return ret(`[]`)
+		case "migrate":
+			return refused("There's a migration process in progress")
+		}
+		return ok
+	})}
+	_, _, err := f.attach(t).Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "migration process in progress") {
+		t.Fatalf("Checkpoint = %v, want QEMU's refusal", err)
+	}
+	if slices.Contains(f.commands(), "migrate_cancel") {
+		t.Errorf("commands %v: a migration this checkpoint never started was cancelled", f.commands())
+	}
+	if left := sets.left(); len(left) != 0 {
+		t.Errorf("QEMU still holds sets %v", left)
+	}
+}
+
 // A checkpoint whose context ends at its seal, as spin's does when its time runs out, still
 // cancels its migration and lets go of the state's descriptor set, on a bound of their own: a QEMU
 // that answers is not left holding the state's file, and one that does not answer has Checkpoint
