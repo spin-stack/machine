@@ -4,11 +4,7 @@ package lab
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,7 +66,7 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 		return Edit{}, err
 	}
 	source := filepath.Join(dir, bootchartName, "source")
-	if err := fetchPinned(e.URL(), e.Pin, filepath.Join(source, e.Version+".tar.gz")); err != nil {
+	if err := build.FetchPinned(context.Background(), e.URL(), e.Pin, filepath.Join(source, e.Version+".tar.gz")); err != nil {
 		return Edit{}, err
 	}
 	args, err := build.Args(pins, strings.Fields("ubuntu systemd-bootchart")...)
@@ -171,52 +167,6 @@ func chartData(chart string) string { return strings.TrimSuffix(chart, ".svg") +
 // ChartSuffix names the tree releases measure draws a release with, after the release: the release
 // with the bootchart edit.
 const ChartSuffix = "-" + bootchartName
-
-// fetchPinned downloads url to path unless a file is there, and refuses one whose sha256 is not pin
-// either way: a file kept from an earlier tree is checked as a fresh one is.
-func fetchPinned(url, pin, path string) error {
-	if _, err := os.Stat(path); err != nil {
-		if err := download(url, path); err != nil {
-			return err
-		}
-	}
-	b, err := os.ReadFile(path) //nolint:gosec // the tree's own copy of a pinned download
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", path, err)
-	}
-	sum := sha256.Sum256(b)
-	if got := hex.EncodeToString(sum[:]); got != pin {
-		_ = os.Remove(path)
-		return fmt.Errorf("%s from %s has sha256 %s, and versions.yaml pins %s", path, url, got, pin)
-	}
-	return nil
-}
-
-func download(url, path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("making %s: %w", filepath.Dir(path), err)
-	}
-	resp, err := http.Get(url) //nolint:gosec,noctx // a URL from versions.yaml, checked against its pin
-	if err != nil {
-		return fmt.Errorf("downloading %s: %w", url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("downloading %s: %s", url, resp.Status)
-	}
-	f, err := os.Create(path) //nolint:gosec // under the tree being made
-	if err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("downloading %s to %s: %w", url, path, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	return nil
-}
 
 // bootchart draws a tree's boot, a tree made with the bootchart edit: systemd-bootchart's chart of
 // every process from PID 1 to the first login, and systemd-analyze plot's of every unit, from the
