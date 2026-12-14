@@ -1,0 +1,15 @@
+{
+  "decision": "open",
+  "order": 90,
+  "change": "Kernel 0036: the verifier's stack argument dataflow (compute_subprog_args() in kernel/bpf/liveness.c) transfers only an insn whose input changed since it was last transferred, and half_spis_to_slots() visits set bits; the same passes and the same fixed point (#983)",
+  "number": "cold",
+  "phase": "shirudo's init, 271-276 ms of the shirudo machine's first login on main (ledger, 3 boots, lab 49209706738), of which the two BPF loads are ~100 ms of CPU. The perf sampler of a profiling build put 311 of the loads' 637 kernel samples in bpf_compute_subprog_arg_access(), its fixed-point joins and half_spis_to_slots() (lab 49209706738), so the ceiling is ~50 ms. Prior art: the analysis is Eduard Zingerman's and Alexei Starovoitov's static stack liveness (mainline, 2026), which bounds its calls at 10,000; nothing in mainline or bpf-next to 2026-12-12 changes its iteration (searched: torvalds/linux and kernel-patches/bpf logs of kernel/bpf/liveness.c, LKML). A worklist in another order could change the result, since the join is not associative (fp-8 with fp-16 then none differs from fp-8 with fp-16 and none), so the patch keeps the round-robin order and skips only work that changes nothing: a join's input stays absorbed by any later join, checked over 20,000,000 random chains in user space",
+  "decided_by": "`ssh-first`, main's kernel against the same with 0036, 40 a side, `restore-first` beside it, `check:shirudo` passing; a lab-only kernel that runs both iterations on every subprog and compares the fixed points and the pass counts",
+  "state": "open",
+  "issues": [
+    983
+  ],
+  "runs": [
+    49209706738
+  ]
+}
