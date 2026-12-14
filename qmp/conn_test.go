@@ -3,6 +3,7 @@
 package qmp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -235,5 +237,58 @@ func TestALineCutShortClosesTheConnection(t *testing.T) {
 	_ = qemu.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.Copy(io.Discard, qemu); err != nil {
 		t.Errorf("QEMU's read to the end of a cut line = %v, want the connection closed", err)
+	}
+}
+
+// lateReader is a Conn whose reader is scheduled late: once held, what it reads is handed on only
+// a moment after a write has failed, as when the writer is the first to find QEMU gone.
+type lateReader struct {
+	Conn
+	held  chan struct{} // closed to hold the reader
+	wrote chan struct{} // closed when a write fails
+	once  sync.Once
+}
+
+func (l *lateReader) Read(p []byte) (int, error) {
+	n, err := l.Conn.Read(p)
+	select {
+	case <-l.held:
+		<-l.wrote
+		time.Sleep(50 * time.Millisecond)
+	default:
+	}
+	return n, err
+}
+
+func (l *lateReader) WriteLine(ctx context.Context, line []byte, f File) error {
+	err := l.Conn.WriteLine(ctx, line, f)
+	if err != nil {
+		l.once.Do(func() { close(l.wrote) })
+	}
+	return err
+}
+
+// A call whose line finds QEMU gone before the reader has read the end is cut short by the
+// connection's end, ErrClosed, as it is when the reader reads it first: Quit counts on it, a QEMU
+// that went as it was told to quit having quit.
+func TestACallThatFindsQEMUGoneIsClosed(t *testing.T) {
+	client, qemu := socketpair(t)
+	l := &lateReader{Conn: Unix(client), held: make(chan struct{}), wrote: make(chan struct{})}
+	go func() {
+		in := bufio.NewReader(qemu)
+		_, _ = qemu.Write([]byte(greeting + "\n"))
+		if _, err := in.ReadBytes('\n'); err == nil {
+			_, _ = qemu.Write([]byte(`{"return": {}, "id": 1}` + "\n"))
+		}
+	}()
+	c, err := New(bounded(t), l, Observer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	close(l.held)
+	_ = qemu.Close()
+	if _, err := Do(bounded(t), c, nothing, None{}); !errors.Is(err, ErrClosed) {
+		t.Errorf("a call whose line found QEMU gone = %v, want ErrClosed", err)
 	}
 }
