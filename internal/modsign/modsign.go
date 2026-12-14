@@ -167,7 +167,7 @@ func Verify(module []byte, cert *x509.Certificate) error {
 	switch {
 	case m.Content.Version != 1 || si.Version != 1:
 		return fmt.Errorf("its signature is of version %d with a signer of version %d, not 1 and 1", m.Content.Version, si.Version)
-	case len(m.Content.ContentInfo.Content.FullBytes) > 0:
+	case m.Content.ContentInfo.Content.FullBytes != nil:
 		return errors.New("its signature carries its content, and the kernel takes only a detached one")
 	case !m.Content.ContentInfo.ContentType.Equal(oidData):
 		return errors.New("its signature is not over data")
