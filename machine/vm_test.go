@@ -742,27 +742,54 @@ func (s *fdsets) left() map[int]string {
 }
 
 // A migration that completes as its caller's context ends lets go of the state's set on a bound
-// of its own, and is not a failure: on the caller's context QEMU would hold the state's file for
-// its life (#1068).
+// of its own, answerWait, and is not a failure: on the caller's context QEMU would hold the state's
+// file for its life (#1068). A deadline that passed, or that passes while QEMU answers, is not that
+// bound.
 func TestAMigrationThatCompletesAsItsContextEndsLetsGoOfTheState(t *testing.T) {
-	var sets fdsets
-	f := &fakeQEMU{answer: func(c call) string {
-		if r, ok := sets.answer(c); ok {
-			return r
-		}
-		return ok
-	}}
-	m := f.attach(t)
-	c, cancel := context.WithCancel(ctx(t))
-	completed := func() error {
-		cancel()
-		return nil
-	}
-	if err := m.migrate(c, migrateOut, image(t, "raw").File, os.O_WRONLY, completed, nil); err != nil {
-		t.Errorf("migrate = %v, want the completed migration's nil", err)
-	}
-	if left := sets.left(); len(left) != 0 {
-		t.Errorf("QEMU still holds sets %v", left)
+	for _, tc := range []struct {
+		name string
+		// ends is the caller's context and how it ends; slow is how long QEMU takes to answer the
+		// remove-fd.
+		ends func(context.Context) (context.Context, func())
+		slow time.Duration
+	}{
+		{"cancelled", func(c context.Context) (context.Context, func()) {
+			c, cancel := context.WithCancel(c)
+			return c, cancel
+		}, 0},
+		{"past its deadline", func(c context.Context) (context.Context, func()) {
+			c, cancel := context.WithTimeout(c, time.Millisecond)
+			return c, func() { <-c.Done(); cancel() }
+		}, 0},
+		{"its deadline passing while QEMU answers", func(c context.Context) (context.Context, func()) {
+			c, cancel := context.WithTimeout(c, answerWait/10)
+			return c, func() { _ = cancel }
+		}, answerWait / 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sets fdsets
+			f := &fakeQEMU{answer: func(c call) string {
+				if c.Command == "remove-fd" {
+					<-time.After(tc.slow) // a main loop that answers late, within answerWait
+				}
+				if r, ok := sets.answer(c); ok {
+					return r
+				}
+				return ok
+			}}
+			m := f.attach(t)
+			c, end := tc.ends(ctx(t))
+			completed := func() error {
+				end()
+				return nil
+			}
+			if err := m.migrate(c, migrateOut, image(t, "raw").File, os.O_WRONLY, completed, nil); err != nil {
+				t.Errorf("migrate = %v, want the completed migration's nil", err)
+			}
+			if left := sets.left(); len(left) != 0 {
+				t.Errorf("QEMU still holds sets %v", left)
+			}
+		})
 	}
 }
 
@@ -861,6 +888,31 @@ func TestAFastResumeOutOfTimeGivesTheUserfaultfdDeviceBack(t *testing.T) {
 	}
 	if left := sets.left(); !maps.Equal(left, bound) {
 		t.Errorf("QEMU holds sets %v after the resume, want only the disks' %v", left, bound)
+	}
+}
+
+// A caller that cancels while its set's removal waits on its later deadline has it end answerWait
+// after the cancel, saying QEMU did not answer: a shutdown is not held to the deadline.
+func TestAMigrationsSetIsLetGoWithinABoundOfTheCallersCancel(t *testing.T) {
+	c, cancel := context.WithTimeout(context.Background(), 20*answerWait)
+	defer cancel()
+	release := make(chan struct{}) // QEMU answers the remove-fd once migrate has returned
+	f := &fakeQEMU{answer: func(cl call) string {
+		switch cl.Command {
+		case "add-fd":
+			return ret(`{"fdset-id": 3}`)
+		case "remove-fd":
+			cancel()
+			<-release
+		}
+		return ok
+	}}
+	m := f.attach(t)
+	start := time.Now()
+	err := m.migrate(c, migrateOut, image(t, "raw").File, os.O_WRONLY, func() error { return nil }, nil)
+	close(release)
+	if took := time.Since(start); !errors.Is(err, ErrNoAnswer) || took > 5*answerWait {
+		t.Errorf("migrate = %v after %s, want ErrNoAnswer within about %s of the cancel", err, took, answerWait)
 	}
 }
 
