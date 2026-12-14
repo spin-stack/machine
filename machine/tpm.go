@@ -164,11 +164,11 @@ func identify(dir int, path string, flags int) (measuredFile, error) {
 }
 
 // onHardware is whether a file of the filesystem fs, on the device dev, is written only by the
-// kernel, as the sysfs at sys says: tmpfs, or a filesystem whose change time only the kernel sets
-// (onDisk) on a block device each leaf of which is hardware - a disk, or a partition of one, alone
-// or under a device mapper. A loop device, nbd, ublk and zram are not, nor is a filesystem with no
-// block device of its own (an overlay, btrfs, NFS), one a daemon answers for (FUSE), or one whose
-// change time its writer sets (FAT, which utimensat moves it on).
+// kernel, as the sysfs at sys says: tmpfs, or a filesystem whose change time a file's writer cannot
+// keep (onDisk) on a block device each leaf of which is hardware - a disk, or a partition of one,
+// alone or under a device mapper. A loop device, nbd, ublk and zram are not, nor is a filesystem
+// with no block device of its own (an overlay, btrfs, NFS), one a daemon answers for (FUSE), or one
+// whose change time its writer sets (FAT, which utimensat moves it on).
 func onHardware(sys string, fs unix.Statfs_t, dev uint64) bool {
 	if fs.Type == unix.TMPFS_MAGIC {
 		return true
@@ -183,10 +183,11 @@ func onHardware(sys string, fs unix.Statfs_t, dev uint64) bool {
 // sysfs is where the kernel says what each block device stands on.
 var sysfs = "/sys"
 
-// onDisk is the filesystems on a block device a kept digest may be of: those whose change time
-// only the kernel sets, and squashfs and erofs, whose times are their image's and whose image a
-// mount holds (FileDigest).
-var onDisk = []uint32{unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.SQUASHFS_MAGIC, unix.EROFS_SUPER_MAGIC_V1}
+// onDisk is the filesystems on a block device a kept digest may be of: ext4, whose change time only
+// the kernel sets and every change of a file's bytes moves, and squashfs and erofs, whose times are
+// their image's and whose image a mount holds (FileDigest). Not xfs, whose XFS_IOC_SWAPEXT gives a
+// file's owner its bytes another file's and leaves its change time as it was.
+var onDisk = []uint32{unix.EXT4_SUPER_MAGIC, unix.SQUASHFS_MAGIC, unix.EROFS_SUPER_MAGIC_V1}
 
 func hardware(block string) bool {
 	if _, err := os.Stat(filepath.Join(block, "partition")); err == nil {
