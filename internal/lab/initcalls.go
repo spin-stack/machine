@@ -24,10 +24,10 @@ import (
 // The console stays quiet for the whole boot and the ring buffer is read afterwards:
 // initcall_debug with its lines on the console puts a serial write, and a VM exit, inside every
 // interval it reports. `spin-machine boot --profile` gives the command line; a unit ordered after
-// multi-user.target prints the buffer once the part measured is over - to /dev/ttyS0 from inside
-// its shell with StandardOutput=null, because through the journal every line reaches the console
-// with a second, fresh stamp, and the first stamp on a line is then the dump's clock and not the
-// boot's (it once put "Freeing unused kernel image" at 931 ms in a boot of about 200).
+// multi-user.target prints the buffer to /dev/ttyS0 from its shell with StandardOutput=null: through
+// the journal every line gains a second stamp, the dump's clock ("Freeing unused kernel image" once
+// read 931 ms in a boot of about 200). Only emergencies reach the console during the dump: a kernel
+// error printed then lands inside a line, read as a re-stamped dump (run 49265318600, #1126).
 type initcalls struct{}
 
 func (initcalls) Name() string { return "initcalls" }
@@ -58,7 +58,7 @@ After=multi-user.target
 [Service]
 Type=oneshot
 StandardOutput=null
-ExecStart=/bin/sh -c "{ echo SPIN-DMESG-BEGIN; dmesg; echo SPIN-DMESG-END; } > /dev/ttyS0"
+ExecStart=/bin/sh -c "dmesg -n 1; { echo SPIN-DMESG-BEGIN; dmesg; echo SPIN-DMESG-END; } > /dev/ttyS0"
 [Install]
 WantedBy=multi-user.target
 `
