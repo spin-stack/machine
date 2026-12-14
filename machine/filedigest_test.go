@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package machine
+
+import (
+	"crypto/sha256"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// settledAt is a now past every file a test writes, so its change time is not too new to keep.
+var settledAt = time.Now().Add(time.Hour)
+
+func measured(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "vmlinux")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func digestOf(t *testing.T, path string, now time.Time) FileDigest {
+	t.Helper()
+	d, err := DigestFile(path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A digest kept of a file is that file's until the file changes, whichever way it changes: each
+// change moves a part of its identity. A rewrite of the same size whose times are set back is the
+// one a cache keyed by the modification time missed (#1042).
+func TestAKeptDigestIsTheFilesUntilTheFileChanges(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, path string){
+		"rewritten in place, the same size, its times set back": func(t *testing.T, path string) {
+			st, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(20 * time.Millisecond) // past the coarse clock's tick, so the change time moves
+			f, err := os.OpenFile(path, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString("kernel two"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, st.ModTime(), st.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"grown": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("kernel two, longer"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"replaced by another file": func(t *testing.T, path string) {
+			other := path + ".new"
+			if err := os.WriteFile(other, []byte("kernel two"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(other, path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"removed": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := measured(t, "kernel one")
+			d := digestOf(t, path, settledAt)
+			if d.SHA256 != sha256.Sum256([]byte("kernel one")) || !d.Keep() || !d.Of(path) {
+				t.Fatalf("the digest of an unchanged file: %x, kept %t, the file's %t", d.SHA256, d.Keep(), d.Of(path))
+			}
+			change(t, path)
+			if d.Of(path) {
+				t.Fatal("the digest of the file before the change is still the file's")
+			}
+		})
+	}
+}
+
+// A file whose change time is within a second of its hash is too new to keep: a write in the same
+// tick of the kernel's clock would leave its identity as it was.
+func TestADigestOfAFileTooNewIsNeverKept(t *testing.T) {
+	path := measured(t, "kernel one")
+	d := digestOf(t, path, time.Now())
+	if d.SHA256 != sha256.Sum256([]byte("kernel one")) {
+		t.Fatalf("the digest of a new file %x is not the file's", d.SHA256)
+	}
+	if d.Keep() || d.Of(path) {
+		t.Fatalf("a digest of a file written just now is kept (%t) or the file's (%t)", d.Keep(), d.Of(path))
+	}
+	if _, err := d.MarshalText(); err == nil {
+		t.Fatal("a digest of a file too new to keep was written to be kept")
+	}
+	if d := digestOf(t, path, time.Now().Add(time.Second+time.Millisecond)); !d.Keep() {
+		t.Fatal("a file over a second old is still too new to keep")
+	}
+}
+
+// A digest kept on disk reads back as the one written, and is still the file's; a line that is not
+// one is refused rather than read as a digest.
+func TestAKeptDigestReadsBackAsWritten(t *testing.T) {
+	path := measured(t, "kernel one")
+	d := digestOf(t, path, settledAt)
+	line, err := d.MarshalText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back FileDigest
+	if err := back.UnmarshalText(line); err != nil {
+		t.Fatal(err)
+	}
+	if back != d || !back.Of(path) {
+		t.Fatalf("%q reads back as %+v, want %+v", line, back, d)
+	}
+	fields := strings.Fields(string(line))
+	for name, bad := range map[string]string{
+		"empty":                "",
+		"a field short":        strings.Join(fields[1:], " "),
+		"a short digest":       strings.Join(append(fields[:5:5], "ffff"), " "),
+		"a digest not hex":     strings.Join(append(fields[:5:5], strings.Repeat("zz", sha256.Size)), " "),
+		"a field not a number": strings.Join(append([]string{"x"}, fields[1:]...), " "),
+	} {
+		if err := new(FileDigest).UnmarshalText([]byte(bad)); err == nil {
+			t.Errorf("%s: %q was read as a kept digest", name, bad)
+		}
+	}
+}
+
+func TestADigestOfAFileThatIsNotThereNamesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vmlinux")
+	if _, err := DigestFile(path, settledAt); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("error %v does not name %s", err, path)
+	}
+}
+
+// A process keeps the digest of a file it measures once the file is old enough to keep, answers
+// with it while it is the file's, and hashes the file again once it has changed. Go's own VERSION
+// file was installed before any test ran, so it is old enough.
+func TestAProcessKeepsADigestWhileItIsTheFiles(t *testing.T) {
+	path := measured(t, "kernel one")
+	var k Kept
+	if got, err := k.SHA256(path); err != nil || got != sha256.Sum256([]byte("kernel one")) {
+		t.Fatalf("the digest of a new file is %x (%v)", got, err)
+	}
+	if _, kept := k.digests.Load(path); kept {
+		t.Fatal("the digest of a file written just now was kept")
+	}
+
+	old := filepath.Join(runtime.GOROOT(), "VERSION")
+	content, err := os.ReadFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := k.SHA256(old); err != nil || got != sha256.Sum256(content) {
+		t.Fatalf("the digest of a settled file is %x (%v)", got, err)
+	}
+	if _, kept := k.digests.Load(old); !kept {
+		t.Fatal("the digest of a settled file was not kept")
+	}
+
+	// A digest kept of the file as it was, forged so that an answer from it shows.
+	forged := digestOf(t, path, settledAt)
+	forged.SHA256[0] ^= 0xff
+	k.digests.Store(path, forged)
+	if got, err := k.SHA256(path); err != nil || got != forged.SHA256 {
+		t.Fatalf("the kept digest was not answered with: %x (%v)", got, err)
+	}
+	if err := os.WriteFile(path, []byte("kernel two, longer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := k.SHA256(path); err != nil || got != sha256.Sum256([]byte("kernel two, longer")) {
+		t.Fatalf("after a rewrite the digest is %x (%v), not the file's", got, err)
+	}
+	if _, err := k.SHA256(filepath.Join(t.TempDir(), "gone")); err == nil {
+		t.Fatal("a file that is not there has a digest")
+	}
+}

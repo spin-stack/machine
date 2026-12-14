@@ -9,10 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/spin-stack/machine/machine"
 )
@@ -27,41 +24,32 @@ func digestDir() string {
 	return filepath.Join(dir, "spin-machine", "sha256")
 }
 
-// fileDigest is machine.FileSHA256 of path, kept in dir under the file's identity: its device,
-// inode, size, modification and change times. The CLI starts one machine and exits, and the lab
-// starts it before every boot, so hashing the 42 MB vmlinux each time put +26 ms on the first
-// login's clock (#776). A write to the file moves its change time, which no caller can set back,
-// and a file replaced is another inode, so an entry that matches is the file it was taken from.
-//
-// A file whose change time is within a second of now is hashed and not kept, as git's index and
-// ccache's inode cache refuse a file too new: the kernel's clock for those times is coarse, and a
-// write in the same tick as the one hashed would leave the identity unchanged.
+// fileDigest is machine.FileSHA256 of path, kept in dir, none when it is "", under the path as a machine.FileDigest, whose
+// Of says whether it is still the file's. The CLI starts one machine and exits, and the lab starts
+// it before every boot, so hashing the 42 MB vmlinux each time put +26 ms on the first login's clock
+// (#776).
 func fileDigest(path, dir string, now time.Time) ([sha256.Size]byte, error) {
-	var st unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil {
-		return [sha256.Size]byte{}, fmt.Errorf("reading %s: %w", path, err)
+	if dir == "" {
+		d, err := machine.DigestFile(path, now)
+		return d.SHA256, err
 	}
-	entry := filepath.Join(dir, fmt.Sprintf("%d-%d", st.Dev, st.Ino))
-	identity := fmt.Sprintf("%d %d %d ", st.Size, st.Mtim.Nano(), st.Ctim.Nano())
-	if dir != "" {
-		if kept, err := os.ReadFile(entry); err == nil { // #nosec G304 -- this user's cache
-			if hexSum, ok := strings.CutPrefix(strings.TrimSpace(string(kept)), identity); ok {
-				if b, err := hex.DecodeString(hexSum); err == nil && len(b) == sha256.Size {
-					return [sha256.Size]byte(b), nil
-				}
-			}
-		}
+	name := sha256.Sum256([]byte(path))
+	entry := filepath.Join(dir, hex.EncodeToString(name[:]))
+	var kept machine.FileDigest
+	if line, err := os.ReadFile(entry); err == nil && kept.UnmarshalText(line) == nil && kept.Of(path) { // #nosec G304 -- this user's cache
+		return kept.SHA256, nil
 	}
-	sum, err := machine.FileSHA256(path)
+	d, err := machine.DigestFile(path, now)
 	if err != nil {
-		return sum, err
+		return d.SHA256, err
 	}
-	if dir != "" && now.Sub(time.Unix(st.Ctim.Unix())) > time.Second {
-		// A digest not kept is one hashed again at the next boot, so a cache that cannot be
-		// written costs time and never a wrong PCR: the boot goes on.
-		_ = keep(entry, identity+hex.EncodeToString(sum[:])+"\n")
+	// A digest of a file too new to keep has no line (FileDigest.Keep). One not kept is hashed
+	// again at the next boot, so a cache that cannot be written costs time and never a wrong
+	// PCR: the boot goes on.
+	if line, err := d.MarshalText(); err == nil {
+		_ = keep(entry, string(line)+"\n")
 	}
-	return sum, nil
+	return d.SHA256, nil
 }
 
 // keep writes line to entry whole, through a rename, so a boot running beside this one reads the
