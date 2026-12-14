@@ -181,6 +181,7 @@ func TestTheNotesSayANewerMachineTypeOnALineOfItsOwn(t *testing.T) {
 	share := filepath.Join(dir, "_output/release/spin-machine-v2-linux-x86_64/usr/share/spin-stack")
 	put(t, filepath.Join(share, "machine.env"), "version=v2\n", 0o644)
 	put(t, filepath.Join(share, "bin/qemu-system-x86_64"), "#!/bin/sh\nprintf 'pc-q35-99.0 newer\\n"+machine.Type+" q35\\n'\n", 0o755)
+	aMachine(t, share)
 	fakes(t, map[string]string{"gh": `[ "$1 $2" = "release list" ] && echo v2; exit 0`})
 	stdout, _, status := verb(t, "release", "notes", "--version", "v2")
 	if status != 0 {
@@ -265,9 +266,8 @@ func TestVsockMakesTheDeviceUsableOrSaysItIsNotThere(t *testing.T) {
 func TestAShellIsSystemdIn2GiBAndTwoCPUsByDefault(t *testing.T) {
 	dir := checkout(t)
 	out := filepath.Join(dir, "_output")
-	for _, f := range []string{"bin/qemu-system-x86_64", "kernel/vmlinux", "image/rootfs.qcow2"} {
-		put(t, filepath.Join(out, f), "x", 0o644)
-	}
+	put(t, filepath.Join(out, "image/rootfs.qcow2"), "x", 0o644)
+	aMachine(t, out)
 	put(t, filepath.Join(out, "bin/spin-machine"), "#!/bin/sh\necho \"$*\" > "+filepath.Join(dir, "boot")+"\n", 0o755)
 	if _, stderr, status := verb(t, "shell"); status != 0 {
 		t.Fatalf("exit %d: %s", status, stderr)

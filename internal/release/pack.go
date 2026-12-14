@@ -28,6 +28,7 @@ import (
 	"github.com/spin-stack/go-tools/versions"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/machine"
 )
 
 // Name is the release's name, which its tarball and directory carry.
@@ -487,13 +488,27 @@ func Manifest(o Options, share string) (map[string]string, error) {
 		}
 		m[p+"_version"] = e.Version
 	}
+	// The files the release is read as by machine.OpenRelease, the one description of its tree: a
+	// tree it does not open is not packed.
+	r, err := machine.OpenRelease(share)
+	if err != nil {
+		return nil, fmt.Errorf("the packed tree is not a machine: %w", err)
+	}
+	s, err := r.Spec("")
+	if err != nil {
+		return nil, err
+	}
+	rootfs, err := r.Rootfs()
+	if err != nil {
+		return nil, err
+	}
 	for k, path := range map[string]string{
-		"qemu_sha256":   "bin/qemu-system-x86_64",
-		"kernel_sha256": "kernel/vmlinux",
-		"bios_sha256":   "qemu/qboot.bin",
-		"image_sha256":  "image/rootfs.qcow2",
+		"qemu_sha256":   s.QEMU,
+		"kernel_sha256": s.Kernel,
+		"bios_sha256":   filepath.Join(s.Firmware, machine.DefaultBIOS),
+		"image_sha256":  rootfs,
 	} {
-		sum, err := build.FileSHA256(filepath.Join(share, path))
+		sum, err := build.FileSHA256(path)
 		if err != nil {
 			return nil, err
 		}

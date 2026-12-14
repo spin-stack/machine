@@ -422,6 +422,9 @@ func TestReleasesSchemaRecordsEachReleasesQEMU(t *testing.T) {
 	put(t, qemu("v1"), fakeQEMUAnswering(schema), 0o755)
 	put(t, qemu("v2"), fakeQEMUAnswering(`[]`), 0o755)
 	put(t, qemu("v3"), "#!/bin/sh\necho 'qemu: no KVM' >&2\nexit 1\n", 0o755)
+	for _, tag := range []string{"v1", "v2", "v3"} {
+		aMachine(t, filepath.Dir(filepath.Dir(qemu(tag))))
+	}
 	if _, stderr, status := verb(t, "releases", "schema", "v1", "v2"); status != 0 {
 		t.Fatalf("exit %d: %s", status, stderr)
 	}

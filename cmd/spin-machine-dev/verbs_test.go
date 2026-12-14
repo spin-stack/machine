@@ -72,6 +72,20 @@ func fakes(t *testing.T, programs map[string]string) string {
 	return calls
 }
 
+// aMachine puts in dir what machine.OpenRelease asks of a release that dir lacks: a QEMU, qemu-img,
+// the firmware and a kernel it enters through a bzImage.
+func aMachine(t *testing.T, dir string) {
+	t.Helper()
+	kernel := make([]byte, 0x210)
+	copy(kernel[0x202:], "HdrS")
+	for f, body := range map[string]string{"bin/qemu-system-x86_64": "qemu", "bin/qemu-img": "img", "qemu/" + machine.DefaultBIOS: "qboot",
+		"qemu/linuxboot_dma.bin": "rom", "kernel/bzImage": string(kernel)} {
+		if !exists(filepath.Join(dir, f)) {
+			put(t, filepath.Join(dir, f), body, 0o755)
+		}
+	}
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -583,10 +597,11 @@ func packed(t *testing.T, dir string) string {
 	for _, f := range build.Firmware {
 		put(t, filepath.Join(out, "qemu", f), f, 0o644)
 	}
-	for _, f := range []string{"e2fsprogs/mke2fs.conf", "kernel/vmlinux", "kernel/kernel-config", "kernel/sources", "qemu/sources",
+	for _, f := range []string{"e2fsprogs/mke2fs.conf", "kernel/kernel-config", "kernel/sources", "qemu/sources",
 		"kernel/patches/0001-k.patch", "image/rootfs.qcow2", "licenses.txt"} {
 		put(t, filepath.Join(out, f), f, 0o644)
 	}
+	put(t, filepath.Join(out, "kernel/vmlinux"), string(vmlinuxFixture()), 0o644)
 	v, err := versions.Load(versions.File) // checkout's copy, in the working directory
 	if err != nil {
 		t.Fatal(err)
@@ -783,6 +798,7 @@ func TestReleaseNotesSayWhatChanged(t *testing.T) {
 	share := filepath.Join(dir, "_output/release/spin-machine-v2-linux-x86_64/usr/share/spin-stack")
 	put(t, filepath.Join(share, "machine.env"), "version=v2\nqemu_sha256=q1\n", 0o644)
 	put(t, filepath.Join(share, "bin/qemu-system-x86_64"), "#!/bin/sh\necho '"+machine.Type+" q35'\n", 0o755)
+	aMachine(t, share)
 	gitRepo(t, dir, "v1")
 	// v1.1 was withdrawn: a prerelease, which no consumer has, so not what changed is said against
 	// (and no tag here: notes against it would fail).
@@ -1577,9 +1593,8 @@ func TestShellBootsTheBaseAndChecksItAfter(t *testing.T) {
 	if _, stderr, status := verb(t, "shell"); status != 2 || !strings.Contains(stderr, "missing") {
 		t.Errorf("nothing built: exit %d, %q", status, stderr)
 	}
-	for _, f := range []string{"bin/qemu-system-x86_64", "kernel/vmlinux", "image/rootfs.qcow2"} {
-		put(t, filepath.Join(out, f), "x", 0o644)
-	}
+	put(t, filepath.Join(out, "image/rootfs.qcow2"), "x", 0o644)
+	aMachine(t, out)
 	log := filepath.Join(dir, "boot")
 	put(t, filepath.Join(out, "bin/spin-machine"), "#!/bin/sh\necho \"$*\" > "+log+"\n", 0o755)
 	if _, stderr, status := verb(t, "shell", "--init", "/bin/sh", "--memory", "512", "--cpus", "1"); status != 0 || !strings.Contains(stderr, "rootfs.qcow2 unchanged") {

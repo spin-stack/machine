@@ -25,6 +25,7 @@ import (
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/modsign"
 	"github.com/spin-stack/machine/internal/release"
+	"github.com/spin-stack/machine/machine"
 )
 
 func releaseCmd() *cobra.Command {
@@ -381,7 +382,15 @@ func notesOf(ctx context.Context, w workspace, version string) (string, error) {
 	}
 	// Whether the QEMU shipped offers a machine type newer than the one every checkpoint is saved
 	// on: said, never acted on (machine.Type).
-	offer, err := build.MachineType(filepath.Join(share, "bin", "qemu-system-x86_64"))
+	r, err := machine.OpenRelease(share)
+	if err != nil {
+		return "", err
+	}
+	s, err := r.Spec("")
+	if err != nil {
+		return "", err
+	}
+	offer, err := build.MachineType(s.QEMU)
 	if err != nil {
 		return "", err
 	}
