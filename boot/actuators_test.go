@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spin-stack/machine/internal/lab"
 )
 
 // TestWhatTheActuatorsCost times the two actuators spin reaches for inside a running workspace
@@ -263,5 +265,6 @@ func actuationTable(rows []actuation) string {
 
 func spread(d []time.Duration) string {
 	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-	return fmt.Sprintf("%.1f [%.1f, %.1f]", ms(median(d)), ms(slices.Min(d)), ms(slices.Max(d)))
+	p50, _ := lab.Percentile(d, .5)
+	return fmt.Sprintf("%.1f [%.1f, %.1f]", ms(p50), ms(slices.Min(d)), ms(slices.Max(d)))
 }

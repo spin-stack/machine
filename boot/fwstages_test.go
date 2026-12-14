@@ -181,8 +181,11 @@ func traceOneBoot(t *testing.T, s machine.Spec) (map[string]stage, map[string]fl
 // reads kvm-clock once as it makes it the scheduler's clock and prints what it read, in ns
 // despite the word (arch/x86/kernel/kvmclock.c, kvm_sched_clock_init: "kvm-clock: using sched
 // offset of N cycles"), and every printk after is stamped from that reading on. So the
-// kernel's clock starts at running + N, on the host's clock, to within the microseconds
-// between runstate_set and the ioctl.
+// kernel's clock starts at running + N, on the host's clock, less what KVM put kvm-clock's 0
+// back by: KVM bases it on its master clock's last update, 2.1-3.8 ms before the ioctl on bench
+// and 4.4-5.0 on metal (the ledger's kvmclock_lead, #665). This test does not see that lead, so
+// its kernel's 0 is that much late: the span before it that much long, and "Freeing to SPIN-READY"
+// that much short.
 type kernelClock struct {
 	start   time.Time     // the kernel's clock at zero, on the host's
 	freeing time.Duration // "Freeing unused kernel image", on the kernel's clock

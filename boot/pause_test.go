@@ -234,14 +234,14 @@ func checkpointOnce(ctx context.Context, t *testing.T, g *guest, q *qmp.Client) 
 	return p
 }
 
-// p50 is the median of what of says of each pause, the upper one of an even count.
+// p50 is the p50 of what of says of each pause, as the lab reads one (lab.Percentile).
 func p50[T cmp.Ordered](pauses []pause, of func(pause) T) T {
 	v := make([]T, len(pauses))
 	for i, p := range pauses {
 		v[i] = of(p)
 	}
-	slices.Sort(v)
-	return v[len(v)/2]
+	p50, _ := lab.Percentile(v, .5)
+	return p50
 }
 
 // busyWriters is how many write beside a busy disk's guest. One, on the bench's instance store,

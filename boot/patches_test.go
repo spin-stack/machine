@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spin-stack/machine/internal/lab"
 	"github.com/spin-stack/machine/internal/qmpdef"
 	"github.com/spin-stack/machine/machine"
 	"github.com/spin-stack/machine/qmp"
@@ -284,7 +285,7 @@ func TestPCIConfigurationCostsNoPortExits(t *testing.T) {
 		io = append(io, e.io)
 	}
 	slices.Sort(io)
-	median := io[len(io)/2]
+	median, _ := lab.Percentile(io, .5)
 	t.Logf("io_exits over %d boots: min %d, median %d, max %d", boots, io[0], median, io[len(io)-1])
 	if median > maxPortExits {
 		t.Errorf("a cold boot to userspace made %d port I/O exits (median of %d), want at most %d: PCI configuration went through type 1 (kernel/patches/0004, about +2,500) or early_quirks() scanned bus 0 (0010, about +120)",
