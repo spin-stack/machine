@@ -351,9 +351,29 @@ func TestOnlyAFileOnHardwareIsOnAFilesystemOnlyTheKernelWrites(t *testing.T) {
 		"a device mapped onto a loop":  {disk, unix.Mkdev(253, 1), false},
 		"a device mapped onto both":    {disk, unix.Mkdev(253, 2), false},
 		"no block device of its own":   {unix.Statfs_t{Type: unix.OVERLAYFS_SUPER_MAGIC}, unix.Mkdev(0, 198), false},
+		"FAT on a disk":                {unix.Statfs_t{Type: unix.MSDOS_SUPER_MAGIC}, unix.Mkdev(259, 2), false},
+		"a daemon's on a disk":         {unix.Statfs_t{Type: unix.FUSE_SUPER_MAGIC}, unix.Mkdev(259, 2), false},
+		"xfs on a disk":                {unix.Statfs_t{Type: unix.XFS_SUPER_MAGIC}, unix.Mkdev(259, 2), true},
+		"squashfs over a mapped disk":  {unix.Statfs_t{Type: unix.SQUASHFS_MAGIC}, unix.Mkdev(253, 0), true},
 	} {
 		if got := onHardware(sys, tc.fs, tc.dev); got != tc.want {
 			t.Errorf("%s: on hardware %t, want %t", name, got, tc.want)
 		}
+	}
+}
+
+// A file on a disk the kernel does not say is hardware is not kept: a digest is kept only of what
+// the sysfs says the kernel alone writes. On tmpfs, which needs no device, it is.
+func TestADigestIsKeptOnlyWhereTheSysfsSaysItIsHardware(t *testing.T) {
+	path := measured(t, "kernel one")
+	var fs unix.Statfs_t
+	if err := unix.Statfs(path, &fs); err != nil {
+		t.Fatal(err)
+	}
+	was := sysfs
+	sysfs = t.TempDir()
+	t.Cleanup(func() { sysfs = was })
+	if kept := digestOf(t, path, settledAt).Keep(); kept != (fs.Type == unix.TMPFS_MAGIC) {
+		t.Fatalf("a file on a filesystem of type %#x where the sysfs says nothing is kept: %t", fs.Type, kept)
 	}
 }

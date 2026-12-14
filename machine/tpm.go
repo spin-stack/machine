@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -124,8 +125,6 @@ func hashFile(f *os.File) ([sha256.Size]byte, error) {
 // the directory under an overlay, a network's or a daemon's file. So a digest is kept only of a file
 // whose filesystem the kernel alone writes to (onHardware): tmpfs, or a filesystem on a disk, a
 // partition of one, or a device mapped onto such.
-//
-// It holds where the change time does: not on msdos, whose clock ticks every two seconds.
 type FileDigest struct {
 	SHA256  [sha256.Size]byte
 	file    measuredFile
@@ -165,16 +164,29 @@ func identify(dir int, path string, flags int) (measuredFile, error) {
 }
 
 // onHardware is whether a file of the filesystem fs, on the device dev, is written only by the
-// kernel, as the sysfs at sys says: tmpfs, or a block device each leaf of which is hardware - a
-// disk, or a partition of one, alone or under a device mapper. A loop device, nbd, ublk, zram, and
-// every filesystem with no block device of its own (an overlay, btrfs, NFS, FUSE) is not.
+// kernel, as the sysfs at sys says: tmpfs, or a filesystem whose change time only the kernel sets
+// (onDisk) on a block device each leaf of which is hardware - a disk, or a partition of one, alone
+// or under a device mapper. A loop device, nbd, ublk and zram are not, nor is a filesystem with no
+// block device of its own (an overlay, btrfs, NFS), one a daemon answers for (FUSE), or one whose
+// change time its writer sets (FAT, which utimensat moves it on).
 func onHardware(sys string, fs unix.Statfs_t, dev uint64) bool {
 	if fs.Type == unix.TMPFS_MAGIC {
 		return true
 	}
+	if !slices.Contains(onDisk, uint32(fs.Type)) { //nolint:gosec // a magic number is 32 bits wide
+		return false
+	}
 	block, err := filepath.EvalSymlinks(filepath.Join(sys, "dev/block", fmt.Sprintf("%d:%d", unix.Major(dev), unix.Minor(dev))))
 	return err == nil && hardware(block)
 }
+
+// sysfs is where the kernel says what each block device stands on.
+var sysfs = "/sys"
+
+// onDisk is the filesystems on a block device a kept digest may be of: those whose change time
+// only the kernel sets, and squashfs and erofs, whose times are their image's and whose image a
+// mount holds (FileDigest).
+var onDisk = []uint32{unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.SQUASHFS_MAGIC, unix.EROFS_SUPER_MAGIC_V1}
 
 func hardware(block string) bool {
 	if _, err := os.Stat(filepath.Join(block, "partition")); err == nil {
@@ -231,7 +243,7 @@ func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
 		return FileDigest{}, err
 	}
 	return FileDigest{SHA256: sum, file: id,
-		settled: leased && onHardware("/sys", fs, id.dev) && settled(id, now)}, nil
+		settled: leased && onHardware(sysfs, fs, id.dev) && settled(id, now)}, nil
 }
 
 // settled is whether a digest of the file id, hashed at now, is worth keeping, as far as its
