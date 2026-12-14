@@ -119,6 +119,10 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(said)
+	// 0035 once printed one on every boot, its release flushing what the TPM had let go of (#1125).
+	if strings.Contains(said, "A TPM error") {
+		t.Fatal("the kernel printed a TPM error on the console")
+	}
 
 	t.Run("a checkpoint of it resumes sealed, and a login follows", func(t *testing.T) {
 		resumesSealed(ctx, t, out, base, swtpm, work)
