@@ -167,3 +167,27 @@ func versionsTool(ctx context.Context, c *cobra.Command, root string, args ...st
 	}
 	return command(ctx, c, root, "versions", args...)
 }
+
+// proposedAlready is whether branch is on origin, said when it is. A proposal's branch is named for
+// what it proposes, so one made once is not made again, closed or not: a person who closed it said
+// no to it.
+func proposedAlready(c *cobra.Command, root, branch string) bool {
+	if exec.CommandContext(c.Context(), "git", "-C", root, "ls-remote", "--exit-code", "--heads", "origin", branch).Run() != nil { //nolint:gosec // a branch this names
+		return false
+	}
+	say(c, "%s was proposed already", branch)
+	return true
+}
+
+// openPR opens branch's pull request against main and says where, on stderr and the run's summary.
+func openPR(c *cobra.Command, branch, title, body string) (string, error) {
+	url, err := gh(c.Context(), "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body)
+	if err != nil {
+		return "", couldNot(err)
+	}
+	say(c, "%s", url)
+	if err := summary(url + "\n"); err != nil {
+		return "", couldNot(err)
+	}
+	return url, nil
+}
