@@ -345,14 +345,14 @@ func TestASignatureIsWhatSignFileAppends(t *testing.T) {
 }
 
 // Split reads a signature only where the trailer says one fits: a module that is the marker alone,
-// or whose trailer claims one byte more than there is, carries none.
+// or whose trailer claims more than there is, carries none.
 func TestSplitReadsOnlyASignatureThatFits(t *testing.T) {
 	over := make([]byte, trailerLen)
 	over[2] = pkeyIDPKCS7
 	binary.BigEndian.PutUint32(over[8:], 7) // "module" is 6 bytes
 	cases := map[string][]byte{
-		"the marker alone":      []byte(Marker),
-		"a length one too long": append(append([]byte("module"), over...), Marker...),
+		"the marker alone":         []byte(Marker),
+		"a length past the module": append(append([]byte("module"), over...), Marker...),
 	}
 	// The kernel refuses a signature with no module before it, and a trailer with any field but
 	// id_type and sig_len set (mod_check_sig): each a module that loads nowhere.
@@ -438,14 +438,24 @@ func TestVerifyRefusesMoreOrOtherThanSignedData(t *testing.T) {
 	notData := remarshal(func(c *message) {
 		c.Content.ContentInfo.ContentType = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 1, 4}
 	})
+	embedded := remarshal(func(c *message) {
+		c.Content.ContentInfo.Content = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: []byte{0x04, 0x01, 0x6d}}
+	})
+	v2 := remarshal(func(c *message) { c.Content.Version = 2 })
+	signerV0 := remarshal(func(c *message) { c.Content.SignerInfos[0].Version = 0 })
+	v3 := remarshal(func(c *message) { c.Content.Version = 3 })
 	for name, sig := range map[string][]byte{
-		"followed by more":              append(bytes.Clone(p7), 0x05),
-		"naming another issuer":         issuer,
-		"not SignedData":                other,
-		"by another serial":             serial,
-		"naming SHA-1 as its digest":    sha1,
-		"naming ECDSA as its signature": ecdsa,
-		"over content that is not data": notData,
+		"followed by more":                        append(bytes.Clone(p7), 0x05),
+		"naming another issuer":                   issuer,
+		"not SignedData":                          other,
+		"by another serial":                       serial,
+		"naming SHA-1 as its digest":              sha1,
+		"naming ECDSA as its signature":           ecdsa,
+		"over content that is not data":           notData,
+		"carrying its content":                    embedded,
+		"of SignedData version 2":                 v2,
+		"with a signer of version 0":              signerV0,
+		"of version 3 with a signer of version 1": v3,
 	} {
 		tr := make([]byte, trailerLen)
 		tr[2] = pkeyIDPKCS7
