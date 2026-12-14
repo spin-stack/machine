@@ -208,6 +208,9 @@ func (m *QEMU) bind(ctx context.Context, s slot, d Disk) error {
 func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(context.Context) error, err error) {
 	var sets []int
 	var nodes []string
+	// unsure is a call of this one's that ended without QEMU's answer, the caller's ctx or the
+	// connection gone: QEMU may still have done it, a node this undo does not know of over a set.
+	unsure := false
 	release := func(ctx context.Context) error {
 		// Past the caller's cancel, since an undo left half done is the leak it is there to
 		// prevent, but bounded: a QEMU that answers nothing would hold the caller for ever.
@@ -225,6 +228,12 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 			// keeps the read-only copy a seal reopens it with: it stays while the node does.
 			return errors.Join(errs...)
 		}
+		if unsure {
+			// Removed, a set's descriptors close and its opaque goes at once, while a node QEMU
+			// added after the caller gave up keeps its own copy: the image open and named
+			// nowhere. A set left is a leak that can be seen.
+			return nil
+		}
 		for _, set := range sets {
 			if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
 				errs = append(errs, fmt.Errorf("disk %q: letting go of descriptor set %d: %w", d.Serial, set, err))
@@ -234,6 +243,8 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 	}
 	defer func() {
 		if err != nil {
+			var refused *qmp.Error
+			unsure = !errors.As(err, &refused)
 			err = errors.Join(err, release(ctx))
 		}
 	}()
