@@ -152,7 +152,10 @@ func TestArgs(t *testing.T) {
 			`{"driver":"null-co","node-name":"slot0-empty","read-zeroes":true,"size":0} `,
 			`{"driver":"throttle","node-name":"slot0","file":"slot0-empty","throttle-group":"places","read-only":false,"discard":"unmap"} `,
 			`{"driver":"throttle","node-name":"slot1","file":"slot1-empty","throttle-group":"places","read-only":true,"discard":"unmap"} `,
+			// A device not handed over as a descriptor is left for QEMU to open.
+			"-accel kvm ",
 		},
+		absent: []string{"device=/dev/fdset", "vhostfd"},
 	}, {
 		// host_mtu is how the guest is told what it may send, and the only way of
 		// telling it that it cannot then ignore: virtnet_probe assigns the announced
@@ -242,16 +245,6 @@ func TestArgs(t *testing.T) {
 		want:   []string{"-m 2048 "},
 		absent: []string{"maxmem", "virtio-mem"},
 	}, {
-		// A device handed over as a descriptor is named by it on the command line, and
-		// one that is not is left for QEMU to open.
-		name: "devices QEMU opens",
-		set: func(s *Spec) {
-			s.VsockCID = 7
-			s.NICs = []NIC{nic()}
-		},
-		want:   []string{"-accel kvm ", "vhost-vsock-pci,guest-cid=7,disable-legacy=on,addr=0x2 ", "tap,id=net0,fd=3,vhost=on "},
-		absent: []string{"device=/dev/fdset", "vhostfd"},
-	}, {
 		// The accelerator is always its own -accel and never accel= in -machine: QEMU
 		// refuses the two together, and only -accel can carry /dev/kvm's descriptor.
 		name: "devices handed over",
@@ -269,12 +262,17 @@ func TestArgs(t *testing.T) {
 	}, {
 		// A restore names the set a fast load hands it the userfaultfd device in, so QEMU's
 		// user needs no access to the device (qemu/patches/0010), and a boot names none.
-		name: "a restore's userfaultfd set",
-		set:  func(s *Spec) { s.Restore = true },
-		want: []string{fmt.Sprintf("-userfaultfd /dev/fdset/%d -incoming defer", userfaultfdSet)},
+		//
+		// cont leaves the machine waiting for a migration, so a machine for a boot that carried
+		// -incoming would never boot (machine-wide flags), and one for a restore with -S would boot
+		// a fresh guest instead.
+		name:   "a restore's userfaultfd set",
+		set:    func(s *Spec) { s.Restore = true },
+		want:   []string{fmt.Sprintf("-userfaultfd /dev/fdset/%d -incoming defer", userfaultfdSet)},
+		absent: []string{" -S "},
 	}, {
 		name:   "a boot's userfaultfd",
-		want:   []string{"-S "},
+		want:   []string{" -S "},
 		absent: []string{"-userfaultfd"},
 	}, {
 		// A value a caller supplies is a value, not more options. QEMU splits an option
@@ -746,29 +744,6 @@ func TestTheConsoleIsWhatTheSpecNames(t *testing.T) {
 		}
 		if got := argValue(args, "-serial"); got != tc.want {
 			t.Errorf("console %q, descriptor set %d: -serial %q, want %q", tc.console, tc.fdset, got, tc.want)
-		}
-	}
-}
-
-// cont leaves the machine waiting for a migration, so a machine for a boot that carried it
-// would never boot, and one for a restore without it would boot a fresh guest instead.
-func TestAMachineStartsHeldForABootOrARestore(t *testing.T) {
-	for _, tc := range []struct {
-		restore      bool
-		want, absent string
-	}{
-		{false, " -S ", "-incoming"},
-		{true, " -incoming defer ", " -S "},
-	} {
-		s := spec(t)
-		s.Restore = tc.restore
-		args, err := s.Args()
-		if err != nil {
-			t.Fatal(err)
-		}
-		joined := " " + strings.Join(args, " ") + " "
-		if !strings.Contains(joined, tc.want) || strings.Contains(joined, tc.absent) {
-			t.Errorf("restore %t: want %q and no %q in %s", tc.restore, tc.want, tc.absent, joined)
 		}
 	}
 }

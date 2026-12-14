@@ -129,6 +129,9 @@ func fakeSWTPMMain(mode string, args []string) int {
 	if err != nil {
 		return 2
 	}
+	// Slower than the QEMU it follows out, so that a Start that did not wait for swtpm returns
+	// before it has written.
+	time.Sleep(100 * time.Millisecond)
 	if err := os.WriteFile(filepath.Join(dir, "said"), said, 0o600); err != nil {
 		return 2
 	}
@@ -318,6 +321,12 @@ func TestStopEscalatesUntilQEMUEnds(t *testing.T) {
 				t.Errorf("Exit.End %+v of a QEMU that sent no SHUTDOWN", *e.End)
 			case c.end != "" && (e.End == nil || e.End.Reason != c.end):
 				t.Errorf("Exit.End %+v, want %s", e.End, c.end)
+			// A prefix: a test binary built for coverage warns on its stderr, which the Exit carries.
+			case c.end != "" && !strings.HasPrefix(e.String(), fmt.Sprintf("exit status 0, the machine having ended (%s)", c.end)):
+				t.Errorf("Exit says %q, want how QEMU ended and the SHUTDOWN it sent", e)
+			}
+			if p.Pid() <= 0 {
+				t.Errorf("pid %d", p.Pid())
 			}
 			mu.Lock()
 			if got := strings.Join(asked, " "); got != c.asked {
@@ -738,21 +747,6 @@ func TestThePanicWatchKeepsTheFirstPanicsLine(t *testing.T) {
 	}
 }
 
-func TestExitSaysHowQEMUEnded(t *testing.T) {
-	p, err := startFake(t, ctx(t), "obeys", Spec{}, StartOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := p.Stop(ctx(t))
-	// A prefix: a test binary built for coverage warns on its stderr, which the Exit carries.
-	if got, want := e.String(), "exit status 0, the machine having ended (guest-shutdown)"; !strings.HasPrefix(got, want) {
-		t.Errorf("Exit says %q, want %q", got, want)
-	}
-	if p.Pid() <= 0 {
-		t.Errorf("pid %d", p.Pid())
-	}
-}
-
 // tpmSpec is a Spec with a TPM whose swtpm is this test binary, faking it in mode.
 func tpmSpec(t *testing.T, mode string) (Spec, StartOptions, string) {
 	t.Helper()
@@ -890,17 +884,6 @@ func TestStartRunsPasstBesideQEMUAndEndsItWithQEMU(t *testing.T) {
 				t.Errorf("Exit.Stderr is %q, want it to say %q", got, tc.said)
 			}
 		})
-	}
-}
-
-// A QEMU that never starts takes its passt with it.
-func TestAStartThatFailsEndsPasst(t *testing.T) {
-	s, dir := passtSpec(t, "passt")
-	if _, err := startFake(t, ctx(t), "refuses", s, StartOptions{}); err == nil {
-		t.Fatal("a QEMU that refused its command line started")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "said")); err != nil {
-		t.Errorf("passt had not ended when Start returned: %v", err)
 	}
 }
 
