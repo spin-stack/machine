@@ -167,7 +167,7 @@ func (m *QEMU) blockstats(ctx context.Context) ([]blockStats, error) {
 }
 
 // deviceOf is the id of the device a block backend's qdev path names:
-// /machine/peripheral/slot0/virtio-backend is slot0's.
+// /machine/peripheral/disk0/virtio-backend is disk0's, Spec.Places[0]'s device.
 func deviceOf(qdev string) string {
 	rest, ok := strings.CutPrefix(qdev, peripheral)
 	if !ok {

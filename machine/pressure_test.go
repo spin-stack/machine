@@ -552,7 +552,7 @@ func TestCgroupUsageReadsEachCounter(t *testing.T) {
 
 func TestADisksDeviceIsItsID(t *testing.T) {
 	for qdev, want := range map[string]string{
-		"/machine/peripheral/slot0/virtio-backend": "slot0",
+		"/machine/peripheral/disk0/virtio-backend": "disk0",
 		"/machine/peripheral/hd3":                  "hd3",
 		"/machine/unattached/device[4]":            "/machine/unattached/device[4]",
 	} {
