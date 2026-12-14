@@ -472,7 +472,7 @@ func TestReleasesMeasureLaddersEachWithTheOneBefore(t *testing.T) {
 		t.Fatalf("exit %d: %s", status, stderr)
 	}
 	dir := t.TempDir()
-	if _, stderr, status := verb(t, "releases", "record", filepath.Join(root, "_output", "lab", "measured", tag, "ladder.json"), "--dir", dir); status != 0 {
+	if _, stderr, status := verb(t, "releases", "record", filepath.Join(outOf(root), "lab", "measured", tag, "ladder.json"), "--dir", dir); status != 0 {
 		t.Fatalf("exit %d: %s", status, stderr)
 	}
 	records, err := lab.ReadRecords(dir)
@@ -486,5 +486,24 @@ func TestReleasesMeasureLaddersEachWithTheOneBefore(t *testing.T) {
 	}
 	if n := records[0].Numbers; n["floor"].P50 == 0 || n["floor-lane"].P50 == 0 {
 		t.Errorf("no no-systemd floor beside %s: %+v, cannot %+v", tag, n, records[0].Cannot)
+	}
+}
+
+// releases measure keeps its scratch where --out says, as every lab verb does, not in the
+// checkout's _output (#1070).
+func TestReleasesMeasureKeepsItsStateUnderOut(t *testing.T) {
+	dir := checkout(t)
+	out := t.TempDir()
+	t.Setenv("TMPDIR", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	fakes(t, map[string]string{"gh": `exit 1`})
+	if _, _, status := verb(t, "--out", out, "releases", "measure", "v1"); status != 2 {
+		t.Fatalf("gh failing: exit %d", status)
+	}
+	if exists(filepath.Join(dir, "_output")) {
+		t.Error("measure made the checkout's _output, not --out's")
+	}
+	if !exists(filepath.Join(out, "lab", "scratch")) {
+		t.Error("measure made no scratch under --out")
 	}
 }
