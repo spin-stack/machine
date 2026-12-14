@@ -272,8 +272,8 @@ laid out as one (`--from _output`). It replaces what its flags ask for:
 - `--edit carry-masks`, `carry-generators` and `carry-coldplug`: what
   optimize-systemd.sh and the coldplug filter do for boot time alone, taken back
   (docs/boot-time.md, "What the machine carries"). Each goes after `--edit lane`.
-- `--edit bootchart`: systemd-bootchart as PID 1, spin-stack's fork at the commit versions.yaml
-  pins, compiled here in a container, which samples the boot and execs systemd. On the shirudo
+- `--edit bootchart`: systemd-bootchart as PID 1, the static binary of spin-stack's fork at the
+  release versions.yaml pins, which samples the boot and execs systemd. On the shirudo
   machine it is the initrd's PID 1: the tree's shirudo initrd carries it as `/init`, in an
   archive after the operator's, and the root's `/sbin/init` stays systemd. The `bootchart` probe draws only a tree that carries
   it (measuring.md, "Boot charts").

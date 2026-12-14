@@ -21,10 +21,10 @@ import (
 	"github.com/spin-stack/machine/internal/cpio"
 )
 
-const bootchartCommit = "c9eb2b24491a19fd209fa59b264c3f43dc4d06d2"
+const bootchartRelease = "20261214.01"
 
-// checkoutPinning is a checkout whose versions.yaml pins systemd-bootchart's source to body, served
-// by a server of the test's own.
+// checkoutPinning is a checkout whose versions.yaml pins systemd-bootchart's release binary to
+// body, served by a server of the test's own.
 func checkoutPinning(t *testing.T, body string, pin string) string {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
@@ -34,36 +34,14 @@ func checkoutPinning(t *testing.T, body string, pin string) string {
 	http.DefaultTransport = srv.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = saved })
 	checkout := t.TempDir()
-	write(t, filepath.Join(checkout, "versions.yaml"), []byte(`- name: ubuntu
-  kind: image
-  source: mirror.gcr.io/library/ubuntu
-  version: '26.04'
-  pin: sha256:`+sha("ubuntu")+`
-  track: digest
-- name: systemd-bootchart
+	write(t, filepath.Join(checkout, "versions.yaml"), []byte(`- name: systemd-bootchart
   kind: download
-  source: `+srv.URL+`/archive/{version}.tar.gz
-  version: `+bootchartCommit+`
+  source: `+srv.URL+`/releases/download/v{version}/systemd-bootchart-linux-amd64
+  version: '`+bootchartRelease+`'
   pin: `+pin+`
-  track: commit https://github.com/spin-stack/systemd-bootchart.git main
+  track: github-release https://github.com/spin-stack/systemd-bootchart
 `))
 	return checkout
-}
-
-// fakeDocker puts a docker on the PATH that records its arguments and runs script, and returns
-// where the arguments are recorded: no file there is no build.
-func fakeDocker(t *testing.T, script string) string {
-	t.Helper()
-	bin := t.TempDir()
-	log := filepath.Join(bin, "calls")
-	write(t, filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$*\" >> "+log+"\n"+script+"\n"))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return log
-}
-
-// builds is a docker that writes body as the binary into the directory its --output names.
-func builds(body string) string {
-	return `for a; do case "$a" in type=local,dest=*) printf '` + body + `' > "${a#type=local,dest=}/systemd-bootchart";; esac; done`
 }
 
 func sha(s string) string {
@@ -71,36 +49,16 @@ func sha(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The bootchart edit compiles the source its checkout pins, fetched into the tree, and installs
-// the binary that build wrote, and only that.
-func TestTheBootchartEditInstallsWhatThePinnedSourceBuilt(t *testing.T) {
+// The bootchart edit keeps the release binary its checkout pins in the tree, for the overlay and
+// the shirudo initrd, and its configuration.
+func TestTheBootchartEditKeepsThePinnedRelease(t *testing.T) {
 	dir := t.TempDir()
-	log := fakeDocker(t, builds("the binary"))
-	e, err := namedEdit("bootchart", checkoutPinning(t, "the source", sha("the source")), dir)
+	e, err := namedEdit("bootchart", checkoutPinning(t, "the binary", sha("the binary")), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := filepath.Join(dir, "bootchart", "source")
-	if b, err := os.ReadFile(filepath.Join(source, bootchartCommit+".tar.gz")); err != nil || string(b) != "the source" {
-		t.Errorf("the tree's source = %q, %v", b, err)
-	}
-	call, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"SYSTEMD_BOOTCHART_SHA256=" + sha("the source"), "SYSTEMD_BOOTCHART_VERSION=" + bootchartCommit,
-		"UBUNTU_IMAGE=mirror.gcr.io/library/ubuntu:26.04@sha256:" + sha("ubuntu"), "bootchart.Dockerfile"} {
-		if !strings.Contains(string(call), want) {
-			t.Errorf("the build was not handed %s: %s", want, call)
-		}
-	}
-	if f := strings.Fields(string(call)); f[len(f)-1] != source {
-		t.Errorf("the build's context is not the fetched source %s: %s", source, call)
-	}
-	bin := filepath.Join(dir, "bootchart", "systemd-bootchart")
-	if !strings.Contains(e.Setup, sha("the binary")+"  "+bin) || !strings.Contains(e.Setup, "install -m 0755 "+bin+` "$MNT/usr/lib/systemd/systemd-bootchart"`) ||
-		!strings.Contains(e.Setup, `ln -sfn /usr/lib/systemd/systemd-bootchart "$MNT/usr/sbin/init"`) {
-		t.Errorf("the edit neither checks the binary built nor boots it:\n%s", e.Setup)
+	if b, err := os.ReadFile(bootchartBinary(dir)); err != nil || string(b) != "the binary" {
+		t.Errorf("the tree's systemd-bootchart = %q, %v", b, err)
 	}
 	conf := e.Files["/etc/systemd/bootchart.conf"]
 	if !strings.Contains(conf, "Frequency=200") || !strings.Contains(conf, "ControlGroup=yes") {
@@ -108,31 +66,15 @@ func TestTheBootchartEditInstallsWhatThePinnedSourceBuilt(t *testing.T) {
 	}
 }
 
-// A source that is not the pin's is never built, and a build that fails or writes no binary makes
-// no edit and says why.
-func TestTheBootchartEditRefusesWhatItCannotBuild(t *testing.T) {
+// A download that is not the pin's makes no edit, says why, and is not kept.
+func TestTheBootchartEditRefusesWhatIsNotThePin(t *testing.T) {
 	dir := t.TempDir()
-	log := fakeDocker(t, builds("the binary"))
-	if _, err := namedEdit("bootchart", checkoutPinning(t, "another source", sha("the source")), dir); err == nil ||
+	if _, err := namedEdit("bootchart", checkoutPinning(t, "another binary", sha("the binary")), dir); err == nil ||
 		!strings.Contains(err.Error(), "is not what versions.yaml pins") {
-		t.Errorf("a source that is not the pin's: %v", err)
+		t.Errorf("a binary that is not the pin's: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "bootchart", "source", bootchartCommit+".tar.gz")); err == nil {
-		t.Error("a source that is not the pin's was left in the tree")
-	}
-	if _, err := os.Stat(log); err == nil {
-		t.Error("a source that is not the pin's was built")
-	}
-
-	fakeDocker(t, "echo 'configure: error: no C compiler'; exit 1")
-	if _, err := namedEdit("bootchart", checkoutPinning(t, "the source", sha("the source")), t.TempDir()); err == nil ||
-		!strings.Contains(err.Error(), "building systemd-bootchart at "+bootchartCommit) || !strings.Contains(err.Error(), "no C compiler") {
-		t.Errorf("a build that failed: %v", err)
-	}
-	fakeDocker(t, "")
-	if _, err := namedEdit("bootchart", checkoutPinning(t, "the source", sha("the source")), t.TempDir()); err == nil ||
-		!strings.Contains(err.Error(), "wrote no binary") {
-		t.Errorf("a build that wrote nothing: %v", err)
+	if _, err := os.Stat(bootchartBinary(dir)); err == nil {
+		t.Error("a binary that is not the pin's was kept in the tree")
 	}
 }
 
@@ -216,10 +158,11 @@ func TestBootchartChartsTheShirudoMachineUnlessAskedForThePlainOne(t *testing.T)
 // The edit points the root's /sbin/init at the sampler on the plain machine only. On the shirudo
 // machine's root, which shirudo's unit is installed in, /sbin/init stays systemd, for the initrd's
 // systemd to hand its state to; the sampler there is the initrd's. Either way the root has the
-// binary the build wrote, and a root whose /sbin/init is not systemd is refused.
+// binary the release published, and a root whose /sbin/init is not systemd, or a kept binary that
+// is no longer the pin, is refused.
 func TestTheBootchartEditPointsInitAtTheSamplerOnThePlainMachineOnly(t *testing.T) {
-	fakeDocker(t, builds("the binary"))
-	e, err := namedEdit("bootchart", checkoutPinning(t, "the source", sha("the source")), t.TempDir())
+	dir := t.TempDir()
+	e, err := namedEdit("bootchart", checkoutPinning(t, "the binary", sha("the binary")), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,10 +208,18 @@ func TestTheBootchartEditPointsInitAtTheSamplerOnThePlainMachineOnly(t *testing.
 	if err := setup(root("/usr/lib/systemd/systemd-bootchart", false)); err == nil || !strings.Contains(err.Error(), "is not systemd") {
 		t.Errorf("a root whose /sbin/init is not systemd: %v", err)
 	}
+	write(t, bootchartBinary(dir), []byte("another binary"))
+	mnt := root("../lib/systemd/systemd", false)
+	if err := setup(mnt); err == nil || !strings.Contains(err.Error(), "FAILED") {
+		t.Errorf("a kept binary that is no longer the pin: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mnt, "usr/lib/systemd/systemd-bootchart")); err == nil {
+		t.Error("a kept binary that is no longer the pin was installed")
+	}
 }
 
 // A charted tree's shirudo initrd is the operator's, byte for byte, then the zeros that align what
-// follows to four bytes, and an archive of the sampler as /init, the binary the edit built and its
+// follows to four bytes, and an archive of the sampler as /init, the binary the edit downloaded and its
 // configuration, which the kernel unpacks over the operator's.
 func TestAChartedInitrdIsTheOperatorsWithTheSamplerAsItsInit(t *testing.T) {
 	dir := t.TempDir()
