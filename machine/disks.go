@@ -456,7 +456,6 @@ func (m *QEMU) releaseImages(ctx context.Context, serial string) (bool, error) {
 	// Each node is looked for by itself, not the chain walked until one is missing: a release
 	// that stopped partway left a chain with a node gone from its top or its middle. A disk has
 	// no more images than QEMU lists nodes.
-	var sets []int
 	found := false
 	for j := range nodes {
 		for _, name := range []string{diskNode(serial, j), diskNode(serial, j) + "-f"} {
@@ -465,18 +464,21 @@ func (m *QEMU) releaseImages(ctx context.Context, serial string) (bool, error) {
 				continue
 			}
 			found = true
-			// The set is a file node's: a raw format node may name the same file.
-			if set, ok := qmp.FDSetOf(nodes[k].File); ok && name != diskNode(serial, j) {
-				sets = append(sets, set)
-			}
 			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: name}); err != nil {
 				return found, fmt.Errorf("deleting disk %q's node %s: %w", serial, name, err)
 			}
-		}
-	}
-	for _, set := range sets {
-		if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
-			return found, fmt.Errorf("letting go of disk %q's descriptor set %d: %w", serial, set, err)
+			// The file node's set goes with it, and not after the rest: a release that stops
+			// partway would leave a set no node names, which a release asked again cannot
+			// find. Before it, QEMU would close the set's descriptors and drop its name at
+			// once while the node still held the image. A raw format node may name the same
+			// file, and is not the set's.
+			set, ok := qmp.FDSetOf(nodes[k].File)
+			if !ok || name == diskNode(serial, j) {
+				continue
+			}
+			if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
+				return found, fmt.Errorf("letting go of disk %q's descriptor set %d: %w", serial, set, err)
+			}
 		}
 	}
 	return found, nil
