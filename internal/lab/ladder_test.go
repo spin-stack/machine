@@ -3,7 +3,9 @@
 package lab
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -127,7 +129,7 @@ func TestALadderIsWrittenAndReadBack(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got.Records(), l.Records()) {
 		t.Errorf("read back: %v", err)
 	}
-	if _, err := ReadLadder(filepath.Join(t.TempDir(), "none.json")); err == nil {
+	if _, err := ReadLadder(filepath.Join(t.TempDir(), "none.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("a ladder from nowhere")
 	}
 	if err := l.Write(filepath.Join(t.TempDir(), "no", "dir", "ladder.json")); err == nil {

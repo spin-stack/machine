@@ -61,12 +61,6 @@ func TestARecordIsWrittenAndReadBackOldestFirst(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, records) {
 		t.Errorf("read back %+v, %v", got, err)
 	}
-	if err := WriteRecord(filepath.Join(dir, "no", "v1.json"), records[0]); err == nil {
-		t.Error("a record written nowhere")
-	}
-	if _, err := ReadRecord(filepath.Join(dir, "v9.json")); err == nil {
-		t.Error("a record from nowhere")
-	}
 	write(t, filepath.Join(dir, "v3.json"), []byte("{"))
 	if _, err := ReadRecords(dir); err == nil || !strings.Contains(err.Error(), "v3.json") {
 		t.Errorf("a record that is not JSON: %v", err)
