@@ -165,13 +165,13 @@ func (m *QEMU) bind(ctx context.Context, s slot, d Disk) error {
 		// given a writable disk would hand the guest a disk it cannot write.
 		return fmt.Errorf("disk %q: read-only %t, and its place is read-only %t", d.Serial, d.Readonly, s.readonly)
 	}
-	top, err := m.addImages(ctx, d)
+	top, undo, err := m.addImages(ctx, d)
 	if err != nil {
 		return err
 	}
 	place := placeNode(s.index, top, s.readonly)
 	if _, err := qmp.Do(ctx, m.c, qmp.BlockdevReopen, qmp.BlockdevReopenArgs{Options: []qmp.BlockNode{place}}); err != nil {
-		return fmt.Errorf("disk %q: putting it in its place: %w", d.Serial, err)
+		return errors.Join(fmt.Errorf("disk %q: putting it in its place: %w", d.Serial, err), undo(ctx))
 	}
 	if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: emptyNode(s.index)}); err != nil {
 		return fmt.Errorf("disk %q: deleting its place's placeholder: %w", d.Serial, err)
@@ -180,8 +180,12 @@ func (m *QEMU) bind(ctx context.Context, s slot, d Disk) error {
 }
 
 // addImages adds a node for each of the disk's images, the base first, each over its own
-// descriptor set, and returns the top's name. Every option is the one a disk on the command line
-// had:
+// descriptor set, and returns the top's name and an undo of what it added. It undoes its own adds
+// when QEMU refuses one, and a caller whose next step QEMU refuses calls undo: what stays holds
+// the images open, which spin's storage reads as the machine having them (query-fdsets'
+// opaques), and the node names, which the next attach of the serial is refused for. The undo
+// takes away only what this call added, never a node of the same name another disk has. Every
+// option is the one a disk on the command line had:
 //
 // aio=io_uring, and QEMU is built with it for this reason: the default, aio=threads, hands every
 // request to a worker pool and pays a context switch each way, where io_uring submits and
@@ -200,7 +204,30 @@ func (m *QEMU) bind(ctx context.Context, s slot, d Disk) error {
 // every VM on the host reads, so dropping it is paid by all of them. Traced with `strace -y`, a
 // restore issued the call against the base image itself; it cost 4.8 ms against a warm cache and
 // has been measured at 251 ms against a colder one, and with it off cont went from 8.9 to 2.8 ms.
-func (m *QEMU) addImages(ctx context.Context, d Disk) (string, error) {
+func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(context.Context) error, err error) {
+	var sets []int
+	var nodes []string
+	release := func(ctx context.Context) error {
+		// Without ctx's cancel: an undo left half done is the leak it is there to prevent.
+		ctx = context.WithoutCancel(ctx)
+		var errs []error
+		for _, n := range slices.Backward(nodes) {
+			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: n}); err != nil {
+				errs = append(errs, fmt.Errorf("disk %q: deleting node %s: %w", d.Serial, n, err))
+			}
+		}
+		for _, set := range sets {
+			if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
+				errs = append(errs, fmt.Errorf("disk %q: letting go of descriptor set %d: %w", d.Serial, set, err))
+			}
+		}
+		return errors.Join(errs...)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, release(ctx))
+		}
+	}()
 	for j := len(d.Images) - 1; j >= 0; j-- {
 		img := d.Images[j]
 		node := diskNode(d.Serial, j)
@@ -213,11 +240,12 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (string, error) {
 		opaque := img.File.Name()
 		set, err := qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: img.File, Opaque: opaque})
 		if err != nil {
-			return "", fmt.Errorf("disk %q: handing %s to QEMU: %w", d.Serial, opaque, err)
+			return "", nil, fmt.Errorf("disk %q: handing %s to QEMU: %w", d.Serial, opaque, err)
 		}
+		sets = append(sets, set.Set)
 		if !readOnly {
 			if err := m.addReadOnlyCopy(ctx, set.Set, img.File, opaque); err != nil {
-				return "", fmt.Errorf("disk %q: %w", d.Serial, err)
+				return "", nil, fmt.Errorf("disk %q: %w", d.Serial, err)
 			}
 		}
 		file := qmp.FileNode{NodeName: node + "-f", Filename: set.Path(), AIO: "io_uring", Discard: "unmap", ReadOnly: readOnly}
@@ -234,13 +262,17 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (string, error) {
 			}
 			format = qmp.Qcow2Node{NodeName: node, File: qmp.NodeRef(node + "-f"), ReadOnly: readOnly, Discard: "unmap", Backing: backing}
 		}
-		for _, n := range []qmp.BlockNode{file, format} {
-			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevAdd, n); err != nil {
-				return "", fmt.Errorf("disk %q: adding image %d: %w", d.Serial, j, err)
+		for _, n := range []struct {
+			name string
+			node qmp.BlockNode
+		}{{file.NodeName, file}, {node, format}} {
+			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevAdd, n.node); err != nil {
+				return "", nil, fmt.Errorf("disk %q: adding image %d: %w", d.Serial, j, err)
 			}
+			nodes = append(nodes, n.name)
 		}
 	}
-	return diskNode(d.Serial, 0), nil
+	return diskNode(d.Serial, 0), release, nil
 }
 
 // addReadOnlyCopy reopens f read-only and adds it to set.
@@ -277,15 +309,12 @@ func (m *QEMU) attachAt(ctx context.Context, target int, d Disk) error {
 	if target < 0 || target >= maxHotplugDisks {
 		return fmt.Errorf("disk %q: target %d, and the controller addresses 0 to %d", d.Serial, target, maxHotplugDisks-1)
 	}
-	top, err := m.addImages(ctx, d)
+	top, undo, err := m.addImages(ctx, d)
 	if err != nil {
 		return err
 	}
 	if _, err := qmp.Do(ctx, m.c, deviceAdd, hotplugDisk(target, top, d.Serial)); err != nil {
-		// What was added for a device that never came goes with it: its images open, and its
-		// node names taken for the next attach of the same serial.
-		return errors.Join(fmt.Errorf("disk %q: attaching it at target %d: %w", d.Serial, target, err),
-			m.releaseImages(context.WithoutCancel(ctx), d.Serial))
+		return errors.Join(fmt.Errorf("disk %q: attaching it at target %d: %w", d.Serial, target, err), undo(ctx))
 	}
 	return nil
 }
