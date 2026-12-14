@@ -175,8 +175,8 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{})
 ## A TPM
 
 A machine asks for a TPM 2.0 with `Spec.TPM`, and the zero value is a machine without one.
-shirudo keeps its measurement register in an NV index of it and makes RSA-3072 primaries under
-it (#719), so a workspace that runs shirudo is a machine with one.
+shirudo keeps its measurement register in an NV index of it, written through a P-256 primary
+under it (#719), so a workspace that runs shirudo is a machine with one.
 
 ```go
 swtpm, err := release.SWTPM()   // usr/share/spin-stack/bin/swtpm; a release from before #719 has none

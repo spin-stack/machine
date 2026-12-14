@@ -307,7 +307,7 @@ of the same commit. Ledger, 5 boots, p50 (labs 46298750972, 46299644799, 4630083
 | bpf2 loaded | 64.4 | the verifier 38.2 (BPF_LOG_STATS, 29 programs, 20,375 instructions), of it 21 in `bpf_compute_live_registers`; libbpf's CO-RE candidate search 14 of user CPU | measured |
 | seal loaded | 41.7 | the verifier 26.8 (31 programs, 11,137 instructions); the candidate search 10 | measured |
 | 60 LSM links attached | 64.4 | all kernel: every attach updates the trampolines' direct ftrace ops, and `__ftrace_hash_update_ipmodify` walks all 43,197 records, 36 of the 64 | measured |
-| the identity, the P-256 writer | 7.2 | the writer is RSA-3072 since v20261210.01, upstream's, about 114 ms more (#951) | measured |
+| the identity, the P-256 writer | 7.2 | the writer was RSA-3072 in v20261210.01 to v20261213.03, about 114 ms more (#951); P-256 again from shirudo 2e72d2ce | measured |
 | the runtime mounted | 25.3 | 12 of it disk; vmlinux BTF parsed again | measured |
 | the boot settings | 39.0 | 11 of TPM over 8 commands; 16 of user CPU, TPM2-TSS's OpenSSL backend | measured |
 | the register bound | 84.2 | 48 of TPM over 31 commands; 36 of user CPU, the same backend | measured |
@@ -364,7 +364,7 @@ so the kernel's first TPM2_SelfTest is refused, it sends TPM2_Startup, and then 
 test again, which right after a startup tests every algorithm libtpms has. The vCPU sleeps
 through it in 1 ms polls. A TPM tests an algorithm before its first use anyway, so 0032 drops
 that second self test ("What the machine carries"), and the first command that needs an
-algorithm pays its test instead: shirudo's first RSA-3072 primary, after the login. Since qboot
+algorithm pays its test instead: shirudo's first primary, after the login. Since qboot
 starts the TPM to measure the boot (#742), the kernel's first self test would no longer be refused
 and would run the whole test, so 0032 probes with TPM2_Startup, which a started TPM refuses, and
 sends no self test at all.
