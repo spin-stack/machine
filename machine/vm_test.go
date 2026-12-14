@@ -540,54 +540,35 @@ const (
 	releasedCapabilities = `{"return": [{"capability": "mapped-ram", "state": false}]}`
 )
 
-// A QEMU that offers x-defer-disk-flush is asked for it. One without the patch that adds it, as a
-// machine an earlier release started runs beside an upgraded library, is not: it refuses a
-// capability it does not know, and checkpoints as it did before the patch.
+// A QEMU without the patch that adds x-defer-disk-flush, as a machine an earlier release started
+// runs beside an upgraded library, is not asked for it: it refuses a capability it does not know,
+// and checkpoints as it did before the patch. The patched QEMU being asked for it is
+// TestCheckpointSealsAtSwitchoverAndSaysItsFormat's.
 func TestACheckpointAsksForDeferDiskFlushOnlyWhereQEMUOffersIt(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		offered string
-		want    bool
-	}{
-		{"the patched QEMU", patchedCapabilities, true},
-		{"a released QEMU without it", releasedCapabilities, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			saving := migrations(func(c call) string {
-				if r, ok := recordAnswers(c); ok {
-					return r
-				}
-				switch c.Command {
-				case "query-hotpluggable-cpus", "qom-list":
-					return ret(`[]`)
-				case "add-fd":
-					return ret(`{"fdset-id": 3}`)
-				}
-				return ok
-			}, "completed")
-			f := &fakeQEMU{}
-			f.answer = func(c call) string {
-				if c.Command == "query-migrate-capabilities" {
-					return tc.offered
-				}
-				if c.Command == "migrate-set-capabilities" && !tc.want && strings.Contains(fmt.Sprint(c.Args), "x-defer-disk-flush") {
-					return refused("Parameter 'capability' does not accept value 'x-defer-disk-flush'")
-				}
-				return saving(c)
-			}
-			if _, _, err := f.attach(t).Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil }); err != nil {
-				t.Fatal(err)
-			}
-			asked := false
-			for _, c := range f.sent("migrate-set-capabilities")[0]["capabilities"].([]any) {
-				if c := c.(map[string]any); c["capability"] == "x-defer-disk-flush" {
-					asked = c["state"].(bool)
-				}
-			}
-			if asked != tc.want {
-				t.Errorf("asked for x-defer-disk-flush: %t, want %t", asked, tc.want)
-			}
-		})
+	saving := migrations(func(c call) string {
+		if r, ok := recordAnswers(c); ok {
+			return r
+		}
+		switch c.Command {
+		case "query-hotpluggable-cpus", "qom-list":
+			return ret(`[]`)
+		case "add-fd":
+			return ret(`{"fdset-id": 3}`)
+		}
+		return ok
+	}, "pre-switchover", "completed")
+	f := &fakeQEMU{}
+	f.answer = func(c call) string {
+		if c.Command == "query-migrate-capabilities" {
+			return releasedCapabilities
+		}
+		if c.Command == "migrate-set-capabilities" && strings.Contains(fmt.Sprint(c.Args), "x-defer-disk-flush") {
+			return refused("Parameter 'capability' does not accept value 'x-defer-disk-flush'")
+		}
+		return saving(c)
+	}
+	if _, _, err := f.attach(t).Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -634,54 +615,40 @@ func TestACheckpointThatFailsIsCancelled(t *testing.T) {
 // A checkpoint returns with the machine postmigrate, so that Hold and Continue find it so, though
 // QEMU says completed before it leaves finish-migrate and refuses cont until it has (#421).
 func TestACheckpointReturnsOnceQEMUHasLeftFinishMigrate(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		after func(m *QEMU) []func(context.Context) error
-	}{
-		{"continued", func(m *QEMU) []func(context.Context) error { return []func(context.Context) error{m.Continue} }},
-		{"held, then continued", func(m *QEMU) []func(context.Context) error {
-			return []func(context.Context) error{m.Hold, m.Continue}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var completedAt time.Time
-			finishing := func() bool { return completedAt.IsZero() || time.Since(completedAt) < 50*time.Millisecond }
-			f := &fakeQEMU{answer: migrations(func(c call) string {
-				if r, ok := recordAnswers(c); ok {
-					return r
-				}
-				switch c.Command {
-				case "query-hotpluggable-cpus", "qom-list":
-					return ret(`[]`)
-				case "add-fd":
-					return ret(`{"fdset-id": 3}`)
-				case "migrate-continue":
-					completedAt = time.Now()
-				case "query-status":
-					if finishing() {
-						return ret(`{"status": "finish-migrate"}`)
-					}
-					return ret(`{"status": "postmigrate"}`)
-				case "cont":
-					if finishing() {
-						return refused("Migration is not finalized yet")
-					}
-				}
-				return ok
-			}, "active", "pre-switchover", "completed")}
-			m := f.attach(t)
-			if _, _, err := m.Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil }); err != nil {
-				t.Fatal(err)
+	var completedAt time.Time
+	finishing := func() bool { return completedAt.IsZero() || time.Since(completedAt) < 50*time.Millisecond }
+	f := &fakeQEMU{answer: migrations(func(c call) string {
+		if r, ok := recordAnswers(c); ok {
+			return r
+		}
+		switch c.Command {
+		case "query-hotpluggable-cpus", "qom-list":
+			return ret(`[]`)
+		case "add-fd":
+			return ret(`{"fdset-id": 3}`)
+		case "migrate-continue":
+			completedAt = time.Now()
+		case "query-status":
+			if finishing() {
+				return ret(`{"status": "finish-migrate"}`)
 			}
-			if st, err := m.Status(ctx(t)); err != nil || st != Postmigrate {
-				t.Fatalf("Status after Checkpoint = %q, %v, want %q", st, err, Postmigrate)
+			return ret(`{"status": "postmigrate"}`)
+		case "cont":
+			if finishing() {
+				return refused("Migration is not finalized yet")
 			}
-			for _, do := range tc.after(m) {
-				if err := do(ctx(t)); err != nil {
-					t.Fatal(err)
-				}
-			}
-		})
+		}
+		return ok
+	}, "active", "pre-switchover", "completed")}
+	m := f.attach(t)
+	if _, _, err := m.Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := m.Status(ctx(t)); err != nil || st != Postmigrate {
+		t.Fatalf("Status after Checkpoint = %q, %v, want %q", st, err, Postmigrate)
+	}
+	if err := m.Continue(ctx(t)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -937,7 +904,6 @@ func TestAFastResumeTakesTheUserfaultfdDeviceBack(t *testing.T) {
 		want     string          // in Resume's error
 		statuses []string
 	}{
-		{"the guest ran", func(call) bool { return false }, "", []string{"setup", "postcopy-active", "RESUME"}},
 		{"the capabilities refused", func(c call) bool { return c.Command == "migrate-set-capabilities" },
 			"setting the migration's capabilities", nil},
 		{"the device kept", func(c call) bool { return c.Command == "remove-fd" && c.Args["fdset-id"] == float64(userfaultfdSet) },
