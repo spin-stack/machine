@@ -20,7 +20,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
+	"syscall"
 
 	"github.com/spin-stack/machine/internal/qmpdef"
 )
@@ -290,7 +292,7 @@ func (c *Client) call(ctx context.Context, name string, args any) (json.RawMessa
 		}
 	}
 	if err != nil {
-		return nil, c.unsent(name, err)
+		return nil, c.unsent(ctx, name, err)
 	}
 
 	var a answer
@@ -315,7 +317,18 @@ func (c *Client) call(ctx context.Context, name string, args any) (json.RawMessa
 
 // unsent is the error of a command whose line could not be written, which is ErrClosed beside the
 // write's own when the connection has ended or is being closed, as Close promises.
-func (c *Client) unsent(name string, err error) error {
+//
+// A write that found the connection gone (QEMU's end closed, or this one) may return before the
+// reader has read the end, which it does once it has read what QEMU said before going: a
+// SHUTDOWN, an answer. So the call waits for the reader, within ctx, and is then the connection's
+// end like any other call it cut short: Quit counts on it.
+func (c *Client) unsent(ctx context.Context, name string, err error) error {
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed) {
+		select {
+		case <-c.done:
+		case <-ctx.Done():
+		}
+	}
 	select {
 	case <-c.done:
 		return fmt.Errorf("sending %s: %w: %w", name, c.closed(), err)
