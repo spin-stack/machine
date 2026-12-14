@@ -416,7 +416,7 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 	// set would stay open in QEMU for good (#1035). It is refused while the guest still has it.
 	if top, err := m.readBy(ctx, id); err != nil {
 		return fmt.Errorf("detaching disk %q: %w", serial, err)
-	} else if top != "" && top != diskNode(serial, 0) {
+	} else if top != diskNode(serial, 0) {
 		return fmt.Errorf("detaching disk %q: it reads %s, which another client of the machine put over its top, and which this package cannot let go of: the disk stays attached", serial, top)
 	}
 	if err := m.unplug(ctx, id); err != nil {
@@ -429,19 +429,19 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 	return err
 }
 
-// readBy is the node device id reads, as query-block says, or "" for a device QEMU lists with
-// nothing in it or not at all.
+// readBy is the node device id reads, as query-block says. A disk attached while the machine ran
+// always reads one, so a device QEMU lists with none, or not at all, is an error.
 func (m *QEMU) readBy(ctx context.Context, id string) (string, error) {
 	blocks, err := qmp.Do(ctx, m.c, qmp.QueryBlock, qmp.None{})
 	if err != nil {
 		return "", fmt.Errorf("listing the machine's disks: %w", err)
 	}
 	for _, b := range blocks {
-		if b.Inserted != nil && (b.QDev == id || b.QDev == peripheral+id) {
+		if b.Inserted != nil && deviceOf(b.QDev) == id {
 			return b.Inserted.NodeName, nil
 		}
 	}
-	return "", nil
+	return "", fmt.Errorf("QEMU lists no disk in device %s", id)
 }
 
 // releaseLeft lets go of what a detach whose device QEMU let go, and whose caller gave up before
