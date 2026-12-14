@@ -392,7 +392,7 @@ spin-machine-dev releases doc [--check]                           docs/releases.
 spin-machine-dev releases site --out OUT                          the same as a web page, OUT/index.html, each record beside it in OUT/releases
 spin-machine-dev releases schema TAG...                           each release's QEMU's query-qmp-schema, in internal/qmpdef/testdata/released, which go test holds the machine package to
 spin-machine-dev releases propose [--branch B] [--title T]        the records and schemas this checkout wrote, as a pull request against main
-spin-machine-dev releases flag LADDER_JSON... [--run URL]         an issue for each ladder's newest release whose goal number regressed
+spin-machine-dev releases flag LADDER_JSON... [--run URL]         an issue for each ladder's newest release whose goal number regressed, and exit 1
 spin-machine-dev releases failed TAG --steps JSON [--run URL]     an issue for each functional check, a step in the job's steps context, the release failed
 spin-machine-dev releases withdraw TAG --reason TEXT --issue N    mark a release withdrawn on GitHub and in its record, so nothing adopts it
 spin-machine-dev releases restore TAG                             undo withdraw
