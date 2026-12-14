@@ -198,7 +198,7 @@ fleet: report.yml runs this there. Exits 1 when a measurement was lost (the ladd
 				}
 				tags = []string{newest}
 			}
-			scratch, err := lab.Scratch(filepath.Join(root, "_output", "lab"))
+			scratch, err := lab.Scratch(filepath.Join(outOf(root), "lab"))
 			if err != nil {
 				return couldNot(err)
 			}
@@ -228,7 +228,7 @@ fleet: report.yml runs this there. Exits 1 when a measurement was lost (the ladd
 				if err := l.MeasureFloor(c.Context(), ts[len(ts)-1], floor[0], reps, scratch, c.ErrOrStderr()); err != nil {
 					return couldNot(err)
 				}
-				measured := filepath.Join(root, "_output", "lab", "measured", tag)
+				measured := filepath.Join(outOf(root), "lab", "measured", tag)
 				if err := writeLadder(c.OutOrStdout(), l, measured); exitCode(err) == 1 {
 					lost = err
 				} else if err != nil {
