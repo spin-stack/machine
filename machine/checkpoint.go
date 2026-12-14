@@ -153,7 +153,7 @@ func (m *QEMU) lendUserfaultfd(ctx context.Context, dev *os.File) error {
 		if errors.As(err, &refused) {
 			return err
 		}
-		if taken := answered(ctx, m.takeUserfaultfd); taken != nil && !errors.As(taken, &refused) {
+		if taken := answered(ctx, m.takeUserfaultfd); !errors.As(taken, &refused) {
 			err = errors.Join(err, taken)
 		}
 		return err
