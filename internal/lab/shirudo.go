@@ -128,7 +128,7 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 	if err := os.Rename(made, filepath.Dir(t.ShirudoRoot())); err != nil {
 		return fmt.Errorf("keeping it: %w", err)
 	}
-	sum, err := fileSHA256(t.ShirudoInitrd())
+	sum, err := build.FileSHA256(t.ShirudoInitrd())
 	if err != nil {
 		return err
 	}

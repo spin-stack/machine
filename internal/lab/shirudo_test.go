@@ -4,7 +4,9 @@ package lab
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -181,7 +183,7 @@ func TestATreesShirudoMachineIsWhatItsManifestSays(t *testing.T) {
 	}
 	write(t, tr.ShirudoInitrd(), []byte("initrd"))
 	write(t, tr.ShirudoRoot(), []byte("root"))
-	sum, _ := fileSHA256(tr.ShirudoInitrd())
+	sum, _ := build.FileSHA256(tr.ShirudoInitrd())
 	tr.Manifest.Shirudo = &Part{Source: "made", SHA256: sum}
 	if err := writeManifest(tr.Dir, tr.Manifest); err != nil {
 		t.Fatal(err)
@@ -204,7 +206,7 @@ func TestATreesShirudoMachineIsWhatItsManifestSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, tr.ShirudoRoot(), []byte("root"))
-	if _, err := OpenTree(tr.Dir); err == nil || !strings.Contains(err.Error(), "says it has a shirudo machine: opening") {
+	if _, err := OpenTree(tr.Dir); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "says it has a shirudo machine") {
 		t.Errorf("a tree with no shirudo initrd: %v", err)
 	}
 }

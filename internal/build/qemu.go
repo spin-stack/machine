@@ -4,15 +4,15 @@ package build
 
 import (
 	"context"
-	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/spin-stack/machine/machine"
 )
 
 // PublishedQEMU is where the runtime image is published, tagged with the pinned version: asking
@@ -136,18 +136,14 @@ func Summary(o Options, part string) ([]string, error) {
 	return lines, err
 }
 
-// FileSHA256 is path's sha256, in hex.
+// FileSHA256 is path's sha256, in hex: machine.FileSHA256 as a manifest, a pin or a release
+// record writes it.
 func FileSHA256(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // a file this build made
+	sum, err := machine.FileSHA256(path)
 	if err != nil {
-		return "", fmt.Errorf("hashing %s: %w", path, err)
+		return "", err
 	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("hashing %s: %w", path, err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // PressurePath is where the image's build finds the pressure probe's guest half, under o.Out. A

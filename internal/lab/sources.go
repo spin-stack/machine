@@ -321,7 +321,7 @@ func (s Sources) placeShirudo(what, dir string) (string, error) {
 	}
 	// The build names the kernel it is made with by the kernel's manifest and its modules: here
 	// the tree's, by its sum, and none.
-	sum, err := fileSHA256(vmlinux)
+	sum, err := build.FileSHA256(vmlinux)
 	if err != nil {
 		return "", err
 	}
