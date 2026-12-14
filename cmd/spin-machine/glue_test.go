@@ -35,11 +35,16 @@ func TestMain(m *testing.M) {
 }
 
 // fakeQEMU is a QEMU whose machine is status: it writes its command line to
-// $SPIN_MACHINE_FAKE_ARGV, answers on every monitor it is handed, and exits 7 once the machine is
+// $SPIN_MACHINE_FAKE_ARGV and, when $SPIN_MACHINE_FAKE_STDIN names a file, what it read on its
+// stdin to its end, answers on every monitor it is handed, and exits 7 once the machine is
 // let go, 0 once it is quit. A machine held for a checkpoint exits 7 once its monitor has been
 // greeted, as if a restore had run it and it had ended.
 func fakeQEMU(status string, args []string) int {
 	_ = os.WriteFile(os.Getenv("SPIN_MACHINE_FAKE_ARGV"), []byte(strings.Join(args, " ")), 0o600)
+	if stdin := os.Getenv("SPIN_MACHINE_FAKE_STDIN"); stdin != "" {
+		b, _ := io.ReadAll(os.Stdin)
+		_ = os.WriteFile(stdin, b, 0o600)
+	}
 	exit := make(chan int, 1)
 	for _, a := range args {
 		m := regexp.MustCompile(`^socket,id=\w+,fd=(\d+),server=on`).FindStringSubmatch(a)
@@ -671,6 +676,45 @@ func TestBootStartsQEMUAndExitsAsItDid(t *testing.T) {
 				t.Errorf("QEMU ran with %s, want %q", b, tc.line)
 			}
 		})
+	}
+}
+
+// A script piped to boot with its console on stdio reaches QEMU behind a newline for each byte
+// the guest's UART can drop before its driver is up: piped as it was, "echo" arrived as "o" or
+// "ho" (aff4269).
+func TestBootHandsAPipedConsoleItsPadding(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	got := filepath.Join(dir, "stdin")
+	t.Setenv("SPIN_MACHINE_FAKE_QEMU", "prelaunch")
+	t.Setenv("SPIN_MACHINE_FAKE_ARGV", filepath.Join(dir, "argv"))
+	t.Setenv("SPIN_MACHINE_FAKE_STDIN", got)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("echo hi\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	stdin := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = stdin; _ = r.Close() })
+
+	s := machine.Spec{QEMU: self, Kernel: kernelIn(t, dir), Firmware: dir, Accel: "tcg", BootCPUs: 1,
+		Memory: machine.Memory{BaseMB: 64}, Console: "stdio"}
+	if err := boot(s, machineFlags{disks: diskFlags{path: "-"}}); err != exitCode(7) {
+		t.Fatalf("boot returned %v, want %v", err, exitCode(7))
+	}
+	b, err := os.ReadFile(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Repeat("\n", uartFIFO) + "echo hi\n"; string(b) != want {
+		t.Errorf("QEMU's stdin was %q, want %q", b, want)
 	}
 }
 
