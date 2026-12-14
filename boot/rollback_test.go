@@ -17,8 +17,8 @@ import (
 	"time"
 
 	xssh "golang.org/x/crypto/ssh"
-	"golang.org/x/sys/unix"
 
+	"github.com/spin-stack/machine/internal/lab"
 	"github.com/spin-stack/machine/internal/rawroot"
 	"github.com/spin-stack/machine/machine"
 	"github.com/spin-stack/machine/qmp"
@@ -478,46 +478,17 @@ func sshOverVsock(cid uint32, signer xssh.Signer) (*xssh.Client, error) {
 // vsockLogin is a login as user on cid's port 22, authenticated by auth, with the one key exchange
 // the image's sshd accepts.
 func vsockLogin(cid uint32, user string, auth xssh.AuthMethod) (*xssh.Client, error) {
-	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	conn, err := lab.DialVsock(cid)
 	if err != nil {
-		return nil, fmt.Errorf("opening a vsock socket: %w", err)
+		return nil, err
 	}
-	if err := unix.Connect(fd, &unix.SockaddrVM{CID: cid, Port: 22}); err != nil {
-		_ = unix.Close(fd)
-		return nil, fmt.Errorf("connecting to vsock %d:22: %w", cid, err)
-	}
-	// Non-blocking, so that the file is on Go's poller and Close ends a reader blocked on it.
-	if err := unix.SetNonblock(fd, true); err != nil {
-		_ = unix.Close(fd)
-		return nil, fmt.Errorf("making the vsock socket non-blocking: %w", err)
-	}
-	conn := vsockFile{os.NewFile(uintptr(fd), "vsock")}
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	c, chans, reqs, err := xssh.NewClientConn(conn, "vsock", &xssh.ClientConfig{
+	return lab.Handshake(conn, cid, &xssh.ClientConfig{
 		User:            user,
 		Auth:            []xssh.AuthMethod{auth},
 		HostKeyCallback: xssh.InsecureIgnoreHostKey(), // a fresh VM's keys, made in its boot
 		Config:          xssh.Config{KeyExchanges: []string{xssh.KeyExchangeMLKEM768X25519}},
-	})
-	if err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("ssh to vsock %d:22: %w", cid, err)
-	}
-	_ = conn.SetDeadline(time.Time{})
-	return xssh.NewClient(c, chans, reqs), nil
+	}, time.Now().Add(lab.HandshakeWait))
 }
-
-// vsockFile is a connected vsock socket as the net.Conn x/crypto/ssh takes: net.FileConn knows no
-// AF_VSOCK address.
-type vsockFile struct{ *os.File }
-
-func (vsockFile) LocalAddr() net.Addr  { return vsockAddress{} }
-func (vsockFile) RemoteAddr() net.Addr { return vsockAddress{} }
-
-type vsockAddress struct{}
-
-func (vsockAddress) Network() string { return "vsock" }
-func (vsockAddress) String() string  { return "vsock" }
 
 // run runs command in a session of its own on c, and returns what it wrote, trimmed.
 func run(c *xssh.Client, command string) (string, error) {

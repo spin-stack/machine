@@ -359,7 +359,7 @@ func dialEcho(cid, port uint32, deadline time.Time) (int, error) {
 // mutate-lane: TestEveryProbeMeasuresATree
 func (k *Key) countedLogin(cid uint32) (time.Duration, int, error) {
 	t := &turns{}
-	d, _, err := k.run(cid, xssh.KeyExchangeMLKEM768X25519, "true", func(c net.Conn) net.Conn { t.Conn = c; return t })
+	d, _, err := k.run(cid, xssh.KeyExchangeMLKEM768X25519, "true", time.Now().Add(HandshakeWait), func(c net.Conn) net.Conn { t.Conn = c; return t })
 	return d, t.count(), err
 }
 
