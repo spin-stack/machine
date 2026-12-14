@@ -647,20 +647,27 @@ func (m *QEMU) removeSet(ctx context.Context, set int) error {
 var ErrNoAnswer = errors.New("QEMU did not answer")
 
 // answered asks command of QEMU on a context of its own, which ends answerWait from now, as
-// Process.Stop bounds each command, or at the caller's deadline when that is later and the caller's
-// context has not ended: what lets go of a descriptor, or undoes a migration, is asked whether or
-// not the caller's context has ended, which may be what ended the migration, and on which QEMU
-// would be sent nothing, keeping the descriptor for its life (#1011, #1068).
+// Process.Stop bounds each command, or at the caller's deadline when that is later, and in any
+// case answerWait after the caller's context ends: what lets go
+// of a descriptor, or undoes a migration, is asked whether or not the caller's context has ended,
+// which may be what ended the migration, and on which QEMU would be sent nothing, keeping the
+// descriptor for its life (#1011, #1068).
 func answered(ctx context.Context, command func(context.Context) error) error {
 	until := time.Now().Add(answerWait)
-	if d, ok := ctx.Deadline(); ok && ctx.Err() == nil && d.After(until) {
+	if d, ok := ctx.Deadline(); ok && d.After(until) {
 		until = d
 	}
-	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
+	asked, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
 	defer cancel()
-	err := command(ctx)
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w by %s: %v", ErrNoAnswer, until.Format(time.RFC3339Nano), err)
+	// Started stopped: it runs answerWait after the caller's context ends, if it ends first. A
+	// cancel after the ask is over cancels nothing.
+	after := time.AfterFunc(time.Hour, cancel)
+	after.Stop()
+	stop := context.AfterFunc(ctx, func() { after.Reset(answerWait) })
+	defer func() { stop(); after.Stop() }()
+	err := command(asked)
+	if err != nil && asked.Err() != nil {
+		return fmt.Errorf("%w within %s of its own or of the caller's end: %v", ErrNoAnswer, answerWait, err)
 	}
 	return err
 }
