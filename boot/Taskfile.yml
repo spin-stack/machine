@@ -317,7 +317,9 @@ tasks:
       (docs/shirudo.md); and such a
       machine at spin's shape is ok at its first login over SSH (#848), and a checkpoint of it
       once its boot has finished, resumed onto an empty TPM state, is the same guest, logs in
-      over SSH and stays ok and sealed (#809) (shirudo_test.go). Needs a release tree with
+      over SSH and stays ok and sealed (#809), its evidence holding before and after to the PCRs 4 and
+      9 machine.Spec.PCRs computes for the boot, and to none a bit off (#1045) (shirudo_test.go).
+      Needs a release tree with
       guest/shirudo, shirudo/ (the objects and the signing subset) and shirudo-operator, and
       /dev/kvm.
     deps: [':tools']

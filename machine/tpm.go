@@ -363,8 +363,11 @@ var PCRBanks = []PCRBank{{"sha1", crypto.SHA1}, {"sha256", crypto.SHA256}, {"sha
 
 // PCRs is what the firmware's measurements leave in each PCR they extend, in bank, from PCRs at
 // zero: what a verifier pins for a machine that boots s, computed from its kernel, initrd and
-// command line without booting it (`spin-machine pcrs`). A bank of another size than SHA-256's is
-// extended with the SHA-256 digest cut or zero-padded to its size, as qboot extends it.
+// command line without booting it (`spin-machine pcrs`). shirudo's verifier pins a shirudo
+// machine's evidence to the SHA-256 bank's: PCR 4 in its quote (--expect-pcr) and PCR 9 as its
+// register was bound under (--expect-bind-pcr), which nothing in the initrd extends before shirudo's
+// init (boot:shirudo). A bank of another size than SHA-256's is extended with the SHA-256 digest cut
+// or zero-padded to its size, as qboot extends it.
 func (s Spec) PCRs(bank PCRBank) map[uint32][]byte {
 	pcrs := map[uint32][]byte{}
 	for _, e := range s.TPMEvents() {
