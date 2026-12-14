@@ -16,8 +16,9 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TPM is a machine's TPM 2.0: swtpm, which Start runs beside QEMU, behind QEMU's tpm-emulator
@@ -95,19 +96,26 @@ func hashFile(f *os.File) ([sha256.Size]byte, error) {
 }
 
 // FileDigest is the SHA-256 of a file the firmware measures (FileSHA256), with the identity of the
-// file it was taken from: its device, its inode and its change time. A caller hashes a kernel or an
-// initrd once a file and not once a machine (TPM.Kernel), so it keeps a FileDigest and asks Of
-// whether it is still the file's: this is the one rule for when a kept digest is the file's, whoever
-// keeps it, in memory or on disk (#1042).
+// file it was taken from: the boot and the mount it was read in, its device, its inode and its
+// change time. A caller hashes a kernel or an initrd once a file and not once a machine
+// (TPM.Kernel), so it keeps a FileDigest and asks Of whether it is still the file's: this is the one
+// rule for when a kept digest is the file's, whoever keeps it, in memory or on disk (#1042).
 //
 // The change time decides: a write, a truncation, a rename or a change of the file's times moves
 // it, and no caller can set it back, and a file replaced is another inode. A file whose change time
 // is within a second of when it was hashed is too new to keep, as git's index and ccache's inode
 // cache refuse one: the kernel's clock for those times is coarse, and a write in the same tick
 // would leave the identity as it was. Such a digest is the file's when it was taken, and Of is never
-// true of it. The rule holds where the change time does: not for a file written through a shared
-// mapping before its writeback, over NFS's attribute cache, on a FUSE filesystem that reports
-// another, or on msdos, whose clock ticks every two seconds.
+// true of it.
+//
+// The change time is the kernel's only on a filesystem it writes: on squashfs, erofs or iso9660 it
+// is the image's, the same in every image a reproducible build makes, and a device unmounted is
+// given to the next image mounted. So the identity holds the mount, which the kernel never names
+// twice in a boot, and the boot; a kernel that names no mount so leaves nothing worth keeping.
+//
+// The rule holds where the change time does: not for a file written through a shared mapping
+// before its writeback, over NFS's attribute cache, on a FUSE filesystem that reports another, or on
+// msdos, whose clock ticks every two seconds.
 type FileDigest struct {
 	SHA256  [sha256.Size]byte
 	file    measuredFile
@@ -115,41 +123,65 @@ type FileDigest struct {
 }
 
 type measuredFile struct {
-	dev, ino uint64
-	changed  int64
+	boot            string
+	mount, dev, ino uint64
+	changed         int64
 }
 
-func identify(fi os.FileInfo) (measuredFile, error) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return measuredFile{}, fmt.Errorf("%s: no inode", fi.Name())
+// thisBoot is the kernel's name of this boot, or "" where it gives none.
+var thisBoot = sync.OnceValue(func() string {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
 	}
-	return measuredFile{uint64(st.Dev), st.Ino, st.Ctim.Nano()}, nil //nolint:unconvert // Dev is not a uint64 on every architecture
+	return strings.TrimSpace(string(b))
+})
+
+// identify is the identity of the file at path, resolved from dir: with AT_EMPTY_PATH and no path,
+// of the file dir is.
+func identify(dir int, path string, flags int) (measuredFile, error) {
+	var st unix.Statx_t
+	if err := unix.Statx(dir, path, flags, unix.STATX_INO|unix.STATX_CTIME|unix.STATX_MNT_ID_UNIQUE, &st); err != nil {
+		return measuredFile{}, err
+	}
+	f := measuredFile{boot: thisBoot(), dev: unix.Mkdev(st.Dev_major, st.Dev_minor), ino: st.Ino,
+		changed: st.Ctime.Sec*int64(time.Second) + int64(st.Ctime.Nsec)}
+	if st.Mask&unix.STATX_MNT_ID_UNIQUE != 0 {
+		f.mount = st.Mnt_id
+	}
+	return f, nil
 }
 
 // DigestFile is the digest of the file at path, hashed at now, which the caller reads before the
-// call. The identity is the open file's, read before it is hashed: what is hashed is the file the
-// identity names, whatever a link on path names meanwhile, and a write during the hash moves the
-// identity past the one the digest is kept under.
+// call. What is hashed is the file opened, whatever a link on path names meanwhile, and the
+// identity it is kept under is that file's (digestOpened).
 func DigestFile(path string, now time.Time) (FileDigest, error) {
 	f, err := os.Open(path) // #nosec G304 -- the caller's kernel or initrd
 	if err != nil {
 		return FileDigest{}, fmt.Errorf("reading %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
+	return digestOpened(f, now)
+}
+
+// digestOpened is the digest of f, which it is given open and not by name, so that its identity and
+// its bytes are one file's. The identity is read before the bytes: a write during the hash moves it
+// past the one the digest is kept under.
+func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
+	id, err := identify(int(f.Fd()), "", unix.AT_EMPTY_PATH)
 	if err != nil {
-		return FileDigest{}, fmt.Errorf("reading %s: %w", path, err)
-	}
-	id, err := identify(fi)
-	if err != nil {
-		return FileDigest{}, err
+		return FileDigest{}, fmt.Errorf("reading %s: %w", f.Name(), err)
 	}
 	sum, err := hashFile(f)
 	if err != nil {
 		return FileDigest{}, err
 	}
-	return FileDigest{SHA256: sum, file: id, settled: now.Sub(time.Unix(0, id.changed)) > time.Second}, nil
+	return FileDigest{SHA256: sum, file: id, settled: settled(id, now)}, nil
+}
+
+// settled is whether a digest of the file id, hashed at now, is worth keeping.
+func settled(id measuredFile, now time.Time) bool {
+	return id.boot != "" && id.mount != 0 && now.Sub(time.Unix(0, id.changed)) > time.Second
 }
 
 // Keep is whether d is worth keeping: whether Of can ever be true of it.
@@ -158,11 +190,7 @@ func (d FileDigest) Keep() bool { return d.settled }
 // Of is whether d is the digest of the file at path now: a digest worth keeping (Keep) of a file of
 // the same identity.
 func (d FileDigest) Of(path string) bool {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
-	id, err := identify(fi)
+	id, err := identify(unix.AT_FDCWD, path, 0)
 	return err == nil && d.settled && id == d.file
 }
 
@@ -172,7 +200,7 @@ func (d FileDigest) MarshalText() ([]byte, error) {
 		return nil, errors.New("a digest of a file too new to keep")
 	}
 	f := d.file
-	return fmt.Appendf(nil, "%d %d %d %x", f.dev, f.ino, f.changed, d.SHA256), nil
+	return fmt.Appendf(nil, "%s %d %d %d %d %x", f.boot, f.mount, f.dev, f.ino, f.changed, d.SHA256), nil
 }
 
 // UnmarshalText is a line MarshalText wrote, ended or not by a newline, or an error for anything
@@ -181,11 +209,11 @@ func (d *FileDigest) UnmarshalText(text []byte) error {
 	line := bytes.TrimSuffix(text, []byte("\n"))
 	var f measuredFile
 	var sum []byte
-	_, err := fmt.Sscanf(string(line), "%d %d %d %x", &f.dev, &f.ino, &f.changed, &sum)
+	_, err := fmt.Sscanf(string(line), "%s %d %d %d %d %x", &f.boot, &f.mount, &f.dev, &f.ino, &f.changed, &sum)
 	if err != nil || len(sum) != sha256.Size {
 		return fmt.Errorf("not a kept digest: %q", text)
 	}
-	kept := FileDigest{SHA256: [sha256.Size]byte(sum), file: f, settled: true}
+	kept := FileDigest{SHA256: [sha256.Size]byte(sum), file: f, settled: f.mount != 0}
 	// What Sscanf lets by - spaces, signs, what follows - is not what MarshalText writes.
 	if again, _ := kept.MarshalText(); !bytes.Equal(again, line) {
 		return fmt.Errorf("not a kept digest: %q", text)
