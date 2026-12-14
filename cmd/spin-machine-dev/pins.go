@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -157,7 +156,7 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 		say(c, "the builders are current")
 		return summary("the builders are current\n")
 	}
-	branch := cmp.Or(os.Getenv("GITHUB_REF_NAME"), currentBranch(ctx, w.root))
+	branch := cmp.Or(os.Getenv("GITHUB_REF_NAME"), git(ctx, w.root, "branch", "--show-current"))
 	onMain := branch == "main"
 	if onMain {
 		branch = "refresh/builders-" + strings.Join(tags, "-")
@@ -218,13 +217,4 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 		}
 	}
 	return nil
-}
-
-// currentBranch is the branch checked out in root, or "" when none is.
-func currentBranch(ctx context.Context, root string) string {
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "branch", "--show-current").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
