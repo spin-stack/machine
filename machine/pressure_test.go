@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -91,16 +92,6 @@ func TestAGuestsLinesAreWhatItsMachineIsTold(t *testing.T) {
 	_ = x.w.read(strings.NewReader("spin-machine-pressure 1 oom=7\n"))
 	if got := zeroAt(x.pressures()); len(got) != 5 || !reflect.DeepEqual(got[4], OOMKill{Kills: 1}) {
 		t.Errorf("after the guest dialled again: %+v", got)
-	}
-}
-
-// A guest booted cold has killed nothing before it boots: a kill before its sender first dialled
-// is in its hello, and is news.
-func TestAColdGuestsFirstKillsAreNews(t *testing.T) {
-	x := newTold(t)
-	_ = x.w.read(strings.NewReader("spin-machine-pressure 1 oom=2\noom 2\n"))
-	if got := zeroAt(x.pressures()); !reflect.DeepEqual(got, []Pressure{OOMKill{Kills: 2}}) {
-		t.Errorf("told %+v", got)
 	}
 }
 
@@ -702,22 +693,28 @@ func TestAGuestLostAgainAndAgainIsOneGuestLost(t *testing.T) {
 	}
 }
 
-// A guest's OOM count below the one last heard is ignored, and a hello on a new connection does not
-// move the base back: the kills a watch reports add up to the largest count heard, and no more.
+// A cold guest's base is no kill, so a kill before its sender dialled is news, and a resumed
+// guest's is its first count. A count below the last is ignored, on any connection: the kills a
+// watch reports add up to the largest count heard, and no more.
 func TestAGuestsKillCountNeverGoesBack(t *testing.T) {
-	x := newTold(t)
-	for range 3 {
-		_ = x.w.read(strings.NewReader("spin-machine-pressure 1 oom=0\noom 18446744073709551615\n"))
-	}
-	if got := zeroAt(x.pressures()); !reflect.DeepEqual(got, []Pressure{OOMKill{Kills: math.MaxUint64}}) {
-		t.Errorf("a guest that set its count back told %+v", got)
-	}
-	resumed := newTold(t)
-	resumed.w.observe(qmp.Observer{}, true)
-	_ = resumed.w.read(strings.NewReader("spin-machine-pressure 1 oom=5\noom 3\noom 6\n"))
-	_ = resumed.w.read(strings.NewReader("spin-machine-pressure 1 oom=2\noom 8\n"))
-	if got := zeroAt(resumed.pressures()); !reflect.DeepEqual(got, []Pressure{OOMKill{Kills: 1}, OOMKill{Kills: 2}}) {
-		t.Errorf("a resumed guest's counts 5, 3, 6, 2, 8 told %+v, not 1 and 2", got)
+	for _, tc := range []struct {
+		name        string
+		restore     bool
+		connections []string
+		want        []Pressure
+	}{
+		{"a cold guest's first kills", false, []string{"spin-machine-pressure 1 oom=2\noom 2\n"}, []Pressure{OOMKill{Kills: 2}}},
+		{"a cold guest set back", false, slices.Repeat([]string{"spin-machine-pressure 1 oom=0\noom 18446744073709551615\n"}, 3), []Pressure{OOMKill{Kills: math.MaxUint64}}},
+		{"a resumed guest's counts 5, 3, 6, 2, 8", true, []string{"spin-machine-pressure 1 oom=5\noom 3\noom 6\n", "spin-machine-pressure 1 oom=2\noom 8\n"}, []Pressure{OOMKill{Kills: 1}, OOMKill{Kills: 2}}},
+	} {
+		x := newTold(t)
+		x.w.observe(qmp.Observer{}, tc.restore)
+		for _, c := range tc.connections {
+			_ = x.w.read(strings.NewReader(c))
+		}
+		if got := zeroAt(x.pressures()); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s told %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }
 
