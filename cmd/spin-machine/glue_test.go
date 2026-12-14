@@ -203,8 +203,9 @@ func TestCommandsOverTheMonitor(t *testing.T) {
 		},
 		asked: []string{"qom-list", "qom-get", "device_del", "query-named-block-nodes"},
 	}, {
-		name:    "detach a disk the machine does not have",
-		replies: []string{ok, `{"return": []}`},
+		name: "detach a disk the machine does not have",
+		// No hot disk, no place and no node of its serial left (machine's releaseLeft).
+		replies: []string{ok, `{"return": []}`, `{"return": []}`, `{"return": []}`},
 		do: func(_ *testing.T, sock string) error {
 			return detach(detachFlags{qmp: sock, serial: "ext", timeout: time.Minute})
 		},
