@@ -269,11 +269,38 @@ EOF
 # initrd units, udev, journald and the phase measurement. --no-hostonly alone takes every module
 # whose check passes in this guest, dracut's shell hooks, fsck and the virtiofs, NVDIMM and resume
 # ones among them, and udevd waited ~70 ms for dracut-cmdline's (docs/shirudo.md, "The initrd").
-shirudo-gen-initrd --kver "$(uname -r)" --no-kernel \
+# What those modules install that nothing in the initrd runs goes again: journalctl, and the udev
+# helpers of the device classes the coldplug above never replays, ~3 MB the kernel unpacks on the one
+# vCPU before PID 1 (docs/shirudo.md, "The initrd"). dracut omits modules, not files, so a module of
+# this script's runs after every other; shirudo-gen-initrd takes modules from the base its
+# dracutbasedir names, this one beside the system's.
+base=$work/dracut
+mkdir -p "$base/modules.d/99spin-trim"
+for entry in /usr/lib/dracut/*; do
+	[ "${entry##*/}" = modules.d ] || ln -s "$entry" "$base/"
+done
+for entry in /usr/lib/dracut/modules.d/*; do
+	ln -s "$entry" "$base/modules.d/"
+done
+cat >"$base/modules.d/99spin-trim/module-setup.sh" <<'EOF'
+#!/bin/bash
+check() { return 255; }
+depends() { return 0; }
+install() {
+	local f
+	for f in usr/bin/journalctl usr/lib/udev/ata_id usr/lib/udev/scsi_id usr/lib/udev/cdrom_id \
+		usr/lib/udev/fido_id usr/lib/udev/dmi_memory_id usr/lib/udev/mtd_probe usr/lib/udev/v4l_id; do
+		rm -f "$initdir/$f"
+	done
+}
+EOF
+chmod 0755 "$base/modules.d/99spin-trim/module-setup.sh"
+dracutbasedir=$base shirudo-gen-initrd --kver "$(uname -r)" --no-kernel \
 	--binary "$release/guest/shirudo" --binary-path /usr/bin/shirudo \
 	--cert "$work/keys/cert.der" --bootstrap-conf "$work/uki-bootstrap.conf" \
 	--unit "$work/shirudo-initrd.service" --output "$work/initrd.img" \
-	-- --no-hostonly --no-hostonly-cmdline --zstd --modules shirudo --include "$include" /
+	-- --no-hostonly --no-hostonly-cmdline --zstd --modules shirudo --add spin-trim \
+	--include "$include" /
 shirudo-gen-initrd --check "$work/initrd.img"
 
 cd /
