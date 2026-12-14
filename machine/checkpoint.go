@@ -580,9 +580,13 @@ func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp
 	// 6 ms closed apart; the caller's sync after Continue takes that time instead (laptop ext4,
 	// 16 saves an arm interleaved, 2026-11-21, #399).
 	defer func() { go func() { _ = g.Close() }() }()
-	set, err := qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: g, Opaque: "state"})
+	set, err := qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: g, Opaque: stateOpaque})
 	if err != nil {
-		return fmt.Errorf("handing state to QEMU: %w", err)
+		err = fmt.Errorf("handing state to QEMU: %w", err)
+		if refused := new(qmp.Error); errors.As(err, &refused) {
+			return err
+		}
+		return errors.Join(err, answered(ctx, m.forgetStates))
 	}
 	_, err = qmp.Do(ctx, m.c, command, migrateArgs{URI: "file:" + set.Path()})
 	if err == nil {
@@ -591,7 +595,37 @@ func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp
 	if err != nil {
 		return errors.Join(err, m.unwind(ctx, set.Set, undo))
 	}
-	_, err = qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set.Set})
+	return answered(ctx, func(ctx context.Context) error { return m.removeSet(ctx, set.Set) })
+}
+
+// stateOpaque is what a state's descriptor set says it is in query-fdsets, which forgetStates
+// finds it by.
+const stateOpaque = "state"
+
+// forgetStates lets go of every set QEMU holds a state in. An add-fd that gave up once its line
+// had gone out leaves a set whose id nobody learns, its answer dropped (qmp.Do), and the client
+// sends nothing more until QEMU has answered a command that carries a descriptor, so a query sent
+// after it finds that set (#1068). A machine runs one migration at a time, so a state's set found
+// here is that one's, or one an earlier migration left.
+func (m *QEMU) forgetStates(ctx context.Context) error {
+	sets, err := qmp.Do(ctx, m.c, qmp.QueryFDSets, qmp.None{})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range sets {
+		for _, fd := range s.FDs {
+			if fd.Opaque == stateOpaque {
+				errs = append(errs, m.removeSet(ctx, s.ID))
+				break
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *QEMU) removeSet(ctx context.Context, set int) error {
+	_, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set})
 	return err
 }
 
@@ -601,30 +635,29 @@ func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp
 // not answer in the same time.
 var ErrNoAnswer = errors.New("QEMU did not answer")
 
-// unwind undoes a migration that failed and lets go of the state's set, each within answerWait of
-// a context of its own, as Process.Stop bounds each command: a checkpoint fails when its caller's
-// context ends, and on that context QEMU would be sent neither, keeping the state's file open for
-// its life (#1011). The set's removal is asked after an undo that went unanswered too, since QEMU
-// answers its monitor's commands in order and one slower than the bound may yet run both.
-func (m *QEMU) unwind(ctx context.Context, set int, undo func(context.Context) error) error {
-	ctx = context.WithoutCancel(ctx)
-	ask := func(command func(context.Context) error) error {
-		ctx, cancel := context.WithTimeout(ctx, answerWait)
-		defer cancel()
-		err := command(ctx)
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w within %s: %v", ErrNoAnswer, answerWait, err)
-		}
-		return err
+// answered asks command of QEMU within answerWait of a context of its own, as Process.Stop bounds
+// each command: what lets go of a descriptor, or undoes a migration, is asked whether or not the
+// caller's context has ended, which may be what ended the migration, and on which QEMU would be
+// sent nothing, keeping the descriptor for its life (#1011, #1068).
+func answered(ctx context.Context, command func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerWait)
+	defer cancel()
+	err := command(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w within %s: %v", ErrNoAnswer, answerWait, err)
 	}
+	return err
+}
+
+// unwind undoes a migration that failed and lets go of the state's set, each answered on its own
+// bound. The set's removal is asked after an undo that went unanswered too, since QEMU answers its
+// monitor's commands in order and one slower than the bound may yet run both.
+func (m *QEMU) unwind(ctx context.Context, set int, undo func(context.Context) error) error {
 	var undoErr error
 	if undo != nil {
-		undoErr = ask(undo)
+		undoErr = answered(ctx, undo)
 	}
-	return errors.Join(undoErr, ask(func(ctx context.Context) error {
-		_, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set})
-		return err
-	}))
+	return errors.Join(undoErr, answered(ctx, func(ctx context.Context) error { return m.removeSet(ctx, set) }))
 }
 
 // Resume loads a checkpoint into a machine started with Spec.Restore, once CanResume(saved, here)
@@ -652,7 +685,7 @@ func (m *QEMU) unwind(ctx context.Context, set int, undo func(context.Context) e
 // A *Refusal in its error is the checkpoint itself: CanResume's, a state file of another length
 // than Saved.Length, a format this QEMU does not read, or a Saved.Added it cannot read. Every other error, a load that failed among them
 // (loadEnded), may be this host or this try, and is not typed.
-func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Target, load LoadOptions, disks ...Disk) error {
+func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Target, load LoadOptions, disks ...Disk) (err error) {
 	if err := CanResume(saved, here); err != nil {
 		return fmt.Errorf("resuming: %w", err)
 	}
@@ -725,7 +758,7 @@ func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Tar
 		lent = true
 		defer func() {
 			if lent { // a resume that failed with QEMU holding the device
-				_ = m.takeUserfaultfd(ctx)
+				err = errors.Join(err, answered(ctx, m.takeUserfaultfd))
 			}
 		}()
 	}
@@ -766,7 +799,7 @@ func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Tar
 	// back while QEMU's main loop starts the guest, which Resume waits for next.
 	if fast {
 		lent = false
-		if err := m.takeUserfaultfd(ctx); err != nil {
+		if err := answered(ctx, m.takeUserfaultfd); err != nil {
 			return fmt.Errorf("resuming: %w", err)
 		}
 	}
