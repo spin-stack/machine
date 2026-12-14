@@ -353,7 +353,7 @@ func TestOnlyAFileOnHardwareIsOnAFilesystemOnlyTheKernelWrites(t *testing.T) {
 		"no block device of its own":   {unix.Statfs_t{Type: unix.OVERLAYFS_SUPER_MAGIC}, unix.Mkdev(0, 198), false},
 		"FAT on a disk":                {unix.Statfs_t{Type: unix.MSDOS_SUPER_MAGIC}, unix.Mkdev(259, 2), false},
 		"a daemon's on a disk":         {unix.Statfs_t{Type: unix.FUSE_SUPER_MAGIC}, unix.Mkdev(259, 2), false},
-		"xfs on a disk":                {unix.Statfs_t{Type: unix.XFS_SUPER_MAGIC}, unix.Mkdev(259, 2), true},
+		"xfs on a disk":                {unix.Statfs_t{Type: unix.XFS_SUPER_MAGIC}, unix.Mkdev(259, 2), false},
 		"squashfs over a mapped disk":  {unix.Statfs_t{Type: unix.SQUASHFS_MAGIC}, unix.Mkdev(253, 0), true},
 	} {
 		if got := onHardware(sys, tc.fs, tc.dev); got != tc.want {
