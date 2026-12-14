@@ -14,6 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 )
 
 // TPM is a machine's TPM 2.0: swtpm, which Start runs beside QEMU, behind QEMU's tpm-emulator
@@ -84,6 +87,107 @@ func FileSHA256(path string) ([sha256.Size]byte, error) {
 		return [sha256.Size]byte{}, fmt.Errorf("hashing %s: %w", path, err)
 	}
 	return [sha256.Size]byte(h.Sum(nil)), nil
+}
+
+// FileDigest is the SHA-256 of a file the firmware measures (FileSHA256), with the identity of the
+// file it was taken from: its device, inode, size, modification and change times. A caller hashes a
+// kernel or an initrd once a file and not once a machine (TPM.Kernel), so it keeps a FileDigest and
+// asks Of whether it is still the file's: this is the one rule for when a kept digest is the file's,
+// whoever keeps it, in memory or on disk (#1042).
+//
+// The change time decides: a write, a truncation or a change of the file's times moves it, and no
+// caller can set it back, and a file replaced is another inode. The size and the modification time
+// are kept beside it for a filesystem whose change time is coarse. A file whose change time is within
+// a second of when it was hashed is too new to keep, as git's index and ccache's inode cache refuse
+// one: the kernel's clock for those times is coarse, and a write in the same tick would leave the
+// identity as it was. Such a digest is the file's when it was taken, and Of is never true of it.
+type FileDigest struct {
+	SHA256  [sha256.Size]byte
+	file    measuredFile
+	settled bool
+}
+
+type measuredFile struct {
+	dev, ino                uint64
+	size, modified, changed int64
+}
+
+func identifyFile(path string) (measuredFile, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return measuredFile{}, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return measuredFile{}, fmt.Errorf("%s: no inode", path)
+	}
+	return measuredFile{uint64(st.Dev), st.Ino, st.Size, st.Mtim.Nano(), st.Ctim.Nano()}, nil //nolint:unconvert // Dev is not a uint64 on every architecture
+}
+
+// DigestFile is the digest of the file at path, hashed at now: its identity is read before it is
+// hashed, so a write during the hash moves the identity the digest is kept under.
+func DigestFile(path string, now time.Time) (FileDigest, error) {
+	id, err := identifyFile(path)
+	if err != nil {
+		return FileDigest{}, fmt.Errorf("reading %s: %w", path, err)
+	}
+	sum, err := FileSHA256(path)
+	if err != nil {
+		return FileDigest{}, err
+	}
+	return FileDigest{SHA256: sum, file: id, settled: now.Sub(time.Unix(0, id.changed)) > time.Second}, nil
+}
+
+// Keep is whether d is worth keeping: whether Of can ever be true of it.
+func (d FileDigest) Keep() bool { return d.settled }
+
+// Of is whether d is the digest of the file at path now: a digest worth keeping (Keep) of a file of
+// the same identity.
+func (d FileDigest) Of(path string) bool {
+	id, err := identifyFile(path)
+	return err == nil && d.settled && id == d.file
+}
+
+// MarshalText is d as a line a caller keeps on disk: its identity and its digest.
+func (d FileDigest) MarshalText() ([]byte, error) {
+	if !d.settled {
+		return nil, errors.New("a digest of a file too new to keep")
+	}
+	f := d.file
+	return fmt.Appendf(nil, "%d %d %d %d %d %x", f.dev, f.ino, f.size, f.modified, f.changed, d.SHA256), nil
+}
+
+// UnmarshalText is a line MarshalText wrote, or an error for anything else.
+func (d *FileDigest) UnmarshalText(text []byte) error {
+	var f measuredFile
+	var sum []byte
+	_, err := fmt.Sscanf(strings.TrimSpace(string(text)), "%d %d %d %d %d %x", &f.dev, &f.ino, &f.size, &f.modified, &f.changed, &sum)
+	if err != nil || len(sum) != sha256.Size {
+		return fmt.Errorf("not a kept digest: %q", text)
+	}
+	*d = FileDigest{SHA256: [sha256.Size]byte(sum), file: f, settled: true}
+	return nil
+}
+
+// Kept is the digests a process keeps in memory of the files it measures, by path: a runner
+// starting many machines on one kernel hashes it once, and again only once it has changed. The zero
+// value keeps none yet and is ready.
+type Kept struct{ digests sync.Map } // path -> FileDigest
+
+// SHA256 is the digest of the file at path: the one kept while it is the file's (FileDigest.Of),
+// else the file hashed now, kept if it may be (FileDigest.Keep).
+func (k *Kept) SHA256(path string) ([sha256.Size]byte, error) {
+	if d, ok := k.digests.Load(path); ok && d.(FileDigest).Of(path) {
+		return d.(FileDigest).SHA256, nil
+	}
+	d, err := DigestFile(path, time.Now())
+	if err != nil {
+		return d.SHA256, err
+	}
+	if d.Keep() {
+		k.digests.Store(path, d)
+	}
+	return d.SHA256, nil
 }
 
 // TPMEvent is one measurement a machine's firmware makes before the kernel runs: a PCR extended
