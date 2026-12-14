@@ -1646,3 +1646,51 @@ func TestAnUndoAfterAnUnansweredAddKeepsItsSets(t *testing.T) {
 		t.Errorf("removed %v, and the add QEMU may have done holds one", got)
 	}
 }
+
+// A detach asked again after one whose caller gave up once QEMU had let the device go lets go of
+// what that one left: the disk's nodes and descriptor sets, which hold its images open, each found
+// by its name, even under a node a release that stopped partway took. A disk bound to a place is no
+// disk attached while the machine ran, and is refused, its nodes left.
+func TestADetachAskedAgainLetsGoOfWhatTheFirstLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name, place, nodes string
+		deleted            []string
+		sets               []map[string]any
+	}{
+		{"its device gone", "root",
+			`[{"node-name": "d-ext-0", "file": "/dev/fdset/3"}, {"node-name": "d-ext-0-f", "file": "/dev/fdset/3"}]`,
+			[]string{"d-ext-0", "d-ext-0-f"}, []map[string]any{{"fdset-id": 3.0}}},
+		{"its top's nodes gone too", "root",
+			`[{"node-name": "d-ext-1", "file": "json:{}"}, {"node-name": "d-ext-1-f", "file": "/dev/fdset/4"}, {"node-name": "d-other-0-f", "file": "/dev/fdset/5"}]`,
+			[]string{"d-ext-1", "d-ext-1-f"}, []map[string]any{{"fdset-id": 4.0}}},
+		{"a place's disk", "ext", `[{"node-name": "d-ext-0", "file": "json:{}"}, {"node-name": "d-ext-0-f", "file": "/dev/fdset/3"}]`, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			places := machineAnswers("running", tc.place)
+			f := &fakeQEMU{}
+			f.answer = func(c call) string {
+				switch c.Command {
+				case "qom-list":
+					return ret(`[]`)
+				case "query-named-block-nodes":
+					return ret(tc.nodes)
+				}
+				return places(c)
+			}
+			err := f.attach(t).DetachDisk(ctx(t), "ext")
+			if (err == nil) != (tc.deleted != nil) {
+				t.Errorf("DetachDisk = %v", err)
+			}
+			var dels []string
+			for _, d := range f.sent("blockdev-del") {
+				dels = append(dels, d["node-name"].(string))
+			}
+			if !reflect.DeepEqual(dels, tc.deleted) {
+				t.Errorf("deleted %v, want %v", dels, tc.deleted)
+			}
+			if got := f.sent("remove-fd"); !reflect.DeepEqual(got, tc.sets) {
+				t.Errorf("removed %v, want %v", got, tc.sets)
+			}
+		})
+	}
+}
