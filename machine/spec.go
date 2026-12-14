@@ -103,8 +103,8 @@ const virtioMemID = "vmem0"
 const balloonID = "balloon0"
 
 // Place is where a disk the machine is started with goes: a virtio-blk device on its fixed
-// slot, over a raw node whose file is an empty placeholder until a disk is bound to it (Boot,
-// Resume). The guest finds the disk by Serial.
+// slot, over a filter node (placeNode) whose file is an empty placeholder until a disk is bound
+// to it (Boot, Resume). The guest finds the disk by Serial.
 //
 // The serial and whether the disk is read-only are the place's and not the disk's because the
 // device takes both when it is realized: QEMU refuses to change a realized virtio-blk's serial
