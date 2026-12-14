@@ -596,26 +596,35 @@ func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp
 }
 
 // ErrNoAnswer is a QEMU whose monitor did not answer what a migration that failed asked of it
-// afterwards, within answerWait: its main loop is stuck, the guest may be paused with no one to
-// continue it, and the caller stops the machine, as Process.Stop does one that does not answer.
+// afterwards within answerWait: its main loop is held at least that long, the guest may be paused
+// with no one to continue it, and the caller stops the machine, as Process.Stop does one that does
+// not answer in the same time.
 var ErrNoAnswer = errors.New("QEMU did not answer")
 
-// unwind undoes a migration that failed and lets go of the state's set, within answerWait of a
-// context of their own: a checkpoint fails when its caller's context ends, and on that context
-// QEMU would be sent neither, keeping the state's file open for its life (#1011).
+// unwind undoes a migration that failed and lets go of the state's set, each within answerWait of
+// a context of its own, as Process.Stop bounds each command: a checkpoint fails when its caller's
+// context ends, and on that context QEMU would be sent neither, keeping the state's file open for
+// its life (#1011). The set's removal is asked after an undo that went unanswered too, since QEMU
+// answers its monitor's commands in order and one slower than the bound may yet run both.
 func (m *QEMU) unwind(ctx context.Context, set int, undo func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerWait)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
+	ask := func(command func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, answerWait)
+		defer cancel()
+		err := command(ctx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w within %s: %v", ErrNoAnswer, answerWait, err)
+		}
+		return err
+	}
 	var undoErr error
 	if undo != nil {
-		undoErr = undo(ctx)
+		undoErr = ask(undo)
 	}
-	_, rmErr := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set})
-	err := errors.Join(undoErr, rmErr)
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w within %s: %w", ErrNoAnswer, answerWait, err)
-	}
-	return err
+	return errors.Join(undoErr, ask(func(ctx context.Context) error {
+		_, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set})
+		return err
+	}))
 }
 
 // Resume loads a checkpoint into a machine started with Spec.Restore, once CanResume(saved, here)
