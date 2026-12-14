@@ -1,0 +1,9 @@
+---
+date: "2026-12-14"
+order: 20
+area: shirudo
+title: shirudo's initrd leaves out what nothing in it runs, 6.5 of 56 MB (#983)
+issues: [983]
+runs: [49199212616, 49201364695, 49201368383, 49202595076, 49203255300, 49202034309, 49203291489]
+---
+*Why:* the cold first login on the default machine is CPU-bound on its one vCPU, and the kernel's unpack of the initrd before PID 1 is the largest single piece of kworker time in it: 81-83 ms of `async_run_entry_fn` (ledger with workqueue tracepoints, main's machine with shirudo 2e72d2ce, lab 49199212616). The initrd held files that nothing in it runs. The first is `journalctl`. Next are the udev helpers of device classes its block-only coldplug never replays: `ata_id`, `scsi_id`, `cdrom_id`, `fido_id`, `dmi_memory_id`, `mtd_probe` and `v4l_id`. Last are the libraries systemd loads with `dlopen()` only to compress or seal a journal: gcrypt, gpg-error, lzma, lz4, zstd and xxhash. *Done:* dracut omits modules, not files, so the operator script adds a dracut module that runs after every other and removes them. A library stays when a file in the initrd links it, which `readelf` from the operator's binutils decides. The initrd's journald, whose journal is in `/run`, writes it uncompressed. *Measured* (bench, spin's shape, a TPM and shirudo, shirudo 6fcf3ff0, which does the same inside `shirudo-gen-initrd`, against 2e72d2ce, 60 a side, interleaved): first login −9.3 [−16.2, −2.8], p50/p95 963/983 to 954/987, and sshd accepting −9.1 [−16.0, −1.0] (lab 49201364695). In the ledger PID 1 starts at 158-160 ms instead of 166-167 (lab 49201368383, 3 a side). The restored first login is −0.9 [−3.9, +3.2] evicted and −4.8 [−12.0, +2.8] cached (lab 49202595076). In the ledger this script's form starts PID 1 at 152-160 ms (lab 49203255300). `check:shirudo` passed on both forms (labs 49202034309, 49203291489). *Status:* carried.
