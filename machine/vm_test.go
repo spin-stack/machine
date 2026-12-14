@@ -645,6 +645,34 @@ func TestARefusedCheckpointCancelsNoMigration(t *testing.T) {
 	}
 }
 
+// A migrate whose answer the caller gave up on may have started this checkpoint's migration, which
+// would hold the guest paused at pre-switchover with nobody to continue it: it is cancelled.
+func TestACheckpointGivenUpAtItsMigrateCancelsIt(t *testing.T) {
+	c, cancel := context.WithCancel(ctx(t))
+	f := &fakeQEMU{answer: migrations(func(cl call) string {
+		if r, ok := recordAnswers(cl); ok {
+			return r
+		}
+		switch cl.Command {
+		case "query-hotpluggable-cpus", "qom-list":
+			return ret(`[]`)
+		case "add-fd":
+			return ret(`{"fdset-id": 3}`)
+		case "migrate":
+			cancel()
+			<-c.Done()
+		}
+		return ok
+	})}
+	_, _, err := f.attach(t).Checkpoint(c, image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Checkpoint = %v, want the caller's context's end", err)
+	}
+	if !slices.Contains(f.commands(), "migrate_cancel") {
+		t.Errorf("commands %v: a migration QEMU may have started was not cancelled", f.commands())
+	}
+}
+
 // A checkpoint whose context ends at its seal, as spin's does when its time runs out, still
 // cancels its migration and lets go of the state's descriptor set, on a bound of their own: a QEMU
 // that answers is not left holding the state's file, and one that does not answer has Checkpoint
