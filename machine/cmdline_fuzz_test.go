@@ -3,6 +3,8 @@
 package machine
 
 import (
+	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,12 +28,16 @@ type kernelParam struct {
 
 // kernelReads is the parameters the kernel reads from line, in order, up to the "--" that hands
 // the rest to init: lib/cmdline.c's next_arg, as kernel/params.c's parse_args calls it, over a
-// line cut to what COMMAND_LINE_SIZE keeps. It is written from the kernel's source and not from
-// validate, so that it is the oracle validate is held to.
+// line cut where the kernel cuts it: at COMMAND_LINE_SIZE less its NUL, and at the first NUL, which
+// ends the string every reader after setup_arch's copy takes it as. It is written from the kernel's
+// source and not from validate, so that it is the oracle validate is held to.
 func kernelReads(line string) []kernelParam {
 	b := []byte(line)
 	if len(b) > maxCmdline-1 {
 		b = b[:maxCmdline-1]
+	}
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
 	}
 	skip := func(i int) int {
 		for i < len(b) && kernelSpace(b[i]) {
@@ -92,16 +98,29 @@ func kernelReads(line string) []kernelParam {
 	return out
 }
 
-// last is the value of the last parameter named name that the kernel read, as the kernel keeps
-// the last of each, with a dash in a name read as an underscore (kernel/params.c, parameq).
-func last(ps []kernelParam, name string) (string, bool) {
-	val, ok := "", false
-	for _, p := range ps {
-		if strings.ReplaceAll(p.name, "-", "_") == name {
-			val, ok = p.val, p.hasVal
+func (p kernelParam) String() string {
+	if p.hasVal {
+		return p.name + "=" + p.val
+	}
+	return p.name
+}
+
+// asWritten is line split at the kernel's spaces and nowhere else: each parameter as its caller wrote
+// it, before the kernel's reading takes a quote off, stops at a "--", or cuts the line short.
+func asWritten(line string) []string {
+	var out []string
+	start := -1
+	for i := 0; i <= len(line); i++ {
+		if i == len(line) || kernelSpace(line[i]) {
+			if start >= 0 {
+				out = append(out, line[start:i])
+			}
+			start = -1
+		} else if start < 0 {
+			start = i
 		}
 	}
-	return val, ok
+	return out
 }
 
 // What each Lockdown puts on the line, and nothing else may set: the lockdown level and the two
@@ -112,11 +131,17 @@ var lockdownReads = map[Lockdown]map[string]string{
 	LockdownKernel:          {},
 }
 
-// A command line validate lets through is one the kernel reads as written: its console, its root
-// and the init it runs are the ones asked for, it is not cut short, and the lockdown and keyrings
-// are its Lockdown's and nobody else's. Each of these is a guest told something other than what
-// its caller wrote, and nothing in the guest says so. size, when not 0, pads the line with one
-// more parameter to that many bytes.
+// A command line validate lets through is one the kernel reads as written: every parameter on it,
+// in order, none cut short by a NUL or COMMAND_LINE_SIZE, none ended early by a "--" or merged by
+// a quote. Its console and root are on it, its init is the last thing the kernel reads, and the
+// lockdown and keyrings are its Lockdown's, written once, by String and by nothing in Extra. Each
+// of these is a guest told something other than what its caller wrote, and nothing in the guest
+// says so.
+//
+// Extra may name a root=, console=, init= or rdinit= of its own, and the kernel then keeps that one
+// (Cmdline.Extra): the property holds the fields to being read as written, not to winning.
+//
+// size, when not 0, pads the line with one more parameter to that many bytes.
 func FuzzTheKernelReadsAValidCmdlineAsWritten(f *testing.F) {
 	for _, seed := range []struct {
 		console, init, root, extra string
@@ -140,7 +165,17 @@ func FuzzTheKernelReadsAValidCmdlineAsWritten(f *testing.F) {
 		{"ttyS0", "/sbin/init", "", `"--"`, 0, 0},
 		// U+00A0 is 0xc2 0xa0 in UTF-8, and the kernel splits on the 0xa0.
 		{"ttyS0", "/sbin/init x", "", "", 0, 0},
-		{"ttyS0", "/sbin/init", "", "quiet --", 0, 0},
+		{"ttyS0", "/sbin/init", "", "quiet --", 0, 0},
+		// The kernel reads up to the first NUL, and the lockdown comes after every field but init.
+		{"ttyS0\x00", "/sbin/init", "/dev/vda", "", 0, 0},
+		{"ttyS0", "/sbin/init", "/dev/vda\x00", "", 0, 0},
+		{"ttyS0", "/sbin/init\x00", "/dev/vda", "", 1, 0},
+		{"ttyS0", "/sbin/init", "/dev/vda", "quiet\x00", 0, 0},
+		// Extra overriding a field: the kernel keeps the later one, which the property allows.
+		{"ttyS0", "/sbin/init", "/dev/vda", "root=/dev/vdb", 0, 0},
+		{"ttyS0", "/sbin/init", "/dev/vda", "console=hvc0", 0, 0},
+		{"ttyS0", "", "/dev/vda", "init=/bin/sh", 0, 0},
+		{"ttyS0", "/sbin/init", "/dev/vda", "rdinit=/bin/sh", 0, 0},
 	} {
 		f.Add(seed.console, seed.init, seed.root, seed.extra, seed.lockdown, seed.size)
 	}
@@ -160,17 +195,35 @@ func FuzzTheKernelReadsAValidCmdlineAsWritten(f *testing.F) {
 			t.Fatalf("%d bytes validated, and the kernel keeps %d", len(line), maxCmdline-1)
 		}
 		read := kernelReads(line)
-		for _, want := range []struct{ name, val string }{{"console", c.Console}, {"init", c.Init}, {"root", c.Root}} {
-			got, ok := last(read, want.name)
-			if ok != (want.val != "") || got != want.val {
-				t.Errorf("%s=%q validated, and the kernel reads %q (set: %v) from %q", want.name, want.val, got, ok, line)
+		var got []string
+		for _, p := range read {
+			got = append(got, p.String())
+		}
+		if want := asWritten(line); !slices.Equal(got, want) {
+			t.Fatalf("validated, and the kernel reads %q from %q, not %q", got, line, want)
+		}
+		for _, want := range []kernelParam{{"console", c.Console, true}, {"root", c.Root, true}} {
+			if want.val != "" && !slices.Contains(read, want) {
+				t.Errorf("%s validated, and the kernel reads no such parameter from %q", want, line)
 			}
+		}
+		if want := (kernelParam{"init", c.Init, true}); c.Init != "" && read[len(read)-1] != want {
+			t.Errorf("%s validated, and the kernel reads %s last from %q", want, read[len(read)-1], line)
 		}
 		want := lockdownReads[c.Lockdown]
 		for _, name := range []string{"lockdown", "bpf.keyring_unsealed", "dm_verity.keyring_unsealed"} {
-			got, ok := last(read, name)
-			if w, set := want[name]; ok != set || got != w {
-				t.Errorf("lockdown %s validated, and the kernel reads %s=%q (set: %v) from %q", c.Lockdown, name, got, ok, line)
+			var vals []string
+			for _, p := range read {
+				if strings.ReplaceAll(p.name, "-", "_") == name {
+					vals = append(vals, p.String())
+				}
+			}
+			var wantVals []string
+			if w, set := want[name]; set {
+				wantVals = []string{name + "=" + w}
+			}
+			if !slices.Equal(vals, wantVals) {
+				t.Errorf("lockdown %s validated, and the kernel reads %q from %q, not %q", c.Lockdown, vals, line, wantVals)
 			}
 		}
 	})

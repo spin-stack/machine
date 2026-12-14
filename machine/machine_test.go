@@ -567,6 +567,12 @@ func TestValidateRefuses(t *testing.T) {
 		// The kernel command line: each of these boots a guest that is told something
 		// other than what the caller wrote.
 		{"a root device with a space", func(s *Spec) { s.Cmdline.Root = "/dev/vda quiet" }},
+		// The kernel reads its line up to the first NUL, and everything after one, the lockdown
+		// and keyring parameters among it, it never reads.
+		{"a console with a NUL", func(s *Spec) { s.Cmdline.Console = "ttyS0\x00" }},
+		{"a root device with a NUL", func(s *Spec) { s.Cmdline.Root = "/dev/vda\x00" }},
+		{"an init with a NUL", func(s *Spec) { s.Cmdline.Init = "/sbin/init\x00" }},
+		{"an extra parameter with a NUL", func(s *Spec) { s.Cmdline.Extra = []string{"quiet\x00"} }},
 		{"an extra parameter that ends the kernel's part", func(s *Spec) { s.Cmdline.Extra = []string{"quiet -- x"} }},
 		// The kernel keeps the higher of two lockdown levels and the last of two keyring parameters,
 		// so one in Extra would make the machine half of one Lockdown and half of another.
