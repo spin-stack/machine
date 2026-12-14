@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -143,13 +144,13 @@ func TestAKeptDigestReadsBackAsWritten(t *testing.T) {
 	for name, bad := range map[string]string{
 		"empty":                "",
 		"a field short":        strings.Join(fields[1:], " "),
-		"a short digest":       strings.Join(append(fields[:3:3], "ffff"), " "),
-		"a digest not hex":     strings.Join(append(fields[:3:3], strings.Repeat("zz", sha256.Size)), " "),
-		"a field not a number": strings.Join(append([]string{"x"}, fields[1:]...), " "),
+		"a short digest":       strings.Join(append(fields[:5:5], "ffff"), " "),
+		"a digest not hex":     strings.Join(append(fields[:5:5], strings.Repeat("zz", sha256.Size)), " "),
+		"a field not a number": strings.Join(append([]string{fields[0], "x"}, fields[2:]...), " "),
 		"something after it":   string(line) + " more",
 		"a second line":        string(line) + "\n" + string(line),
 		"a space too many":     strings.Replace(string(line), " ", "  ", 1),
-		"a sign":               "+" + string(line),
+		"a sign":               strings.Join(append([]string{fields[0], "+" + fields[1]}, fields[2:]...), " "),
 	} {
 		if err := new(FileDigest).UnmarshalText([]byte(bad)); err == nil {
 			t.Errorf("%s: %q was read as a kept digest", name, bad)
@@ -228,5 +229,34 @@ func TestADigestTakenThroughALinkIsOfTheFileItNamed(t *testing.T) {
 	}
 	if d.Of(link) {
 		t.Fatal("the digest of the file a link named is the link's once it names another")
+	}
+}
+
+// A kept digest is of a file read in a boot and a mount: one naming another is not the file's,
+// whose device, inode and change time another image mounted on the device could hold.
+func TestAKeptDigestIsOfTheBootAndTheMountItWasReadIn(t *testing.T) {
+	path := measured(t, "kernel one")
+	d := digestOf(t, path, settledAt)
+	if !d.Keep() {
+		t.Skip("this kernel names no mount uniquely, so nothing is kept")
+	}
+	line, err := d.MarshalText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(line))
+	mount, err := strconv.ParseUint(fields[1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, other := range map[string][]string{
+		"another boot":  append([]string{strings.Repeat("0", len(fields[0]))}, fields[1:]...),
+		"another mount": append([]string{fields[0], strconv.FormatUint(mount+1, 10)}, fields[2:]...),
+		"no mount":      append([]string{fields[0], "0"}, fields[2:]...),
+	} {
+		var kept FileDigest
+		if kept.UnmarshalText([]byte(strings.Join(other, " "))) == nil && kept.Of(path) {
+			t.Errorf("a digest kept in %s is the file's", name)
+		}
 	}
 }
