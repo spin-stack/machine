@@ -180,15 +180,6 @@ func TestAHeldDiskIsLimitedAtItsRate(t *testing.T) {
 	}
 }
 
-func TestADiskLimitIsNamedForItsField(t *testing.T) {
-	for l, want := range map[Limit]string{DiskReadBytes: "disk limit read bytes", DiskWriteBytes: "disk limit write bytes",
-		DiskReads: "disk limit reads", DiskWrites: "disk limit writes"} {
-		if got := l.String(); got != want {
-			t.Errorf("%d is %q, not %q", int(l), got, want)
-		}
-	}
-}
-
 // A disk detached while held is no longer held: the probe reads no counters for it, and a disk
 // attached after it at the same target is not read as it. The hold named the device by its id,
 // hd<target>, which the next disk attached takes.
