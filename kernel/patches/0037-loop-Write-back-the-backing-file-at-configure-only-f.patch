@@ -1,0 +1,55 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Mon, 14 Dec 2026 01:31:15 -0300
+Subject: [PATCH] loop: Write back the backing file at configure only for
+ direct I/O
+
+loop_configure() calls vfs_fsync() on the backing file so that a
+device in direct I/O mode does not have to write back dirty pages on
+each request. A device that reads through the page cache never needs
+that: it sees dirty data where it is. On ext4 the fsync of a file
+whose inode was read in the running transaction still waits for that
+transaction to commit, so a read-only loop device set up right after
+its file was opened waits for a journal commit for nothing.
+
+Write back only when the device asks for direct I/O, from an O_DIRECT
+file or LO_FLAGS_DIRECT_IO. LOOP_SET_DIRECT_IO already writes back
+before it switches a bound device over, and LOOP_SET_STATUS cannot
+set the flag.
+
+Measured in a nested KVM guest (Xeon 6975P-C, one vCPU) whose initrd
+sets up three read-only loop devices under dm-verity, 2026-12-14: with
+a stack on every switch, those three configures waited 8.9 ms in
+jbd2_log_wait_commit() under ext4_sync_file().
+
+Local patch for this machine. Not upstream.
+
+Assisted-by: LLM
+---
+ drivers/block/loop.c | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/block/loop.c b/drivers/block/loop.c
+index a3325ceab484..8524aa73725e 100644
+--- a/drivers/block/loop.c
++++ b/drivers/block/loop.c
+@@ -987,11 +987,13 @@ static int loop_configure(struct loop_device *lo, blk_mode_t mode,
+ 		goto out_unlock;
+ 
+ 	/*
+-	 * We might switch to direct I/O mode for the loop device, write back
+-	 * all dirty data the page cache now that so that the individual I/O
+-	 * operations don't have to do that.
++	 * In direct I/O mode, write back all dirty data in the page cache now
++	 * so that the individual I/O operations don't have to do that. A
++	 * device that reads through the page cache sees that data there, and
++	 * LOOP_SET_DIRECT_IO writes it back before it switches.
+ 	 */
+-	vfs_fsync(file, 0);
++	if (lo->lo_flags & LO_FLAGS_DIRECT_IO)
++		vfs_fsync(file, 0);
+ 
+ 	loop_update_dio(lo);
+ 	loop_sysfs_init(lo);
+-- 
+2.53.0
+

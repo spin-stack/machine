@@ -756,6 +756,11 @@ RUN <<EOT
     dis tpm_transmit | grep -qF '<tpm2_evict_space>' ||
         lost 0035 "the resource manager saves and flushes a space's contexts after every command"
 
+    # 0037: loop_configure writes back the backing file only for a device in direct I/O mode.
+    # Static and inlined into the ioctl, so the source is read.
+    grep -qF 'In direct I/O mode, write back all dirty data' drivers/block/loop.c ||
+        lost 0037 "loop_configure writes back the backing file of a device that reads through the page cache"
+
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"
 EOT
