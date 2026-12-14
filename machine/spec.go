@@ -429,7 +429,7 @@ func (s Spec) validate() error {
 		// directory. Without it the failure is a rom-open error that reads like
 		// something else entirely.
 		return errors.New("no firmware directory: QEMU has no BIOS and no option ROM to enter the kernel through")
-	case s.Accel != "" && s.Accel != "kvm" && s.Accel != "tcg":
+	case s.accel() != "kvm" && s.accel() != "tcg":
 		return fmt.Errorf("accelerator %q: this machine runs under kvm or tcg", s.Accel)
 	// A model name, and only that. The options after it are the machine's (cpuArg), and a
 	// comma here would add options to -cpu under the name of a model.
@@ -486,7 +486,7 @@ func (s Spec) validate() error {
 		}
 	case s.ConsoleFDSet != 0 && !sets[s.ConsoleFDSet]:
 		return fmt.Errorf("the console is descriptor set %d, which Spec.FDSets does not have", s.ConsoleFDSet)
-	case s.KVMFDSet != 0 && s.Accel != "" && s.Accel != "kvm":
+	case s.KVMFDSet != 0 && s.accel() != "kvm":
 		return fmt.Errorf("a /dev/kvm descriptor for -accel %s, which opens no device", s.Accel)
 	case s.KVMFDSet != 0 && !sets[s.KVMFDSet]:
 		return fmt.Errorf("/dev/kvm is descriptor set %d, which Spec.FDSets does not have", s.KVMFDSet)
