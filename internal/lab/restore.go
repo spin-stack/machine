@@ -3,13 +3,11 @@
 package lab
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -186,25 +184,14 @@ func readTarget(m *Measurement) (string, error) {
 		return "", err
 	}
 	defer mc.Stop()
-	// Until the monitor is there, or the machine is gone saying why: a refusal is not waited out.
-	for deadline := time.Now().Add(30 * time.Second); !fileExists(qmp); time.Sleep(5 * time.Millisecond) {
-		if err := mc.Exited(); err != nil {
-			return "", err
-		}
-		if time.Now().After(deadline) {
-			return "", fmt.Errorf("the machine held to read the record opened no monitor in 30s: %s", strings.TrimSpace(mc.Stderr.String()))
-		}
-	}
-	cmd := exec.Command(m.Tree.SpinMachine(), "target", "--qmp", qmp)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("spin-machine target: %w: %s", err, strings.TrimSpace(stderr.String()))
+	if err := awaitMonitor(qmp, mc.Exited); errors.Is(err, errNoMonitor) {
+		return "", fmt.Errorf("the machine held to read the record: %w: %s", err, strings.TrimSpace(mc.Stderr.String()))
+	} else if err != nil {
+		return "", err
 	}
 	path := filepath.Join(m.Dir, "record.json")
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		return "", fmt.Errorf("keeping the record: %w", err)
+	if _, err := targetOf(context.Background(), m.Tree.SpinMachine(), qmp, path); err != nil {
+		return "", err
 	}
 	return path, nil
 }
