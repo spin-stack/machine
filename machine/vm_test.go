@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -686,6 +687,142 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 				t.Errorf("commands after the seal %v, want %v", cmds, tc.unwound)
 			}
 		})
+	}
+}
+
+// fdsets keeps the descriptor sets a fake QEMU was handed, as QEMU does: add-fd makes a set, the
+// lowest id it does not have or the one named, remove-fd lets one go and refuses one it does not
+// have, and query-fdsets lists them.
+type fdsets struct {
+	mu   sync.Mutex
+	held map[int]string // each set's descriptor's opaque
+}
+
+func (s *fdsets) answer(c call) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held == nil {
+		s.held = map[int]string{}
+	}
+	switch c.Command {
+	case "add-fd":
+		id := 0
+		if named, ok := c.Args["fdset-id"].(float64); ok {
+			id = int(named)
+		} else {
+			for _, taken := s.held[id]; taken; _, taken = s.held[id] {
+				id++
+			}
+		}
+		opaque, _ := c.Args["opaque"].(string)
+		s.held[id] = opaque
+		return ret(fmt.Sprintf(`{"fdset-id": %d, "fd": 20}`, id)), true
+	case "remove-fd":
+		id := int(c.Args["fdset-id"].(float64))
+		if _, ok := s.held[id]; !ok {
+			return refused(fmt.Sprintf("File descriptor named 'fdset-id:%d' not found", id)), true
+		}
+		delete(s.held, id)
+		return ok, true
+	case "query-fdsets":
+		var sets []string
+		for id, opaque := range s.held {
+			sets = append(sets, fmt.Sprintf(`{"fdset-id": %d, "fds": [{"fd": 20, "opaque": %q}]}`, id, opaque))
+		}
+		return ret("[" + strings.Join(sets, ",") + "]"), true
+	}
+	return "", false
+}
+
+// left is the sets QEMU still holds.
+func (s *fdsets) left() map[int]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.held)
+}
+
+// A migration that completes as its caller's context ends lets go of the state's set on a bound
+// of its own, and is not a failure: on the caller's context QEMU would hold the state's file for
+// its life (#1068).
+func TestAMigrationThatCompletesAsItsContextEndsLetsGoOfTheState(t *testing.T) {
+	var sets fdsets
+	f := &fakeQEMU{answer: func(c call) string {
+		if r, ok := sets.answer(c); ok {
+			return r
+		}
+		return ok
+	}}
+	m := f.attach(t)
+	c, cancel := context.WithCancel(ctx(t))
+	completed := func() error {
+		cancel()
+		return nil
+	}
+	if err := m.migrate(c, migrateOut, image(t, "raw").File, os.O_WRONLY, completed, nil); err != nil {
+		t.Errorf("migrate = %v, want the completed migration's nil", err)
+	}
+	if left := sets.left(); len(left) != 0 {
+		t.Errorf("QEMU still holds sets %v", left)
+	}
+}
+
+// A state's set that QEMU makes after the add-fd that handed it the file gave up, its answer
+// dropped, is still let go: nobody else would ever remove it (#1068).
+func TestAStateHandedOverAfterItsCallGaveUpIsLetGo(t *testing.T) {
+	var sets fdsets
+	c, cancel := context.WithCancel(ctx(t))
+	added := make(chan struct{})
+	f := &fakeQEMU{answer: func(cl call) string {
+		r, isSet := sets.answer(cl)
+		if cl.Command == "add-fd" {
+			cancel()
+			time.Sleep(answerWait / 10) // a main loop slow to answer, past the call's end
+			close(added)
+		}
+		if isSet {
+			return r
+		}
+		return ok
+	}}
+	m := f.attach(t)
+	err := m.migrate(c, migrateOut, image(t, "raw").File, os.O_WRONLY, func() error { return nil }, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("migrate = %v, want the caller's context's end", err)
+	}
+	<-added
+	if left := sets.left(); len(left) != 0 {
+		t.Errorf("QEMU still holds sets %v", left)
+	}
+}
+
+// A fast resume whose context ends during the load gives the userfaultfd device back, on a bound
+// of its own: on the caller's context QEMU would keep /dev/userfaultfd for its life (#1068).
+func TestAFastResumeOutOfTimeGivesTheUserfaultfdDeviceBack(t *testing.T) {
+	loadingFast(t, true)
+	from := fakeTarget(t)
+	var sets fdsets
+	var bound map[int]string
+	c, cancel := context.WithCancel(ctx(t))
+	f := &fakeQEMU{}
+	f.answer = migrations(func(cl call) string {
+		switch cl.Command {
+		case "blockdev-set-active":
+			bound = sets.left() // the disks' sets, which stay
+		case "migrate-incoming":
+			cancel()
+		}
+		if r, ok := sets.answer(cl); ok {
+			return r
+		}
+		return machineAnswers("inmigrate", "root")(cl)
+	})
+	err := f.attach(t).Resume(c, image(t, "raw").File, Saved{Format: FormatMappedRAM, From: from}, from, LoadOptions{},
+		Disk{Serial: "root", Images: []Image{image(t, "qcow2")}})
+	if err == nil {
+		t.Fatal("Resume = <nil>, want its context's end")
+	}
+	if left := sets.left(); !maps.Equal(left, bound) {
+		t.Errorf("QEMU holds sets %v after the resume, want only the disks' %v", left, bound)
 	}
 }
 
