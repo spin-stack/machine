@@ -338,12 +338,13 @@ tasks:
   lab:ci:
     desc: >-
       lab.yml's experiment from the job's PROBE, TREES, REPS and OPTIONS: a probe run over the trees
-      into _output/lab/result, or check:TARGET, boot:TARGET on the first tree.
+      into _output/lab/result, or check:TARGET, boot:TARGET on the first tree with passt's
+      AppArmor profile loaded, as the runner refuses passt a user namespace without it.
     cmds:
       - go build -o {{.OUTPUT_ABS}}/bin/spin-machine-dev ./cmd/spin-machine-dev
       - |
         case "$PROBE" in
-          check:*) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab check "${PROBE#check:}" --tree "$TREES" ;;
+          check:*) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab check "${PROBE#check:}" --apparmor --tree "$TREES" ;;
           *) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab run "$PROBE" --tree "$TREES" --reps "$REPS" --opt "$OPTIONS" --out _output/lab/result ;;
         esac
 
