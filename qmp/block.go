@@ -105,7 +105,8 @@ type FileNode struct {
 	// (blockdev-snapshot reopens the image read-only, and the file under it with it only if it
 	// inherits its mode), and a reopen of the chain then asks its descriptor set for a read-write
 	// descriptor that the set no longer has ("Failed to find file descriptor with matching
-	// flags=0x2", QEMU 10.2.1). Left out, the node is what its image's node is.
+	// flags=0x2", QEMU 10.2.1); so does an activation after an incoming migration. Left out, a
+	// node given in place is what its image's node is, and one added on its own read-write.
 	ReadOnly bool `json:"read-only,omitempty"`
 	// DropCache is sent every time, and false unless set, which QEMU's default is not: at a
 	// machine's activation after an incoming migration, drop-cache drops the node's file from the
