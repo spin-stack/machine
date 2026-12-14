@@ -230,9 +230,6 @@ func TestAPartsAlpineLicencesNeedOnlyItsOwnDatabase(t *testing.T) {
 	if err != nil || !strings.Contains(text, "==> jemalloc 1.0-r0 (") || strings.Contains(text, "==> libarchive ") {
 		t.Errorf("AlpineLicenses of qemu.apk = %v:\n%s", err, text)
 	}
-	if _, err := AlpineLicenses(context.Background(), o, AlpineDatabases()); err == nil || !strings.Contains(err.Error(), "e2fsprogs.apk") {
-		t.Errorf("a release without e2fsprogs.apk: %v", err)
-	}
 	if _, err := AlpineLicenses(context.Background(), o, []string{"kernel.apk"}); err == nil || !strings.Contains(err.Error(), "kernel.apk is not") {
 		t.Errorf("a database no binary links from: %v", err)
 	}

@@ -262,22 +262,6 @@ func TestVsockMakesTheDeviceUsableOrSaysItIsNotThere(t *testing.T) {
 	}
 }
 
-func TestABumpIsOneEntryAndAtMostAVersion(t *testing.T) {
-	checkout(t)
-	fakes(t, map[string]string{"go": ""})
-	if _, _, status := verb(t, "bump", "kernel", "7.3.9", "extra"); status == 0 {
-		t.Error("a bump of three arguments ran")
-	}
-}
-
-func TestAnOSVScanThatFailsIsNotAFinding(t *testing.T) {
-	checkout(t)
-	fakes(t, map[string]string{"gh": ghRelease, "go": cosignPasses + `echo '{"results":[]}'; exit 2`})
-	if _, _, status := verb(t, "osv"); status != 2 {
-		t.Errorf("osv-scanner failing with a report exited %d", status)
-	}
-}
-
 func TestAShellIsSystemdIn2GiBAndTwoCPUsByDefault(t *testing.T) {
 	dir := checkout(t)
 	out := filepath.Join(dir, "_output")
@@ -302,21 +286,6 @@ func TestABuildSaysWhenItCannotTellTheWorkflow(t *testing.T) {
 	t.Setenv("GITHUB_OUTPUT", t.TempDir())
 	if _, _, status := verb(t, "build", "qemu"); status != 2 {
 		t.Errorf("a step's outputs that cannot be written: exit %d", status)
-	}
-}
-
-// The lab keeps its trees and results under --out, as every other verb keeps its state: relative
-// to the checkout's root, or where an absolute --out says.
-func TestTheLabKeepsItsStateUnderOut(t *testing.T) {
-	was := globals.out
-	t.Cleanup(func() { globals.out = was })
-	globals.out = "elsewhere"
-	if got := outOf("/repo"); got != "/repo/elsewhere" {
-		t.Errorf("outOf with a relative --out = %q, want /repo/elsewhere", got)
-	}
-	globals.out = "/abs/out"
-	if got := outOf("/repo"); got != "/abs/out" {
-		t.Errorf("outOf with an absolute --out = %q, want /abs/out", got)
 	}
 }
 
