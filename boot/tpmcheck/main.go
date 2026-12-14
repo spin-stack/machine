@@ -9,6 +9,7 @@
 //	tpmcheck write   extend PCR 16, write random bytes to the index (defined first if missing), print
 //	tpmcheck read    print
 //	tpmcheck log     print the firmware's event log, each event and whether the PCRs replay to it
+//	tpmcheck platform  print whether the platform hierarchy is closed to the guest
 //
 // Diagnostic input, never part of a release.
 package main
@@ -42,8 +43,8 @@ func main() {
 // check is tpmcheck run with args, its exit status: 0 having printed the TPM's line, 1 having
 // printed SPIN-TPM-FAILED and why, 2 for arguments it does not take. open is the guest's TPM.
 func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser, error)) int {
-	if len(args) != 1 || (args[0] != "write" && args[0] != "read" && args[0] != "log") {
-		_, _ = fmt.Fprintln(errs, "usage: tpmcheck write|read|log")
+	if len(args) != 1 || (args[0] != "write" && args[0] != "read" && args[0] != "log" && args[0] != "platform") {
+		_, _ = fmt.Fprintln(errs, "usage: tpmcheck write|read|log|platform")
 		return 2
 	}
 	tpm, err := open()
@@ -53,9 +54,12 @@ func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser,
 	}
 	defer func() { _ = tpm.Close() }()
 	var line string
-	if args[0] == "log" {
+	switch args[0] {
+	case "log":
 		line, err = readLog(tpm)
-	} else {
+	case "platform":
+		line, err = platform(tpm)
+	default:
 		line, err = run(tpm, args[0] == "write")
 	}
 	if err != nil {
@@ -75,6 +79,22 @@ func readLog(tpm transport.TPM) (string, error) {
 		return "", err
 	}
 	return checkLog(tpm, b)
+}
+
+// platform is whether the guest holds platform authority, as the firmware leaves it: a
+// TPM2_HierarchyChangeAuth of the platform hierarchy with the empty auth a TPM starts with, which
+// changes it to that same empty auth. A closed hierarchy refuses it (TPM_RC_HIERARCHY).
+func platform(tpm transport.TPM) (string, error) {
+	_, err := tpm2.HierarchyChangeAuth{
+		AuthHandle: tpm2.AuthHandle{Handle: tpm2.TPMRHPlatform, Auth: tpm2.PasswordAuth(nil)},
+	}.Execute(tpm)
+	switch {
+	case err == nil:
+		return "SPIN-TPM-PLATFORM open", nil
+	case errors.Is(err, tpm2.TPMRCHierarchy):
+		return "SPIN-TPM-PLATFORM closed", nil
+	}
+	return "", fmt.Errorf("asking for platform authority: %w", err)
 }
 
 // run is the line tpmcheck prints, after writing first when write is set.

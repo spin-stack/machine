@@ -142,6 +142,50 @@ func TestTpmcheckSaysAFailureByItsStatus(t *testing.T) {
 	}
 }
 
+// On the reference TPM, which no firmware closed, the platform hierarchy is open to tpmcheck, and
+// once a TPM2_HierarchyControl closes it, as qboot does before the kernel (qemu/qboot/README.md),
+// it is closed. A TPM that does not answer is neither.
+func TestTpmcheckSaysWhetherThePlatformHierarchyIsClosed(t *testing.T) {
+	tpm, err := simulator.OpenSimulator()
+	if err != nil {
+		t.Fatalf("the reference TPM: %v", err)
+	}
+	t.Cleanup(func() { _ = tpm.Close() })
+	same := func() (transport.TPMCloser, error) { return kept{tpm}, nil }
+	said := func() string {
+		t.Helper()
+		var out, errs strings.Builder
+		if got := check([]string{"platform"}, &out, &errs, same); got != 0 {
+			t.Fatalf("tpmcheck platform = %d, %q", got, out.String())
+		}
+		return out.String()
+	}
+	if got := said(); got != "SPIN-TPM-PLATFORM open\n" {
+		t.Errorf("a TPM no firmware closed: %q", got)
+	}
+	// TPM2_HierarchyControl(TPM_RH_PLATFORM, phEnable, NO), the command qboot sends, which go-tpm
+	// has no type for.
+	closing := binary.BigEndian.AppendUint16(nil, uint16(tpm2.TPMSTSessions))
+	closing = binary.BigEndian.AppendUint32(closing, 32)
+	closing = binary.BigEndian.AppendUint32(closing, 0x121)
+	closing = binary.BigEndian.AppendUint32(closing, uint32(tpm2.TPMRHPlatform))
+	closing = binary.BigEndian.AppendUint32(closing, 9)
+	closing = binary.BigEndian.AppendUint32(closing, uint32(tpm2.TPMRSPW))
+	closing = append(closing, 0, 0, 0, 0, 0)
+	closing = binary.BigEndian.AppendUint32(closing, uint32(tpm2.TPMRHPlatform))
+	closing = append(closing, 0)
+	rsp, err := tpm.Send(closing)
+	if err != nil || len(rsp) < 10 || binary.BigEndian.Uint32(rsp[6:10]) != 0 {
+		t.Fatalf("closing the platform hierarchy: %x, %v", rsp, err)
+	}
+	if got := said(); got != "SPIN-TPM-PLATFORM closed\n" {
+		t.Errorf("a TPM whose platform hierarchy is closed: %q", got)
+	}
+	if got, err := platform(&stopping{tpm: tpm}); got != "" || err == nil || !strings.Contains(err.Error(), "asking for platform authority") {
+		t.Errorf("a TPM that does not answer: %q, %v", got, err)
+	}
+}
+
 // kept is a TPM whose Close leaves it open, as a guest's TPM outlives tpmcheck's runs.
 type kept struct{ transport.TPM }
 
