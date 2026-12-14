@@ -25,8 +25,8 @@ import (
 	"time"
 )
 
-// Port is the host's vsock port the sender dials, on the host's CID (2). spin's guest and runner
-// use 1025-1031 (spin's internal/vm/vsock/ports.go, read 2026-11-21); 1032 is the next.
+// Port is the host's vsock port the sender dials, on the host's CID (2). spin reserves it among its
+// own ports as vsock.PressurePort, and its TestThePressurePortIsMachines holds the two equal.
 const Port = 1032
 
 // Version is the format's version, said in the hello. A host refuses a version it does not know.
@@ -154,10 +154,11 @@ func Parse(line []byte) (Line, error) {
 	return nil, fmt.Errorf("a pressure line that is not one: %q", line)
 }
 
-// Threshold and Window are the trigger both ends arm, guest and host: 150 ms of stall in 1 s, as
-// spin's guest memory notice arms it. A window under 2 s is a privileged trigger, root's alone, and
-// the kernel runs it on a psimon thread of its own per group of triggers (kernel/sched/psi.c). The
-// prototype's guest triggers woke 164-255 ms after a stall began (laptop, 2026-11-21).
+// Threshold and Window are the trigger both ends arm, guest and host: 150 ms of stall in 1 s, a
+// guest's memory Stall being what spin's memory scaler plugs for at once (its vmm.guestShortOfMemory).
+// A window under 2 s is a privileged trigger, root's alone, and the kernel runs it on a psimon thread
+// of its own per group of triggers (kernel/sched/psi.c). The prototype's guest triggers woke
+// 164-255 ms after a stall began (laptop, 2026-11-21).
 const (
 	Threshold = 150 * time.Millisecond
 	Window    = time.Second
