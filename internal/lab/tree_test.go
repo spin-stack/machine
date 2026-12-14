@@ -81,7 +81,18 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
+// src is this checkout as a tree's sources, with `go run` refused: what builds a part
+// (Sources.packages) runs a whole build of the checkout, and a test that reached it by mistake
+// would wait on that build rather than fail.
 func src(t *testing.T) Sources {
+	t.Helper()
+	real, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "go"), []byte("#!/bin/sh\n[ \"$1\" = run ] && { echo 'a unit test built a part' >&2; exit 1; }\nexec "+real+" \"$@\"\n"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return Sources{Checkout: checkoutRoot(t), Cache: t.TempDir(), Log: io.Discard}
 }
 
