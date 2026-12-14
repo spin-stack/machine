@@ -10,7 +10,8 @@ import (
 	"github.com/spin-stack/machine/internal/qmpdef"
 )
 
-// The commands spin's storage agent sends, some of them the machine's too: a disk's descriptors
+// The commands spin's storage agent sends, through a client of its own until it moves onto this
+// package (spin-stack/spin#1506, #1062), some of them the machine's too: a disk's descriptors
 // and block nodes, and the vCPUs stopped and let go around a change to them. They are exported
 // because spin cannot define a command (qmpdef is internal). A command only the machine sends is
 // defined, unexported, beside the code that sends it.
