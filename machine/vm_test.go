@@ -1515,6 +1515,7 @@ func TestADiskQEMURefusesLeavesNothingAdded(t *testing.T) {
 	}{
 		{"an image it will not open", "blockdev-add", "d-ext-0", func(m *QEMU, d Disk) error { return m.AttachDisk(ctx(t), d) }},
 		{"a device it will not add", "device_add", "", func(m *QEMU, d Disk) error { return m.AttachDisk(ctx(t), d) }},
+		{"the top's read-only copy", "add-fd", "", func(m *QEMU, d Disk) error { return m.AttachDisk(ctx(t), d) }},
 		{"a place it will not move", "blockdev-reopen", "", func(m *QEMU, d Disk) error { return m.Boot(ctx(t), d) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1523,7 +1524,9 @@ func TestADiskQEMURefusesLeavesNothingAdded(t *testing.T) {
 			f := &fakeQEMU{}
 			f.answer = func(c call) string {
 				switch {
-				case c.Command == tc.refuse && (tc.node == "" || c.Args["node-name"] == tc.node):
+				case c.Command == "add-fd" && tc.refuse == "add-fd" && c.Args["fdset-id"] != nil:
+					return refused("no")
+				case c.Command == tc.refuse && tc.refuse != "add-fd" && (tc.node == "" || c.Args["node-name"] == tc.node):
 					return refused("no")
 				case c.Command == "qom-list":
 					return ret(`[]`)
@@ -1558,6 +1561,42 @@ func TestADiskQEMURefusesLeavesNothingAdded(t *testing.T) {
 			if !reflect.DeepEqual(removed, []float64{1, 2}) {
 				t.Errorf("removed descriptor sets %v, want 1 and 2", removed)
 			}
+			// The sets go after the nodes over them: a node still there holds its image, and its
+			// set is what names it.
+			cmds := f.commands()
+			if i, j := slices.Index(cmds, "remove-fd"), slices.Index(cmds, "blockdev-del"); j >= 0 && i < j {
+				t.Errorf("a set was removed before the nodes: %v", cmds)
+			}
 		})
+	}
+}
+
+// An undo whose node QEMU will not delete keeps the disk's sets: the node holds its image through
+// its own descriptor, and the set is what names that image to spin's storage.
+func TestAnUndoThatCannotDeleteANodeKeepsItsSets(t *testing.T) {
+	set := 0
+	f := &fakeQEMU{}
+	f.answer = func(c call) string {
+		switch c.Command {
+		case "qom-list":
+			return ret(`[]`)
+		case "add-fd":
+			if c.Args["fdset-id"] == nil {
+				set++
+			}
+			return ret(fmt.Sprintf(`{"fdset-id": %d, "fd": 20}`, set))
+		case "device_add":
+			return refused("no room")
+		case "blockdev-del":
+			return refused("Node d-ext-0 is in use")
+		}
+		return ok
+	}
+	err := f.attach(t).AttachDisk(ctx(t), Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}})
+	if err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Errorf("AttachDisk = %v, want the refused delete", err)
+	}
+	if got := f.sent("remove-fd"); got != nil {
+		t.Errorf("removed %v while a node over them stayed", got)
 	}
 }
