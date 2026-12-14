@@ -21,7 +21,7 @@ import (
 // A machine with a TPM (machine.Spec.TPM) at spin's shape, used as shirudo uses it: the guest sees
 // /dev/tpm0 and /dev/tpmrm0, and through the second makes a P-256 primary, extends PCR 16 and
 // writes an NV index (boot/tpmcheck). Its firmware's event log has the events the machine named,
-// and its PCRs replay to it (qemu/qboot/tpm.patch). A checkpoint of it resumed into a machine whose TPM state is
+// its PCRs replay to it, and the firmware closed the platform hierarchy to it (qemu/qboot/tpm.patch). A checkpoint of it resumed into a machine whose TPM state is
 // a new, empty directory reads back the same primary, PCR and index: the migration stream carries
 // the TPM, and the directory takes it. A machine cold-booted on that directory then has the same
 // seed and the index, and PCR 16 back at zero, as a TPM has after a reset. A machine without one
@@ -165,6 +165,13 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 		t.Fatalf("the kernel has tpm_crb and the guest no /dev/tpm0 or /dev/tpmrm0:\n%s", tail([]byte(src.said()), 3000))
 	}
 	measured(t, src, s)
+	// The firmware hands the kernel a TPM whose platform hierarchy it closed (#1051).
+	src.type_(t, "/usr/local/bin/spin-tpmcheck platform || echo TPMCHECK-EXIT-$((5+5))")
+	platform := regexp.MustCompile(`SPIN-TPM-PLATFORM (open|closed)\r?\n|TPMCHECK-EXIT-10`)
+	src.await(t, platform, 60*time.Second)
+	if got := platform.FindStringSubmatch(src.said()); got[1] != "closed" {
+		t.Errorf("the guest holds the TPM's platform authority: %q\n%s", got[0], tail([]byte(src.said()), 2000))
+	}
 	saved := run(t, src, "write")
 	if saved[1] == strings.Repeat("0", 64) || saved[2] == "none" {
 		t.Fatalf("PCR 16 or the NV index is not written: %v", saved)
