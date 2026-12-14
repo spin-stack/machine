@@ -96,7 +96,7 @@ func TestTheMachineDrivesEverySupportedQEMU(t *testing.T) {
 					return disks(c)
 				}
 				return ok
-			}, "completed"))}
+			}, "pre-switchover", "completed"))}
 			m := f.attach(t)
 			if _, _, err := m.Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil }); err != nil {
 				t.Fatalf("checkpointing a machine on %s's QEMU: %v", release, err)

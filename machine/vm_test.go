@@ -585,6 +585,7 @@ func TestACheckpointThatFailsIsCancelled(t *testing.T) {
 		{"a migration QEMU could not finish", []string{"active", "failed"}, nil, "failed: No space left on device"},
 		{"a migration that fails after the seal", []string{"pre-switchover", "failed"}, nil, "failed: No space left on device"},
 		{"a migration cancelled under it", []string{"active", "cancelled"}, nil, "the migration cancelled"},
+		{"a migration that completed without stopping for the seal", []string{"active", "completed"}, nil, "completed without stopping at pre-switchover"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeQEMU{answer: migrations(func(c call) string {
@@ -668,7 +669,7 @@ func TestACheckpointWaitsForFinishMigrateNoLongerThanItsContext(t *testing.T) {
 			return ret(`{"status": "finish-migrate"}`)
 		}
 		return ok
-	}, "completed")}
+	}, "pre-switchover", "completed")}
 	c, cancel := context.WithTimeout(ctx(t), 100*time.Millisecond)
 	defer cancel()
 	_, _, err := f.attach(t).Checkpoint(c, image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil })
@@ -700,7 +701,7 @@ func TestACheckpointByChannelsAsksForMultifd(t *testing.T) {
 				return ret(`{"fdset-id": 3}`)
 			}
 			return ok
-		}, "completed")}
+		}, "pre-switchover", "completed")}
 		if _, _, err := f.attach(t).Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{Channels: channels}, func(context.Context) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
@@ -747,7 +748,7 @@ func TestACheckpointRecordsItsMachineOnceTheStateIsWritten(t *testing.T) {
 					written = true
 				}
 				return ok
-			}, "active", "completed")
+			}, "active", "pre-switchover", "completed")
 			state := image(t, "raw").File
 			if err := state.Truncate(8192); err != nil {
 				t.Fatal(err)
