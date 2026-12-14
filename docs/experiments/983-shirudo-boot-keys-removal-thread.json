@@ -1,0 +1,25 @@
+{
+  "decision": "carried",
+  "order": 43,
+  "change": "shirudo's init removes the boot keys' two dm-verity mappings in a thread of its own while the guards' BPF object loads, and waits for it before it builds the identity and attaches any guard (spin-stack/shirudo#64 and #66 on patch/boot, #65 into spinbox, pinned at 623baaa4; #983)",
+  "where": "versions.yaml (shirudo)",
+  "result": "the first login −15.2 [−18.9, −10.1], p50/p95 866/879 to 851/872, against shirudo 81f43513 (lab 49213146682), and the commit after review −8.6 [−13.5, −2.3], 881/905 to 873/889 (lab 49215501268), 40 a side; restored login +1.5 [−6.0, +5.5] evicted, +1.9 [−10.3, +12.6] cached (lab 49214079459). The ledger: init's disk wait 75-82 ms to 57-61, its wall 268-271 to 260-264 (lab 49213146591, 3 a side). `check:shirudo` passed (labs 49214079488, 49214520515, 49217163014 on the merge whose tree is the measured commit's, and 49221057915 on the pinned tree, which adds shirudo#66's argument in place of a (void) cast). Before it: shirudo's init, 271-276 ms of the first login (lab 49209706738). Its two DM_DEV_REMOVE ioctls took 20.3 ms (raw_syscalls ledger, lab 49210895065), waiting in rcu_barrier() under kmem_cache_destroy() of the device's bioset and bufio caches and in synchronize_srcu() (stacks, lab 49211803881), 12-14 ms of it with the vCPU idle; the load after them is ~60 ms of CPU. Ceiling ~20 ms. Prior art: dm's deferred remove (DM_DEFERRED_REMOVE) removes at the last close, which is now, so it does not move the wait; nothing found makes __dm_destroy() cheaper",
+  "evidence": "measured, 40 a side, twice",
+  "source": "labs 49213146682, 49215501268, 49214079459, 49213146591, 49214079488, 49214520515, 49217163014, 49221057915",
+  "issues": [
+    983
+  ],
+  "runs": [
+    49209706738,
+    49210895065,
+    49211803881,
+    49213146591,
+    49213146682,
+    49214079459,
+    49214079488,
+    49214520515,
+    49215501268,
+    49217163014,
+    49221057915
+  ]
+}
