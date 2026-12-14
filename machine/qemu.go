@@ -149,9 +149,11 @@ const (
 	GuestPanic ShutdownCause = "guest-panic"
 	// HostSignal is a QEMU ended by a signal.
 	HostSignal ShutdownCause = "host-signal"
+	// HostQuit is a QEMU asked to quit: Quit, and Stop's second step.
+	HostQuit ShutdownCause = "host-qmp-quit"
 )
 
-func init() { qmpdef.Enum(GuestShutdown, GuestReset, GuestPanic, HostSignal) }
+func init() { qmpdef.Enum(GuestShutdown, GuestReset, GuestPanic, HostSignal, HostQuit) }
 
 // Quit ends QEMU. Its reply may never arrive, because QEMU can close the monitor before sending
 // it, so a connection that ends instead is the quit having worked.
