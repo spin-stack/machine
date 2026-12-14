@@ -19,7 +19,7 @@ import (
 )
 
 // A machine with a TPM (machine.Spec.TPM) at spin's shape, used as shirudo uses it: the guest sees
-// /dev/tpm0 and /dev/tpmrm0, and through the second makes an RSA-3072 primary, extends PCR 16 and
+// /dev/tpm0 and /dev/tpmrm0, and through the second makes a P-256 primary, extends PCR 16 and
 // writes an NV index (boot/tpmcheck). Its firmware's event log has the events the machine named,
 // and its PCRs replay to it (qemu/qboot/tpm.patch). A checkpoint of it resumed into a machine whose TPM state is
 // a new, empty directory reads back the same primary, PCR and index: the migration stream carries
@@ -169,7 +169,7 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 	if saved[1] == strings.Repeat("0", 64) || saved[2] == "none" {
 		t.Fatalf("PCR 16 or the NV index is not written: %v", saved)
 	}
-	t.Logf("the guest's TPM: RSA-3072 primary %s…, PCR 16 %s, NV %s", saved[0], saved[1], saved[2])
+	t.Logf("the guest's TPM: P-256 primary %s, PCR 16 %s, NV %s", saved[0], saved[1], saved[2])
 
 	state, err := os.Create(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -266,7 +266,7 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 
 // tpmcheckSaid is a whole line tpmcheck printed. The console is read while the guest writes it, so
 // without the line's end a read mid-line matched the hex printed so far as the NV index (#784).
-var tpmcheckSaid = regexp.MustCompile(`SPIN-TPM rsa3072=([0-9a-f]+) pcr16=([0-9a-f]+) nv=([0-9a-f]+|none)\r?\n`)
+var tpmcheckSaid = regexp.MustCompile(`SPIN-TPM p256=([0-9a-f]+) pcr16=([0-9a-f]+) nv=([0-9a-f]+|none)\r?\n`)
 
 // tpmLogSaid is the last line tpmcheck log printed, whole: until it ends, events= and replayed= are
 // what was printed so far (#788). The event and PCR lines come before it.

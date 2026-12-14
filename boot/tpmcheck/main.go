@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // tpmcheck is what boot:tpm (boot/tpm_test.go) runs inside a guest to use its TPM as shirudo does:
-// through /dev/tpmrm0, an RSA-3072 primary in the owner hierarchy, a PCR extended and an NV index
+// through /dev/tpmrm0, an ECDSA P-256 primary in the owner hierarchy, a PCR extended and an NV index
 // written. It prints one line, SPIN-TPM followed by what a restored or rebooted guest has to read
-// back the same: the primary's modulus (made again from the seed in the TPM's state), PCR 16 and
-// the index. The image has no tpm2-tools, and a static Go binary needs nothing from it.
+// back the same: the primary's public point (made again from the seed in the TPM's state), PCR 16
+// and the index. The image has no tpm2-tools, and a static Go binary needs nothing from it.
 //
 //	tpmcheck write   extend PCR 16, write random bytes to the index (defined first if missing), print
 //	tpmcheck read    print
@@ -36,13 +36,12 @@ const (
 
 func main() {
 	open := func() (transport.TPMCloser, error) { return linuxtpm.Open("/dev/tpmrm0") }
-	os.Exit(check(os.Args[1:], os.Stdout, os.Stderr, open, 3072)) // mutate-exempt: main runs in no test; check is TestTpmcheckSaysAFailureByItsStatus
+	os.Exit(check(os.Args[1:], os.Stdout, os.Stderr, open)) // mutate-exempt: main runs in no test; check is TestTpmcheckSaysAFailureByItsStatus
 }
 
 // check is tpmcheck run with args, its exit status: 0 having printed the TPM's line, 1 having
-// printed SPIN-TPM-FAILED and why, 2 for arguments it does not take. open is the guest's TPM, and
-// bits its primary's size (run).
-func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser, error), bits int) int {
+// printed SPIN-TPM-FAILED and why, 2 for arguments it does not take. open is the guest's TPM.
+func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser, error)) int {
 	if len(args) != 1 || (args[0] != "write" && args[0] != "read" && args[0] != "log") {
 		_, _ = fmt.Fprintln(errs, "usage: tpmcheck write|read|log")
 		return 2
@@ -57,7 +56,7 @@ func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser,
 	if args[0] == "log" {
 		line, err = readLog(tpm)
 	} else {
-		line, err = run(tpm, bits, args[0] == "write")
+		line, err = run(tpm, args[0] == "write")
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(out, "SPIN-TPM-FAILED %v\n", err)
@@ -78,11 +77,9 @@ func readLog(tpm transport.TPM) (string, error) {
 	return checkLog(tpm, b)
 }
 
-// run is the line tpmcheck prints, its primary an RSA key of bits, after writing first when write is
-// set. The guest's is 3072, shirudo's size; the reference TPM tpmcheck's test runs on makes 2048 at
-// most.
-func run(tpm transport.TPM, bits int, write bool) (string, error) {
-	modulus, err := primary(tpm, bits)
+// run is the line tpmcheck prints, after writing first when write is set.
+func run(tpm transport.TPM, write bool) (string, error) {
+	x, err := primary(tpm)
 	if err != nil {
 		return "", err
 	}
@@ -102,38 +99,43 @@ func run(tpm transport.TPM, bits int, write bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("SPIN-TPM rsa%d=%x pcr16=%x nv=%s", bits, modulus[:16], value, nv), nil
+	return fmt.Sprintf("SPIN-TPM p256=%x pcr16=%x nv=%s", x, value, nv), nil
 }
 
-// primary makes the TCG's SRK template at bits under the owner hierarchy, as shirudo's init makes its
-// primaries at 3072, and returns its modulus: the same seed makes the same key.
-func primary(tpm transport.TPM, bits int) ([]byte, error) {
-	// A copy of the template's parameters: RSADetail points into them, and RSASRKTemplate is go-tpm's.
-	srk, err := tpm2.RSASRKTemplate.Parameters.RSADetail()
-	if err != nil {
-		return nil, err
+// primary makes the template of shirudo's NV writer (util/tpm.c, TPM_WRITER_ATTRS) under the owner
+// hierarchy, an unrestricted ECDSA P-256 signing key, and returns its public point's x: the same
+// seed makes the same key.
+func primary(tpm transport.TPM) ([]byte, error) {
+	template := tpm2.TPMTPublic{
+		Type:    tpm2.TPMAlgECC,
+		NameAlg: tpm2.TPMAlgSHA256,
+		ObjectAttributes: tpm2.TPMAObject{
+			FixedTPM: true, FixedParent: true, SensitiveDataOrigin: true, UserWithAuth: true, NoDA: true, SignEncrypt: true,
+		},
+		Parameters: tpm2.NewTPMUPublicParms(tpm2.TPMAlgECC, &tpm2.TPMSECCParms{
+			Symmetric: tpm2.TPMTSymDefObject{Algorithm: tpm2.TPMAlgNull},
+			Scheme: tpm2.TPMTECCScheme{
+				Scheme:  tpm2.TPMAlgECDSA,
+				Details: tpm2.NewTPMUAsymScheme(tpm2.TPMAlgECDSA, &tpm2.TPMSSigSchemeECDSA{HashAlg: tpm2.TPMAlgSHA256}),
+			},
+			CurveID: tpm2.TPMECCNistP256,
+			KDF:     tpm2.TPMTKDFScheme{Scheme: tpm2.TPMAlgNull},
+		}),
 	}
-	parms := *srk
-	parms.KeyBits = tpm2.TPMKeyBits(bits)
-	template := tpm2.RSASRKTemplate
-	template.Parameters = tpm2.NewTPMUPublicParms(tpm2.TPMAlgRSA, &parms)
 	rsp, err := tpm2.CreatePrimary{PrimaryHandle: tpm2.TPMRHOwner, InPublic: tpm2.New2B(template)}.Execute(tpm)
 	if err != nil {
-		return nil, fmt.Errorf("making an RSA-%d primary: %w", bits, err)
+		return nil, fmt.Errorf("making a P-256 primary: %w", err)
 	}
 	defer func() { _, _ = tpm2.FlushContext{FlushHandle: rsp.ObjectHandle}.Execute(tpm) }()
 	pub, err := rsp.OutPublic.Contents()
 	if err != nil {
 		return nil, err
 	}
-	n, err := pub.Unique.RSA()
+	point, err := pub.Unique.ECC()
 	if err != nil {
 		return nil, err
 	}
-	if len(n.Buffer) != bits/8 {
-		return nil, fmt.Errorf("the primary's modulus is %d bytes, not %d", len(n.Buffer), bits/8) // mutate-exempt: the figure in the message; no TPM tpmcheck's tests run on answers a modulus of another size than asked
-	}
-	return n.Buffer, nil
+	return point.X.Buffer, nil
 }
 
 func extend(tpm transport.TPM) error {

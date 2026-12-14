@@ -21,7 +21,7 @@ then disable an algorithm, and the test would give the same answer every time. `
 skips it then. It still runs if that initialisation fails. The stage holds the patch by what it
 is for: given an OpenSSL configuration file whose provider cannot load, an unpatched swtpm finds
 every algorithm disabled and exits at its TPM's start, and this one runs. The algorithms
-themselves are tested by `task boot:tpm`, whose RSA-3072 primary is shirudo's, and by
+themselves are tested by `task boot:tpm`, whose P-256 primary is shirudo's NV writer, and by
 `--print-capabilities` in the stage.
 
 What it is worth on the goal's two numbers is in docs/boot-time.md, "A machine with a TPM".

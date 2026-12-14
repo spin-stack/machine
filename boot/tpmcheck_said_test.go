@@ -7,7 +7,7 @@ import "testing"
 // The console as #784's restored guest had printed it when the test read it, then the rest of the
 // line: no answer until the line ends, and then the whole index.
 func TestATPMCheckLineIsReadOnlyWhenItEnds(t *testing.T) {
-	const cut = "SPIN-TPM rsa3072=b506c83b542931d34094384681139714 pcr16=624d8f98 nv=ed58648584d5cbd1ca321952caf5ea8e7d433"
+	const cut = "SPIN-TPM p256=b506c83b542931d34094384681139714 pcr16=624d8f98 nv=ed58648584d5cbd1ca321952caf5ea8e7d433"
 	const rest = "06c5a5ef79c96f712163188ca63"
 	if m := tpmcheckSaid.FindStringSubmatch(cut); m != nil {
 		t.Errorf("a line still being printed reads as %q", m[1:])
@@ -18,7 +18,7 @@ func TestATPMCheckLineIsReadOnlyWhenItEnds(t *testing.T) {
 			t.Errorf("the whole line ended by %q reads as %q", end, m)
 		}
 	}
-	if m := tpmcheckSaid.FindStringSubmatch("SPIN-TPM rsa3072=b5 pcr16=62 nv=none\r\n"); m == nil || m[3] != "none" {
+	if m := tpmcheckSaid.FindStringSubmatch("SPIN-TPM p256=b5 pcr16=62 nv=none\r\n"); m == nil || m[3] != "none" {
 		t.Errorf("an unwritten index reads as %q", m)
 	}
 }

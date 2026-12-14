@@ -364,7 +364,7 @@ case "$1" in --version) echo QEMU;; -accel) printf '` + accels + `\n';; -machine
 	put(t, filepath.Join(src, "bin/qemu-system-x86_64"), "#!/bin/sh\n"+answer("kvm")+"\n", 0o755)
 	put(t, filepath.Join(src, "bin/qemu-system-x86_64-tcg"), "#!/bin/sh\n"+answer("kvm\\ntcg")+"\n", 0o755)
 	put(t, filepath.Join(src, "bin/qemu-img"), "#!/bin/sh\necho qemu-img\n", 0o755)
-	put(t, filepath.Join(src, "bin/swtpm"), "#!/bin/sh\necho '{ \"features\": [ \"tpm-2.0\", \"rsa-keysize-3072\" ] }'\n", 0o755)
+	put(t, filepath.Join(src, "bin/swtpm"), "#!/bin/sh\necho '{ \"features\": [ \"tpm-2.0\" ] }'\n", 0o755)
 	put(t, filepath.Join(src, "bin/passt"), "#!/bin/sh\necho '  -F, --fd FD		Use FD as pre-opened connected socket'\n", 0o755)
 	for _, f := range build.Firmware {
 		size := 1

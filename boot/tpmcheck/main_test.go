@@ -14,9 +14,9 @@ import (
 	"github.com/google/go-tpm/tpm2/transport/simulator"
 )
 
-var line = regexp.MustCompile(`^SPIN-TPM rsa2048=([0-9a-f]{32}) pcr16=([0-9a-f]{64}) nv=([0-9a-f]{64}|none)$`)
+var line = regexp.MustCompile(`^SPIN-TPM p256=([0-9a-f]{64}) pcr16=([0-9a-f]{64}) nv=([0-9a-f]{64}|none)$`)
 
-// What tpmcheck says of a TPM, on the reference TPM, whose RSA stops at 2048 bits: before a write no index and PCR 16 at zero;
+// What tpmcheck says of a TPM, on the reference TPM: before a write no index and PCR 16 at zero;
 // a write extends the PCR and fills the index; a read after it says the same primary, PCR and
 // index. boot:tpm holds the same of a guest's TPM across a checkpoint.
 func TestTpmcheckSaysWhatTheTPMHolds(t *testing.T) {
@@ -27,7 +27,7 @@ func TestTpmcheckSaysWhatTheTPMHolds(t *testing.T) {
 	t.Cleanup(func() { _ = tpm.Close() })
 	said := func(write bool) []string {
 		t.Helper()
-		got, err := run(tpm, 2048, write)
+		got, err := run(tpm, write)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,18 +50,6 @@ func TestTpmcheckSaysWhatTheTPMHolds(t *testing.T) {
 	}
 	if rewritten := said(true); rewritten[2] == written[2] || rewritten[0] != written[0] {
 		t.Errorf("a second write left the index at %v, the first %v", rewritten, written)
-	}
-}
-
-// A TPM without RSA-3072, as the reference TPM is, fails the guest's primary by name.
-func TestAPrimaryTheTPMCannotMakeFails(t *testing.T) {
-	tpm, err := simulator.OpenSimulator()
-	if err != nil {
-		t.Fatalf("the reference TPM: %v", err)
-	}
-	t.Cleanup(func() { _ = tpm.Close() })
-	if _, err := run(tpm, 3072, false); err == nil || !strings.Contains(err.Error(), "making an RSA-3072 primary") {
-		t.Errorf("an RSA-3072 primary on a TPM without one: %v", err)
 	}
 }
 
@@ -96,7 +84,7 @@ func TestATPMThatStopsAnsweringFailsTpmcheck(t *testing.T) {
 	// A write before the index is defined and one after, and a read: each a different sequence.
 	for _, write := range []bool{true, true, false} {
 		for n := 0; ; n++ {
-			got, err := run(&stopping{tpm: tpm, n: n}, 2048, write)
+			got, err := run(&stopping{tpm: tpm, n: n}, write)
 			if err == nil {
 				if n < 3 {
 					t.Errorf("tpmcheck answered after %d commands: %q", n, got)
@@ -109,7 +97,7 @@ func TestATPMThatStopsAnsweringFailsTpmcheck(t *testing.T) {
 			said[strings.SplitN(err.Error(), ":", 2)[0]] = true
 		}
 	}
-	for _, doing := range []string{"making an RSA-2048 primary", "extending PCR 16", "reading NV index 0x1500719", "defining NV index 0x1500719", "writing NV index 0x1500719", "reading PCR 16"} {
+	for _, doing := range []string{"making a P-256 primary", "extending PCR 16", "reading NV index 0x1500719", "defining NV index 0x1500719", "writing NV index 0x1500719", "reading PCR 16"} {
 		if !said[doing] {
 			t.Errorf("no failure said %q, among %v", doing, said)
 		}
@@ -120,22 +108,18 @@ func TestATPMThatStopsAnsweringFailsTpmcheck(t *testing.T) {
 // with SPIN-TPM-FAILED and why for a TPM it cannot open or use.
 func TestTpmcheckSaysAFailureByItsStatus(t *testing.T) {
 	var out, errs strings.Builder
-	if got := check([]string{"seal"}, &out, &errs, nil, 2048); got != 2 || !strings.Contains(errs.String(), "usage") {
+	if got := check([]string{"seal"}, &out, &errs, nil); got != 2 || !strings.Contains(errs.String(), "usage") {
 		t.Errorf("tpmcheck seal = %d, %q", got, errs.String())
 	}
 	none := func() (transport.TPMCloser, error) { return nil, errors.New("no such device") }
 	out.Reset()
-	if got := check([]string{"read"}, &out, &errs, none, 2048); got != 1 || out.String() != "SPIN-TPM-FAILED opening /dev/tpmrm0: no such device\n" {
+	if got := check([]string{"read"}, &out, &errs, none); got != 1 || out.String() != "SPIN-TPM-FAILED opening /dev/tpmrm0: no such device\n" {
 		t.Errorf("tpmcheck read with no TPM = %d, %q", got, out.String())
 	}
 	// A host has no firmware log of its own to read, so log fails, naming the file.
 	out.Reset()
-	if got := check([]string{"log"}, &out, &errs, simulator.OpenSimulator, 2048); got != 1 || !strings.Contains(out.String(), "SPIN-TPM-FAILED open "+eventLog) {
+	if got := check([]string{"log"}, &out, &errs, simulator.OpenSimulator); got != 1 || !strings.Contains(out.String(), "SPIN-TPM-FAILED open "+eventLog) {
 		t.Errorf("tpmcheck log with no log = %d, %q", got, out.String())
-	}
-	out.Reset()
-	if got := check([]string{"write"}, &out, &errs, simulator.OpenSimulator, 3072); got != 1 || !strings.HasPrefix(out.String(), "SPIN-TPM-FAILED making an RSA-3072 primary") {
-		t.Errorf("tpmcheck write on a TPM without RSA-3072 = %d, %q", got, out.String())
 	}
 	// A write is a write and a read a read: the index the write filled is the one read back, from
 	// the one TPM both open, as a guest's two runs do.
@@ -148,26 +132,13 @@ func TestTpmcheckSaysAFailureByItsStatus(t *testing.T) {
 	var lines []string
 	for _, arg := range []string{"write", "read"} {
 		out.Reset()
-		if got := check([]string{arg}, &out, &errs, same, 2048); got != 0 || line.FindStringSubmatch(strings.TrimSpace(out.String())) == nil {
+		if got := check([]string{arg}, &out, &errs, same); got != 0 || line.FindStringSubmatch(strings.TrimSpace(out.String())) == nil {
 			t.Fatalf("tpmcheck %s = %d, %q", arg, got, out.String())
 		}
 		lines = append(lines, out.String())
 	}
 	if lines[0] != lines[1] || strings.Contains(lines[0], "nv=none") {
 		t.Errorf("tpmcheck write said %q and read %q", lines[0], lines[1])
-	}
-}
-
-// The primary is the size asked: 1024 bits on the reference TPM is a 128-byte modulus.
-func TestThePrimaryIsTheSizeAsked(t *testing.T) {
-	tpm, err := simulator.OpenSimulator()
-	if err != nil {
-		t.Fatalf("the reference TPM: %v", err)
-	}
-	t.Cleanup(func() { _ = tpm.Close() })
-	n, err := primary(tpm, 1024)
-	if err != nil || len(n) != 128 {
-		t.Errorf("an RSA-1024 primary: a %d-byte modulus, %v", len(n), err)
 	}
 }
 
