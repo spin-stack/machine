@@ -50,9 +50,12 @@ func Attach(c *qmp.Client) *QEMU { return &QEMU{c: c} }
 
 // Dial connects to the monitor listening at socket, of a machine started elsewhere or a second
 // monitor of one Start started, and returns the machine. ctx bounds the connect and the handshake,
-// which waits for QEMU's start when Start bound the socket before QEMU ran. A socket nobody listens
-// on is an error at once: Dial waits for no one to make it.
+// and so does greetingWait, as it bounds Start's: the handshake waits for QEMU's start when Start
+// bound the socket before QEMU ran. A socket nobody listens on is an error at once: Dial waits for
+// no one to make it.
 func Dial(ctx context.Context, socket string, o qmp.Observer) (*QEMU, error) {
+	ctx, cancel := context.WithTimeout(ctx, greetingWait)
+	defer cancel()
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", socket)
 	if err != nil {
