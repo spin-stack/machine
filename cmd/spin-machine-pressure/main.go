@@ -74,8 +74,7 @@ func run(s *sender) error {
 		if s.fd >= 0 {
 			fds = append(fds, unix.PollFd{Fd: int32(s.fd), Events: unix.POLLIN})
 		} else {
-			// Rounded up: a wait cut to 0 ms would spin until the dial is due.
-			timeout = int((max(0, time.Until(s.next)) + time.Millisecond - 1) / time.Millisecond)
+			timeout = pressure.PollMillis(time.Until(s.next))
 		}
 		if _, err := unix.Poll(fds, timeout); err != nil && !errors.Is(err, unix.EINTR) {
 			return fmt.Errorf("waiting for the guest's pressure: %w", err)
