@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spin-stack/machine/internal/rawroot"
 	"golang.org/x/sys/unix"
 )
 
@@ -57,11 +58,12 @@ func TestAFastLoadReadingAColdDiskKeepsRunning(t *testing.T) {
 	// PID 1 fills 1700 MiB of a tmpfs, so the state carries more than fastAbove of data, and
 	// then reads the second disk in four places at once through its page cache, emptied before
 	// each pass, so that every pass reads it from QEMU into pages just taken from the free lists.
-	root.write("/reads.sh", "#!/bin/sh\nmount -t proc proc /proc\n"+
+	must(t, root.Write("/reads.sh", []byte("#!/bin/sh\nmount -t proc proc /proc\n"+
 		"mount -t tmpfs -o size=1800m fill /tmp && head -c 1700M /dev/zero | tr '\\0' '\\377' > /tmp/f && echo FILLED\n"+
 		"n=0; while :; do n=$((n+1)); echo 3 > /proc/sys/vm/drop_caches\n"+
-		"for q in 0 1 2 3; do dd if=/dev/vdb of=/dev/null bs=64k skip=$((q*1024)) count=1024 2>/dev/null & done; wait; echo READ-$n; done\n")
-	root.debugfs("sif /reads.sh mode 0100755")
+		"for q in 0 1 2 3; do dd if=/dev/vdb of=/dev/null bs=64k skip=$((q*1024)) count=1024 2>/dev/null & done; wait; echo READ-$n; done\n")))
+	must(t, root.Edit("sif /reads.sh mode 0100755"))
+	must(t, root.Fsck())
 	data := filepath.Join(t.TempDir(), "data.raw")
 	writeRandom(t, data, 256<<20)
 	cgroup := throttled(t, data, cmp.Or(os.Getenv("SPIN_FASTLOAD_READS_RBPS"), "67108864"))
@@ -89,13 +91,13 @@ func TestAFastLoadReadingAColdDiskKeepsRunning(t *testing.T) {
 	}
 	disks := func() []Disk {
 		return []Disk{
-			{Serial: "root", Images: []Image{{File: open(root.path), Format: "raw"}}},
+			{Serial: "root", Images: []Image{{File: open(root.Path), Format: "raw"}}},
 			{Serial: "data", Images: []Image{{File: open(data), Format: "raw"}}},
 		}
 	}
-	start := func(s Spec, cg *os.File) (*Process, *consoleText) {
+	start := func(s Spec, cg *os.File) (*Process, *rawroot.Screen) {
 		t.Helper()
-		console := &consoleText{news: make(chan struct{}, 1)}
+		console := rawroot.NewScreen()
 		opts := StartOptions{Console: console}
 		if cg != nil {
 			opts.Cmd = func(c *exec.Cmd) {
@@ -110,15 +112,15 @@ func TestAFastLoadReadingAColdDiskKeepsRunning(t *testing.T) {
 		return p, console
 	}
 	read := regexp.MustCompile(`READ-(\d+)`)
-	passes := func(console *consoleText) int { return len(read.FindAllString(console.String(), -1)) }
+	passes := func(console *rawroot.Screen) int { return len(read.FindAllString(console.String(), -1)) }
 	// reads waits up to within for the console to show more than seen passes, and is false if
 	// none came.
-	reads := func(p *Process, console *consoleText, seen int, within time.Duration) bool {
+	reads := func(p *Process, console *rawroot.Screen, seen int, within time.Duration) bool {
 		t.Helper()
 		limit := time.After(within)
 		for passes(console) <= seen {
 			select {
-			case <-console.news:
+			case <-console.News():
 			case <-p.Exited():
 				t.Fatalf("QEMU %s\n%s", p.Wait(), console.String())
 			case <-limit:
@@ -158,7 +160,7 @@ func TestAFastLoadReadingAColdDiskKeepsRunning(t *testing.T) {
 		if n := written(state); n <= fastAbove {
 			t.Fatalf("round %d: the state holds %d MiB of data, not over fastAbove's %d: it would load in full", round, n>>20, fastAbove>>20)
 		}
-		for _, f := range []string{state.Name(), data, root.path} {
+		for _, f := range []string{state.Name(), data, root.Path} {
 			uncache(t, f)
 		}
 		r, rconsole := start(spec, cgroup)

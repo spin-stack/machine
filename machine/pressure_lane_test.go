@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spin-stack/machine/internal/rawroot"
 	"golang.org/x/sys/unix"
 )
 
@@ -89,7 +90,7 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 	spec.Cmdline = c
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	console := &consoleText{news: make(chan struct{}, 1)}
+	console := rawroot.NewScreen()
 	p, err := Start(ctx, spec, StartOptions{Pressure: watch, Console: console, Cmd: func(c *exec.Cmd) {
 		taskset, err := exec.LookPath("taskset")
 		if err != nil {
@@ -103,7 +104,7 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Kill()
-	f, err := os.OpenFile(root.path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
+	f, err := os.OpenFile(root.Path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 			t.Fatalf("the check failed: %v\n%s\nQEMU %s", ctx.Err(), text, p.Kill())
 		}
 		select {
-		case <-console.news:
+		case <-console.News():
 		case <-p.Exited():
 			t.Fatalf("QEMU %s\n%s", p.Wait(), text)
 		case <-ctx.Done():
@@ -361,7 +362,7 @@ func TestAnAdoptedMachinesPressureIsHeard(t *testing.T) {
 	spec.Cmdline = c
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	console := &consoleText{news: make(chan struct{}, 1)}
+	console := rawroot.NewScreen()
 	p, err := Start(ctx, spec, StartOptions{Pressure: watch(started, "started"), Console: console, Cmd: func(c *exec.Cmd) {
 		c.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd())}
 	}})
@@ -370,7 +371,7 @@ func TestAnAdoptedMachinesPressureIsHeard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Kill()
-	f, err := os.OpenFile(root.path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
+	f, err := os.OpenFile(root.Path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +387,7 @@ func TestAnAdoptedMachinesPressureIsHeard(t *testing.T) {
 				return
 			}
 			select {
-			case <-console.news:
+			case <-console.News():
 			case <-ctx.Done():
 				return
 			}
@@ -439,27 +440,29 @@ func TestAnAdoptedMachinesPressureIsHeard(t *testing.T) {
 // (SPIN_PRESSURE_SENDER) and its unit, wanted by multi-user.target, and check, a script run once multi-user.target is reached,
 // its output on the console. OOMPolicy=continue: by default systemd stops a service one of whose
 // processes the OOM killer killed, and a check would end at its oom phase.
-func newPressureRoot(t *testing.T, out, base, check string) *guestRoot {
+func newPressureRoot(t *testing.T, out, base, check string) *rawroot.Root {
 	t.Helper()
 	root := newGuestRoot(t, out, base)
 	sender, err := os.ReadFile(os.Getenv("SPIN_PRESSURE_SENDER"))
 	if err != nil {
 		t.Fatalf("reading the sender task boot:pressure built (SPIN_PRESSURE_SENDER): %v", err)
 	}
-	root.write("/usr/libexec/spin-machine-pressure", string(sender))
-	root.debugfs("set_inode_field /usr/libexec/spin-machine-pressure mode 0100755")
+	// This checkout's sender and unit over the image's own.
+	must(t, root.Replace("/usr/libexec/spin-machine-pressure", sender))
+	must(t, root.Edit("set_inode_field /usr/libexec/spin-machine-pressure mode 0100755"))
 	unit := "/usr/lib/systemd/system/spin-machine-pressure.service"
 	text, err := os.ReadFile(filepath.Join("..", "image", "mkosi.extra", "usr", "local", "lib", "spin-base", "rootfs", unit))
 	if err != nil {
 		t.Fatal(err)
 	}
-	root.write(unit, string(text))
+	must(t, root.Replace(unit, text))
 	// The release's image wants it already, as image/build.sh checks: a release before it did not.
-	root.debugfs("symlink /etc/systemd/system/multi-user.target.wants/spin-machine-pressure.service " + unit)
-	root.write("/pressure-check.sh", check)
-	root.write("/etc/systemd/system/pressure-check.service", "[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\n"+
-		"OOMPolicy=continue\nExecStart=/bin/sh /pressure-check.sh\nStandardOutput=journal+console\nStandardError=journal+console\n")
-	root.debugfs("symlink /etc/systemd/system/multi-user.target.wants/pressure-check.service /etc/systemd/system/pressure-check.service")
+	must(t, root.Link("/etc/systemd/system/multi-user.target.wants/spin-machine-pressure.service", unit))
+	must(t, root.Write("/pressure-check.sh", []byte(check)))
+	must(t, root.Write("/etc/systemd/system/pressure-check.service", []byte("[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\n"+
+		"OOMPolicy=continue\nExecStart=/bin/sh /pressure-check.sh\nStandardOutput=journal+console\nStandardError=journal+console\n")))
+	must(t, root.Link("/etc/systemd/system/multi-user.target.wants/pressure-check.service", "/etc/systemd/system/pressure-check.service"))
+	must(t, root.Fsck())
 	return root
 }
 
@@ -529,72 +532,18 @@ func lastPhase(text string) string {
 	return phase
 }
 
-// consoleText is the guest's console so far, and a note each time it grows.
-type consoleText struct {
-	mu   sync.Mutex
-	b    strings.Builder
-	news chan struct{}
-}
-
-func (c *consoleText) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	c.b.Write(p)
-	c.mu.Unlock()
-	select {
-	case c.news <- struct{}{}:
-	default:
-	}
-	return len(p), nil
-}
-
-func (c *consoleText) String() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.b.String()
-}
-
-// guestRoot is a private raw copy of a release's root filesystem, edited by the release's own
-// debugfs, which exits 0 whether or not an edit happened: what is written is read back.
-type guestRoot struct {
-	t          *testing.T
-	path, tool string
-}
-
-func newGuestRoot(t *testing.T, out, base string) *guestRoot {
+// newGuestRoot is a private raw copy of base, the root of the release at out, for a lane to edit.
+func newGuestRoot(t *testing.T, out, base string) *rawroot.Root {
 	t.Helper()
-	r := &guestRoot{t: t, path: filepath.Join(t.TempDir(), "rootfs.raw"), tool: filepath.Join(out, "bin", "debugfs")}
-	if b, err := exec.Command(filepath.Join(out, "bin", "qemu-img"), "convert", "-f", "qcow2", "-O", "raw", base, r.path).CombinedOutput(); err != nil {
-		t.Fatalf("copying %s: %v: %s", base, err, b)
-	}
+	r, err := rawroot.New(out, base, t.TempDir())
+	must(t, err)
 	return r
 }
 
-func (r *guestRoot) debugfs(request string) {
-	r.t.Helper()
-	if b, err := exec.Command(r.tool, "-w", "-R", request, r.path).CombinedOutput(); err != nil {
-		r.t.Fatalf("debugfs %s: %v: %s", request, err, b)
-	}
-}
-
-func (r *guestRoot) write(path, content string) {
-	r.t.Helper()
-	in := filepath.Join(r.t.TempDir(), "in")
-	if err := os.WriteFile(in, []byte(content), 0o644); err != nil {
-		r.t.Fatal(err)
-	}
-	// Not for /: debugfs's `mkdir /` exits 0 and adds a directory with no name to / (#808).
-	if d := filepath.Dir(path); d != "/" {
-		_ = exec.Command(r.tool, "-w", "-R", "mkdir "+d, r.path).Run()
-	}
-	// debugfs writes no file over one there, and the release's image has its own sender and units.
-	_ = exec.Command(r.tool, "-w", "-R", "rm "+path, r.path).Run()
-	r.debugfs("write " + in + " " + path)
-	if b, err := exec.Command(r.tool, "-R", "cat "+path, r.path).Output(); err != nil || string(b) != content {
-		r.t.Fatalf("%s is not in the guest's root as written (%v)", path, err)
-	}
-	// debugfs exits 0 on an edit that leaves the root broken, so the root is asked whole here,
-	// where the edit that broke it is still named (#808).
-	if b, err := exec.Command(filepath.Join(filepath.Dir(r.tool), "e2fsck"), "-fn", r.path).CombinedOutput(); err != nil {
-		r.t.Fatalf("the guest's root is not whole after writing %s: %v\n%s", path, err, b)
+// must fails the test on an edit that failed.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

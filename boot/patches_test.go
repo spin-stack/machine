@@ -154,12 +154,12 @@ func TestARestoredGuestKeepsItsClock(t *testing.T) {
 		t.Fatalf("resuming: %v\n%s", err, dst.said())
 	}
 	running := loading.at(t, "GuestRunning")
-	for dst.screen.tickCount() == 0 && time.Since(running) < 5*time.Second {
+	for tickCount(dst.screen) == 0 && time.Since(running) < 5*time.Second {
 		time.Sleep(time.Millisecond)
 	}
 	first := time.Since(running)
 	time.Sleep(time.Until(running.Add(1500 * time.Millisecond)))
-	longest := max(first, dst.screen.largestTickGap(running, running.Add(1500*time.Millisecond)))
+	longest := max(first, largestTickGap(dst.screen, running, running.Add(1500*time.Millisecond)))
 	t.Logf("TSC at the save %v, %v ahead of the vCPU it resumed into; the restored guest's first line %v after it ran, and the longest it went without one %v",
 		tsc, lag, first.Round(time.Millisecond), longest)
 	if longest > restoredGap {

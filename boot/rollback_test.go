@@ -19,6 +19,7 @@ import (
 	xssh "golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 
+	"github.com/spin-stack/machine/internal/rawroot"
 	"github.com/spin-stack/machine/machine"
 	"github.com/spin-stack/machine/qmp"
 )
@@ -348,7 +349,7 @@ func (w *rollbackGuest) since(t *testing.T, m mark, stop, cont time.Time) string
 		"   the console's largest gap between the process's lines %s (host clock)\n"+
 		"   the guest's wall clock against the host's %s before, %s after (%s)",
 		largestGap(clockOfDay(w.lines(t, "/var/tmp/loop.log")[m.loop:])), largestGap(column(ticks, 1)), largestGap(column(ticks, 2)),
-		w.screen.largestTickGap(stop.Add(-time.Second), cont.Add(time.Second)),
+		largestTickGap(w.screen, stop.Add(-time.Second), cont.Add(time.Second)),
 		m.offset, off, off-m.offset)
 }
 
@@ -369,10 +370,10 @@ func (w *rollbackGuest) hold(ctx context.Context, t *testing.T, d time.Duration)
 // awaitTicks waits for the process to print n more lines on the console.
 func (w *rollbackGuest) awaitTicks(t *testing.T, n int) {
 	t.Helper()
-	want := w.screen.tickCount() + n
-	for deadline := time.Now().Add(30 * time.Second); w.screen.tickCount() < want; time.Sleep(20 * time.Millisecond) {
+	want := tickCount(w.screen) + n
+	for deadline := time.Now().Add(30 * time.Second); tickCount(w.screen) < want; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the process printed %d of %d lines in 30 s:\n%s", w.screen.tickCount()-want+n, n, tail([]byte(w.said()), 2000))
+			t.Fatalf("the process printed %d of %d lines in 30 s:\n%s", tickCount(w.screen)-want+n, n, tail([]byte(w.said()), 2000))
 		}
 	}
 }
@@ -774,10 +775,8 @@ func (l *timeline) at(t *testing.T, name string) time.Time {
 }
 
 // tickCount is how many of the process's lines the console has said.
-func (s *screen) tickCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(tickLine.FindAllIndex(s.b.Bytes(), -1))
+func tickCount(s *rawroot.Screen) int {
+	return len(tickLine.FindAllStringIndex(s.String(), -1))
 }
 
 // tickLine is a line of the process's on the console.
@@ -785,17 +784,14 @@ var tickLine = regexp.MustCompile(`TICK [0-9]+ [^\n]*\n`)
 
 // largestTickGap is the largest step between the arrivals of consecutive lines of the process's on
 // the console, of those that arrived between from and to, on the host's clock.
-func (s *screen) largestTickGap(from, to time.Time) time.Duration {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func largestTickGap(s *rawroot.Screen, from, to time.Time) time.Duration {
 	var g time.Duration
 	var last time.Time
-	for _, m := range tickLine.FindAllIndex(s.b.Bytes(), -1) {
-		i, _ := slices.BinarySearchFunc(s.writes, m[1], func(w stamp, end int) int { return w.end - end })
-		if i == len(s.writes) {
+	for _, m := range tickLine.FindAllStringIndex(s.String(), -1) {
+		at, ok := s.Arrived(m[1])
+		if !ok {
 			break
 		}
-		at := s.writes[i].at
 		if at.Before(from) || at.After(to) {
 			continue
 		}

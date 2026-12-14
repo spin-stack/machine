@@ -17,7 +17,7 @@ import (
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/lab"
-	"github.com/spin-stack/machine/internal/rawroot"
+	"github.com/spin-stack/machine/internal/rawguest"
 	"github.com/spin-stack/machine/internal/shirudo"
 	"github.com/spin-stack/machine/machine"
 )
@@ -101,7 +101,7 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 
 	// The test's own bound, not checkGuest's two minutes: Docker's runs and the seal's checks on a
 	// busy host took longer (2026-11-29).
-	said, err = rawroot.Check(ctx, rel, r, "SHIRUDO_CHECK_OK", "SHIRUDO_CHECK_FAILED", func(s *machine.Spec) {
+	said, err = rawguest.Check(ctx, rel, r, "SHIRUDO_CHECK_OK", "SHIRUDO_CHECK_FAILED", func(s *machine.Spec) {
 		s.NICs = []machine.NIC{{Passt: passt, MAC: "52:54:00:12:34:56"}}
 		s.Cmdline.Lockdown = machine.LockdownShirudo
 		s.Initrd = work.Initrd()
