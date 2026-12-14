@@ -575,7 +575,10 @@ func checkOutcome(w io.Writer, check string, run lab.Run, log []byte) error {
 
 // mutate-lane: TestLabCheckRunsABootTarget
 func labCheck() *cobra.Command {
-	var spec string
+	var (
+		spec     string
+		apparmor bool
+	)
 	c := &cobra.Command{
 		Use:   "check TARGET",
 		Short: "Run a boot/ Task target - a pass/fail check, or a probe not yet a lab probe - on one tree",
@@ -584,7 +587,10 @@ its image: the functional
 checks (firmware, record, rollback, checkpoint-pause, cpu-plug, finish-migrate, compat, hotadd, logind, lockdown, sshd-delay, shell, shirudo, workspace) and the
 probes still Go tests (firmware-stages, waits), on a tree made like any other. A second tree is
 SPIN_MACHINE_OUTPUT_B, which firmware-stages boots interleaved with the first. SCRATCH is the lab's
-scratch, where a target writes a disk (pressure's io.max). Exits with the target's status.`,
+scratch, where a target writes a disk (pressure's io.max). --apparmor first loads passt's AppArmor
+profile for the tree (boot:passt-apparmor, with sudo), which a check that boots a NIC on passt needs
+on a host whose AppArmor refuses an unprivileged user namespace, as lab.yml's runners do. Exits with
+the target's status.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			root, err := repo()
@@ -607,6 +613,13 @@ scratch, where a target writes a disk (pressure's io.max). Exits with the target
 			if err != nil {
 				return couldNot(err)
 			}
+			if apparmor {
+				pa := exec.CommandContext(c.Context(), "task", "boot:passt-apparmor", "TREE="+out)
+				pa.Dir, pa.Stdout, pa.Stderr = root, c.OutOrStdout(), c.ErrOrStderr()
+				if err := pa.Run(); err != nil {
+					return couldNot(fmt.Errorf("passt's AppArmor profile for tree %s: %w", ts[0].Name(), err))
+				}
+			}
 			cmd := exec.CommandContext(c.Context(), "task", "boot:"+args[0], "OUTPUT_DIR="+out, "SCRATCH="+scratch)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = root, c.OutOrStdout(), c.ErrOrStderr()
 			cmd.Env = append(os.Environ(), "SPIN_MACHINE_OUTPUT="+out)
@@ -622,5 +635,6 @@ scratch, where a target writes a disk (pressure's io.max). Exits with the target
 		},
 	}
 	c.Flags().StringVar(&spec, "tree", "release=--from release", "the tree, NAME=SPEC")
+	c.Flags().BoolVar(&apparmor, "apparmor", false, "load passt's AppArmor profile for the tree first (sudo)")
 	return c
 }
