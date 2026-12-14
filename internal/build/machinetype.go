@@ -17,10 +17,10 @@ package build
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,15 +163,8 @@ func QEMUCompat(ctx context.Context, pins *versions.Versions) (string, error) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	tarball := filepath.Join(dir, "qemu.tar.xz")
-	if out, err := exec.CommandContext(ctx, "curl", "-fsSL", e.URL(), "-o", tarball).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("fetching %s: %w: %s", e.URL(), err, out)
-	}
-	raw, err := os.ReadFile(tarball)
-	if err != nil {
-		return "", fmt.Errorf("reading QEMU's source: %w", err)
-	}
-	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != e.Pin {
-		return "", fmt.Errorf("%s does not have the sha256 versions.yaml pins", e.URL())
+	if err := FetchPinned(ctx, e.URL(), e.Pin, tarball); err != nil {
+		return "", err
 	}
 	prefix := "qemu-" + e.Version + "/"
 	files := []string{prefix + "hw/core/machine.c", prefix + "hw/i386/pc.c"}
@@ -191,4 +184,53 @@ func QEMUCompat(ctx context.Context, pins *versions.Versions) (string, error) {
 		return machine.Type + " is the newest type in this QEMU: nothing newer to differ from it", nil
 	}
 	return out, err
+}
+
+// FetchPinned downloads url to path unless a file is there, and refuses one whose sha256 is not pin
+// either way, removing it: a file kept from an earlier download is checked as a fresh one is.
+func FetchPinned(ctx context.Context, url, pin, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		if err := download(ctx, url, path); err != nil {
+			return err
+		}
+	}
+	got, err := FileSHA256(path)
+	if err != nil {
+		return err
+	}
+	if got != pin {
+		_ = os.Remove(path)
+		return fmt.Errorf("%s from %s has sha256 %s, and versions.yaml pins %s", path, url, got, pin)
+	}
+	return nil
+}
+
+func download(ctx context.Context, url, path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("making %s: %w", filepath.Dir(path), err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("downloading %s: %w", url, err)
+	}
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // a URL from versions.yaml, checked against its pin
+	if err != nil {
+		return fmt.Errorf("downloading %s: %w", url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("downloading %s: %s", url, resp.Status)
+	}
+	f, err := os.Create(path) //nolint:gosec // where the caller keeps it
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("downloading %s to %s: %w", url, path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	return nil
 }

@@ -5,6 +5,8 @@ package build
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -160,45 +162,43 @@ func qemuSource(t *testing.T, machineC, pcC string) (string, *versions.Versions)
 	return tarball, &w
 }
 
-// fakeCurl puts a curl on the PATH whose body is script, $4 the file it writes to.
-func fakeCurl(t *testing.T, script string) {
+// served is v with QEMU's source at a server of the test's own, which answers with the file at
+// path, or 404 when there is none.
+func served(t *testing.T, v *versions.Versions, path string) *versions.Versions {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, path) }))
+	t.Cleanup(srv.Close)
+	w := *v
+	w.Entries = slices.Clone(v.Entries)
+	for i := range w.Entries {
+		if w.Entries[i].Name == "qemu" {
+			w.Entries[i].Source = srv.URL + "/qemu-{version}.tar.xz"
+		}
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return &w
 }
 
 // A QEMU bump says what QEMU's newer types change against the pinned one, from the source the pin
 // names, and only once that source is the pin's.
 func TestAQEMUBumpSaysWhatNewerTypesChange(t *testing.T) {
 	tarball, v := qemuSource(t, source, pcSource)
-	fakeCurl(t, `cp `+tarball+` "$4"`)
-	got, err := QEMUCompat(context.Background(), v)
+	got, err := QEMUCompat(context.Background(), served(t, v, tarball))
 	if err != nil || !strings.Contains(got, `"x-new-feature", "off"`) || !strings.Contains(got, `"x-something", "false"`) {
 		t.Errorf("QEMUCompat = %q, %v", got, err)
 	}
-	if _, err := QEMUCompat(context.Background(), pins(t)); err == nil || !strings.Contains(err.Error(), "sha256") {
+	if _, err := QEMUCompat(context.Background(), served(t, pins(t), tarball)); err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Errorf("a source not the pin's: %v", err)
 	}
 	tarball, v = qemuSource(t, "GlobalProperty hw_compat_99_0[] = {};\n", "GlobalProperty pc_compat_99_0[] = {};\n")
-	fakeCurl(t, `cp `+tarball+` "$4"`)
-	if got, err := QEMUCompat(context.Background(), v); err != nil || got != machine.Type+" is the newest type in this QEMU: nothing newer to differ from it" {
+	if got, err := QEMUCompat(context.Background(), served(t, v, tarball)); err != nil || got != machine.Type+" is the newest type in this QEMU: nothing newer to differ from it" {
 		t.Errorf("a QEMU with nothing newer: %q, %v", got, err)
 	}
 	tarball, v = qemuSource(t, source, "")
-	fakeCurl(t, `cp `+tarball+` "$4"`)
-	if _, err := QEMUCompat(context.Background(), v); err == nil || !strings.Contains(err.Error(), "unpacking") {
+	if _, err := QEMUCompat(context.Background(), served(t, v, tarball)); err == nil || !strings.Contains(err.Error(), "unpacking") {
 		t.Errorf("a source without hw/i386/pc.c: %v", err)
 	}
-	fakeCurl(t, "exit 22")
-	if _, err := QEMUCompat(context.Background(), v); err == nil || !strings.Contains(err.Error(), "fetching") {
+	if _, err := QEMUCompat(context.Background(), served(t, v, filepath.Join(t.TempDir(), "none"))); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("a source that could not be fetched: %v", err)
-	}
-	fakeCurl(t, `echo nothing > "$4"`)
-	if _, err := QEMUCompat(context.Background(), v); err == nil {
-		t.Error("a source that is not QEMU's: compared")
 	}
 	if _, err := QEMUCompat(context.Background(), pinsWithout(t, "qemu")); err == nil {
 		t.Error("no QEMU pinned: compared")
