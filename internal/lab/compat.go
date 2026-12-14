@@ -305,24 +305,17 @@ func spinsNIC(mac string) []string {
 // recordOf is the record of the machine whose monitor is sock, once QEMU has made it, as cli's
 // `spin-machine target` prints it, which is also written to path.
 func recordOf(ctx context.Context, cli, sock, path string, g *console) (machine.Target, error) {
-	for deadline := time.Now().Add(20 * time.Second); !fileExists(sock); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			return machine.Target{}, fmt.Errorf("QEMU never opened its monitor %s:\n%s", sock, g.said())
-		}
+	// A console's QEMU is waited for by kill alone, so nothing here sees it exit: it is waited out.
+	if err := awaitMonitor(sock, func() error { return nil }); err != nil {
+		return machine.Target{}, fmt.Errorf("QEMU %s: %w:\n%s", sock, err, g.said())
 	}
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, cli, "target", "--qmp", sock)
-	cmd.Stderr = &stderr
-	raw, err := cmd.Output()
+	raw, err := targetOf(ctx, cli, sock, path)
 	if err != nil {
-		return machine.Target{}, fmt.Errorf("spin-machine target: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return machine.Target{}, err
 	}
 	var t machine.Target
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return machine.Target{}, fmt.Errorf("reading the record spin-machine target printed: %w", err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		return machine.Target{}, fmt.Errorf("keeping the machine's record: %w", err)
 	}
 	return t, nil
 }

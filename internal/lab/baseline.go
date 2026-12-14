@@ -5,6 +5,7 @@ package lab
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -43,18 +44,51 @@ func hostBaseline(dir string) (string, error) {
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-exited }()
-	// Until the monitor is there, or the machine is gone saying why: a refusal is not waited out.
-	for deadline := time.Now().Add(30 * time.Second); !fileExists(qmp); time.Sleep(5 * time.Millisecond) {
+	gone := func() error {
 		select {
 		case <-exited:
-			return "", fmt.Errorf("the held machine asked which CPU models this host runs exited: %s", strings.TrimSpace(stderr.String()))
+			return errors.New("it exited")
 		default:
-		}
-		if time.Now().After(deadline) {
-			return "", fmt.Errorf("the held machine asked which CPU models this host runs opened no monitor in 30s: %s", strings.TrimSpace(stderr.String()))
+			return nil
 		}
 	}
+	if err := awaitMonitor(qmp, gone); err != nil {
+		return "", fmt.Errorf("the held machine asked which CPU models this host runs: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
 	return baselineOn(qmp)
+}
+
+// errNoMonitor is a machine still running and no monitor where it was asked for one.
+var errNoMonitor = errors.New("it opened no monitor in 30s")
+
+// awaitMonitor waits until the monitor at sock is there, for 30 s at most, or until gone says the
+// machine is gone: a refusal is not waited out.
+func awaitMonitor(sock string, gone func() error) error {
+	for deadline := time.Now().Add(30 * time.Second); !fileExists(sock); time.Sleep(5 * time.Millisecond) {
+		if err := gone(); err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errNoMonitor
+		}
+	}
+	return nil
+}
+
+// targetOf is the record of the machine whose monitor is sock, as cli's `spin-machine target`
+// prints it, also kept at path.
+func targetOf(ctx context.Context, cli, sock, path string) ([]byte, error) {
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, cli, "target", "--qmp", sock)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("spin-machine target: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		return nil, fmt.Errorf("keeping the record: %w", err)
+	}
+	return out, nil
 }
 
 // baselineOn asks the machine on the monitor at socket which named models it can run, and picks this
