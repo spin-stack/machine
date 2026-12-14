@@ -332,18 +332,6 @@ func TestTheLLVMExtractorRequiresANewDirectory(t *testing.T) {
 	}
 }
 
-// A release whose clang says another version than the pin's builds no fuzzer.
-func TestTheFuzzerRefusesAClangOfAnotherVersion(t *testing.T) {
-	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
-	llvm := llvmRelease(t, dir, "23.1.6", llvmLayout("21.1.8"))
-	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil || !strings.Contains(err.Error(), "clang is 21.1.8, not versions.yaml's llvm 23.1.6") {
-		t.Errorf("a clang 21.1.8: %v", err)
-	}
-	if _, err := os.Stat(calls); err == nil {
-		t.Errorf("configured with it: %s", read(t, calls))
-	}
-}
-
 // A release with a member the unpacking does not know, or one outside the release's directory,
 // or one that is not zstd at all, is refused, and refused promptly however much follows.
 func TestTheFuzzerRefusesAReleaseItCannotUnpack(t *testing.T) {
@@ -405,38 +393,41 @@ func TestTheSanitizersOptionsNameTheirLogsAndTheSymbolizer(t *testing.T) {
 	}
 }
 
-// A release whose clang does not run builds no fuzzer, and says it could not ask its version.
-func TestTheFuzzerRefusesAClangThatDoesNotRun(t *testing.T) {
-	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
-	members := llvmLayout("23.1.6")
-	for i := range members {
-		if members[i].Name == "bin/clang-23" {
-			members[i].body = "#!/bin/sh\nexit 3\n"
+// A release whose clang is not the pin's version, a clang that does not run, or a tarball that is
+// not the one versions.yaml pins builds no fuzzer: configure never runs, and the last is not
+// unpacked but fetched again from the pin's source, which here answers nothing.
+func TestTheFuzzerRefusesAClangThatIsNotThePins(t *testing.T) {
+	notRunning := llvmLayout("23.1.6")
+	for i := range notRunning {
+		if notRunning[i].Name == "bin/clang-23" {
+			notRunning[i].body = "#!/bin/sh\nexit 3\n"
 		}
 	}
-	llvm := llvmRelease(t, dir, "23.1.6", members)
-	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil || !strings.Contains(err.Error(), "its version") {
-		t.Errorf("a clang that exits 3: %v", err)
-	}
-	if _, err := os.Stat(calls); err == nil {
-		t.Errorf("configured with it: %s", read(t, calls))
-	}
-}
-
-// A tarball that is not the one versions.yaml pins is not unpacked: it is fetched again from the
-// pin's source, which here answers nothing.
-func TestTheFuzzerUnpacksOnlyThePinnedRelease(t *testing.T) {
-	dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
-	llvm := llvmRelease(t, dir, "23.1.6", llvmLayout("23.1.6"))
-	llvm.Pin = strings.Repeat("0", 64)
-	if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil {
-		t.Error("a tarball that is not the pinned one built a fuzzer")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "llvm-23.1.6")); err == nil {
-		t.Error("it was unpacked")
-	}
-	if _, err := os.Stat(calls); err == nil {
-		t.Errorf("configured with it: %s", read(t, calls))
+	for name, c := range map[string]struct {
+		members []member
+		pin     string
+		want    string
+	}{
+		"a clang 21.1.8":        {llvmLayout("21.1.8"), "", "clang is 21.1.8, not versions.yaml's llvm 23.1.6"},
+		"a clang that exits 3":  {notRunning, "", "its version"},
+		"a tarball not the pin": {llvmLayout("23.1.6"), strings.Repeat("0", 64), ""},
+	} {
+		dir, calls := fakeBuild(t, built(t, "-fsanitize=address,undefined"))
+		llvm := llvmRelease(t, dir, "23.1.6", c.members)
+		if c.pin != "" {
+			llvm.Pin = c.pin
+		}
+		if _, _, err := Fuzzer(context.Background(), dir, llvm, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		if _, err := os.Stat(calls); err == nil {
+			t.Errorf("%s: configured with it: %s", name, read(t, calls))
+		}
+		if c.pin != "" {
+			if _, err := os.Stat(filepath.Join(dir, "llvm-23.1.6")); err == nil {
+				t.Errorf("%s: it was unpacked", name)
+			}
+		}
 	}
 }
 
