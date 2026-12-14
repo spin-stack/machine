@@ -350,12 +350,35 @@ func TestSplitReadsOnlyASignatureThatFits(t *testing.T) {
 	over := make([]byte, trailerLen)
 	over[2] = pkeyIDPKCS7
 	binary.BigEndian.PutUint32(over[8:], 7) // "module" is 6 bytes
-	for name, m := range map[string][]byte{
+	cases := map[string][]byte{
 		"the marker alone":      []byte(Marker),
 		"a length one too long": append(append([]byte("module"), over...), Marker...),
-	} {
+	}
+	// The kernel refuses a signature with no module before it, and a trailer with any field but
+	// id_type and sig_len set (mod_check_sig): each a module that loads nowhere.
+	k := key(t, 0)
+	cert := certificate(t, k)
+	empty, err := Sign(nil, k, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases["a signature of nothing"] = empty
+	signed, err := Sign([]byte("module"), k, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailer := len(signed) - len(Marker) - trailerLen
+	for i, field := range map[int]string{0: "algo", 1: "hash", 3: "signer_len", 4: "key_id_len", 5: "__pad[0]", 6: "__pad[1]", 7: "__pad[2]"} {
+		m := bytes.Clone(signed)
+		m[trailer+i] = 1
+		cases["a trailer with "+field+" set"] = m
+	}
+	for name, m := range cases {
 		if _, _, ok := Split(m); ok {
 			t.Errorf("%s carries a signature", name)
+		}
+		if err := Verify(m, cert); err == nil {
+			t.Errorf("%s verifies", name)
 		}
 	}
 }
@@ -391,11 +414,38 @@ func TestVerifyRefusesMoreOrOtherThanSignedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The kernel hashes the module with the digest the signer names and verifies with the key
+	// algorithm it names (pkcs7_sig_note_digest_algo, pkcs7_sig_note_pkey_algo), and takes a
+	// module's signature only over data (pkcs7_verify): the same RSA signature naming another of
+	// either, or over other content, loads nowhere.
+	m.Content.SignerInfos[0].SID.Issuer = asn1.RawValue{FullBytes: cert.RawIssuer}
+	remarshal := func(change func(*message)) []byte {
+		c := m
+		c.Content.SignerInfos = []signerInfo{m.Content.SignerInfos[0]}
+		change(&c)
+		b, err := asn1.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	sha1 := remarshal(func(c *message) {
+		c.Content.SignerInfos[0].DigestAlgorithm = pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}}
+	})
+	ecdsa := remarshal(func(c *message) {
+		c.Content.SignerInfos[0].SignatureAlgorithm = pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}}
+	})
+	notData := remarshal(func(c *message) {
+		c.Content.ContentInfo.ContentType = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 1, 4}
+	})
 	for name, sig := range map[string][]byte{
-		"followed by more":      append(bytes.Clone(p7), 0x05),
-		"naming another issuer": issuer,
-		"not SignedData":        other,
-		"by another serial":     serial,
+		"followed by more":              append(bytes.Clone(p7), 0x05),
+		"naming another issuer":         issuer,
+		"not SignedData":                other,
+		"by another serial":             serial,
+		"naming SHA-1 as its digest":    sha1,
+		"naming ECDSA as its signature": ecdsa,
+		"over content that is not data": notData,
 	} {
 		tr := make([]byte, trailerLen)
 		tr[2] = pkeyIDPKCS7

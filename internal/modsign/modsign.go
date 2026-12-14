@@ -80,8 +80,9 @@ type message struct {
 	Content     signedData `asn1:"explicit,tag:0"`
 }
 
-// Split is module's content and its PKCS #7 signature, and false when it carries no signature: what
-// the kernel reads before it verifies.
+// Split is module's content and its PKCS #7 signature, and false when it carries no signature the
+// kernel reads: what it reads before it verifies. mod_check_sig (kernel/module_signature.c) refuses
+// a signature with no module before it, and a trailer with any field but id_type and sig_len set.
 func Split(module []byte) (content, signature []byte, ok bool) {
 	body, found := bytes.CutSuffix(module, []byte(Marker))
 	if !found || len(body) < trailerLen {
@@ -89,7 +90,7 @@ func Split(module []byte) (content, signature []byte, ok bool) {
 	}
 	trailer := body[len(body)-trailerLen:]
 	n := int(binary.BigEndian.Uint32(trailer[8:]))
-	if trailer[2] != pkeyIDPKCS7 || n > len(body)-trailerLen {
+	if trailer[2] != pkeyIDPKCS7 || n >= len(body)-trailerLen || !bytes.Equal(trailer[:2], []byte{0, 0}) || !bytes.Equal(trailer[3:8], make([]byte, 5)) {
 		return module, nil, false
 	}
 	end := len(body) - trailerLen
@@ -153,6 +154,17 @@ func Verify(module []byte, cert *x509.Certificate) error {
 	si := m.Content.SignerInfos[0]
 	if !bytes.Equal(si.SID.Issuer.FullBytes, cert.RawIssuer) || si.SID.Serial == nil || si.SID.Serial.Cmp(cert.SerialNumber) != 0 {
 		return errors.New("signed by another key")
+	}
+	// The kernel hashes the module with the digest the signer names, verifies with the key
+	// algorithm it names (pkcs7_parser.c), and takes a module's signature only over data
+	// (pkcs7_verify.c, VERIFYING_MODULE_SIGNATURE), whatever the signature's bytes are.
+	switch {
+	case !m.Content.ContentInfo.ContentType.Equal(oidData):
+		return errors.New("its signature is not over data")
+	case !si.DigestAlgorithm.Algorithm.Equal(oidSHA256):
+		return fmt.Errorf("its signer names the digest %v, not SHA-256", si.DigestAlgorithm.Algorithm)
+	case !si.SignatureAlgorithm.Algorithm.Equal(oidRSAEncryption):
+		return fmt.Errorf("its signer names the signature %v, not rsaEncryption", si.SignatureAlgorithm.Algorithm)
 	}
 	pub, ok := cert.PublicKey.(*rsa.PublicKey)
 	if !ok {
