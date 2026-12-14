@@ -1,0 +1,13 @@
+{
+  "decision": "open",
+  "order": 15,
+  "change": "shirudo's initrd without what nothing in it runs: journalctl, and the udev helpers of device classes its block-only coldplug never replays (ata_id, scsi_id, cdrom_id, fido_id, dmi_memory_id, mtd_probe, v4l_id), ~3 of its 56 MB unpacked, removed by a dracut module of the operator's that runs after every other",
+  "where": "internal/shirudo/shirudo-operator.sh",
+  "number": "cold",
+  "phase": "the kernel's unpack of the initrd before PID 1, a kworker's async_run_entry_fn: 80.6-83.1 ms of CPU on the one vCPU (main's machine, shirudo 2e72d2ce, ledger with workqueue tracepoints, lab 49199212616, 3 boots). Unpacking scales with the bytes unpacked (#851: 76 to 56 MB took the kernel's clock to PID 1 from 193.6 to 168.7 ms), so the ceiling is ~11% of it, ~9 ms, under 20 a side's noise",
+  "decided_by": "ssh-first, a shirudo commit of exp/983-initrd-trim that does inside shirudo-gen-initrd what the operator would do (6fcf3ff0) against 2e72d2ce, 60 a side interleaved; restore-first no worse (a restore reads no initrd); check:shirudo passes; the ledger shows the kernel's clock to PID 1 moved. Prior art: #851's composition (spin-stack/machine#851, comment of 2026-11-29); Fedora's dracut host-only shrank an initrd 23 to 5.5 MB with no clear boot-time gain on hardware (Features/DracutHostOnly); dracut has no option to omit a file, so a module that runs last removes them",
+  "state": "ssh-first −9.3 [−16.2, −2.8] (lab 49201364695); restore-first and check:shirudo running",
+  "issues": [
+    983
+  ]
+}
