@@ -189,8 +189,11 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		}
 	}
 	for _, m := range ms {
-		r.Samples = append(r.Samples, Sample{Tree: m.Tree.Name(), Row: m.Row, Rep: m.Rep + 1,
-			Values: m.values, Detail: m.detail, Missed: m.missed})
+		s := Sample{Tree: m.Tree.Name(), Row: m.Row, Rep: m.Rep + 1, Values: m.values, Detail: m.detail, Missed: m.missed}
+		if s.Missed != "" {
+			s.Detail = nil // a missed sample is in no table, Values' or a probe's Detail's (#1089)
+		}
+		r.Samples = append(r.Samples, s)
 	}
 	r.Finished = time.Now().UTC()
 	return r, nil

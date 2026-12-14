@@ -137,13 +137,13 @@ func runDelayCold(m *Measurement) error {
 		return err
 	}
 	stealHost := hostSteal() - host
+	if c.steal, err = guestSteal(m, c.cid); err != nil {
+		return err
+	}
 	if err := plugged(); err != nil {
 		return err
 	}
 	if err := bootFinished(m, c.cid); err != nil {
-		return err
-	}
-	if c.steal, err = guestSteal(m, c.cid); err != nil {
 		return err
 	}
 	if err := m.SpinMachine("save", "--qmp", sock, "--to", c.state); err != nil {

@@ -52,6 +52,7 @@ func (r *recorder) Measure(_ context.Context, m *Measurement) error {
 	r.spins = append(r.spins, m.Key != nil && m.Key.SpinsPath)
 	switch at {
 	case r.miss:
+		m.Detail("k", 1) // as exits records its sites before the Miss that loses them
 		return Miss("never answered: %d", 7)
 	case r.fail:
 		return errors.New("broke")
@@ -156,6 +157,10 @@ func TestALostMeasurementIsCountedAndAFailureStops(t *testing.T) {
 	}
 	if r.Missed("A", "x") != 1 || r.Samples[0].Missed != "never answered: 7" || len(r.Values("A", "x", "a")) != 1 {
 		t.Errorf("samples: %+v", r.Samples)
+	}
+	// A probe's Detail reads each sample's own, and a lost one is in no table (#1089).
+	if r.Samples[0].Detail != nil {
+		t.Errorf("the lost sample keeps its detail %v", r.Samples[0].Detail)
 	}
 
 	p = &recorder{phases: 1, rows: []string{"x"}, fail: "B/x/0/0"}

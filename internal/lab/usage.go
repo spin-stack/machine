@@ -172,12 +172,14 @@ type calls struct {
 func timeCalls(ctx context.Context, vm *machine.QEMU, pid, n int) (calls, error) {
 	var c calls
 	for range n {
-		t0, cpu0 := time.Now(), mainCPU(pid)
+		cpu0 := mainCPU(pid)
+		t0 := time.Now()
 		if _, err := vm.Status(ctx); err != nil {
 			return c, fmt.Errorf("timing query-status: %w", err)
 		}
 		c.status = append(c.status, time.Since(t0))
-		t1, cpu1 := time.Now(), mainCPU(pid)
+		cpu1 := mainCPU(pid)
+		t1 := time.Now()
 		c.statusQEMU = append(c.statusQEMU, cpu1-cpu0)
 		if _, err := vm.DiskUsage(ctx); err != nil {
 			return c, fmt.Errorf("timing DiskUsage: %w", err)

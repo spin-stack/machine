@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Probe is one measurement of a tree. The experiment runs it over every tree and repetition,
@@ -373,6 +375,8 @@ type Machine struct {
 	cmd    *exec.Cmd
 	done   chan struct{}
 	Stderr *bytes.Buffer
+	// outlived is how long QEMU ran on after Stop's spin-machine had exited.
+	outlived time.Duration
 }
 
 // Launch starts the tree's spin-machine with args. The machine is killed when m is cleaned up if
@@ -391,7 +395,12 @@ func (m *Measurement) Launch(stdout io.Writer, args ...string) (*Machine, error)
 	}
 	mc := &Machine{cmd: cmd, done: make(chan struct{}), Stderr: stderr}
 	go func() { _ = cmd.Wait(); close(mc.done) }()
-	m.Cleanup(mc.Stop)
+	m.Cleanup(func() {
+		mc.Stop()
+		if mc.outlived > 0 {
+			m.Logf("QEMU exited %s after spin-machine", mc.outlived.Round(time.Millisecond))
+		}
+	})
 	return mc, nil
 }
 
@@ -448,15 +457,29 @@ func statusMiB(status, field string) (float64, bool) {
 // mutate-lane: TestEveryProbeMeasuresATree
 func (mc *Machine) Done() <-chan struct{} { return mc.done }
 
-// Stop kills the machine's process group and waits for it.
+// Stop kills the machine's process group and waits for spin-machine, and then for QEMU, which
+// exits once the kernel has torn its guest's memory down: the next boot measured would otherwise
+// start beside that teardown (#1089).
 // mutate-lane: TestEveryProbeMeasuresATree
 func (mc *Machine) Stop() {
 	select {
 	case <-mc.done:
+		return
 	default:
-		_ = syscall.Kill(-mc.cmd.Process.Pid, syscall.SIGKILL)
-		<-mc.done
 	}
+	qemu := -1
+	if pid := mc.PID(); pid != mc.cmd.Process.Pid {
+		qemu, _ = unix.PidfdOpen(pid, 0)
+	}
+	_ = syscall.Kill(-mc.cmd.Process.Pid, syscall.SIGKILL)
+	<-mc.done
+	if qemu < 0 {
+		return
+	}
+	defer func() { _ = unix.Close(qemu) }()
+	exited := time.Now()
+	_, _ = unix.Poll([]unix.PollFd{{Fd: int32(qemu), Events: unix.POLLIN}}, int((30 * time.Second).Milliseconds()))
+	mc.outlived = time.Since(exited)
 }
 
 // SpinMachine runs the tree's spin-machine with args to completion.
