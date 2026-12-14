@@ -1,0 +1,135 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Mon, 14 Dec 2026 01:24:55 -0300
+Subject: [PATCH] bpf: Skip an unchanged insn in the stack argument dataflow
+
+compute_subprog_args() runs a forward dataflow over a subprog until no
+join changes a successor's input. Every pass transfers every visited
+insn and joins its registers and spill slots into each successor, so
+the last pass, which changes nothing, costs as much as the first, and
+a loop costs a whole pass for each step its values take around it.
+
+Transfer only an insn whose input changed since it was last
+transferred. Its output would be the one it gave then, and joining
+that output into a successor again changes nothing: a join only moves
+its input down the lattice, and whatever it already took stays below
+the result of any later join (checked for the join of every pair of
+values, over random chains of later joins, in user space). So every
+pass changes what it changed before, the iteration stops after the
+same pass, and the fixed point is the same. The level 2 log prints
+every transferred insn, so with it every insn is transferred as before.
+
+half_spis_to_slots() tested both halves of every slot up to the
+widest stack. Visit the set bits instead; a slot still counts only
+when both its halves are within the mask.
+
+Measured in a nested KVM guest (Xeon 6975P-C, one vCPU) whose init
+loads 60 LSM programs, 2026-12-14: sampled, the stack argument
+analysis, bpf_compute_subprog_arg_access(), was 311 of the 637
+samples of the two loads, compute_subprog_args() and its joins most
+of them, half_spis_to_slots() 56.
+
+Local patch for this machine. Not upstream.
+
+Assisted-by: LLM
+---
+ kernel/bpf/liveness.c | 45 +++++++++++++++++++++++++++++++++----------
+ 1 file changed, 35 insertions(+), 10 deletions(-)
+
+diff --git a/kernel/bpf/liveness.c b/kernel/bpf/liveness.c
+index 75d9af4921de..0a2ddf0bec80 100644
+--- a/kernel/bpf/liveness.c
++++ b/kernel/bpf/liveness.c
+@@ -721,11 +721,12 @@ static int cmp_instances(const void *pa, const void *pb)
+ /* OR the 8-byte slots touched by a half-slot (4-byte) mask into @slots. */
+ static void half_spis_to_slots(unsigned long *slots, const unsigned long *mask, u32 nbits)
+ {
+-	u32 slot;
++	u32 bit;
+ 
+-	for (slot = 0; slot < MAX_BPF_STACK_SLOTS && slot * 2 + 1 < nbits; slot++)
+-		if (test_bit(slot * 2, mask) || test_bit(slot * 2 + 1, mask))
+-			__set_bit(slot, slots);
++	/* A slot counts only when both of its halves are within @nbits. */
++	nbits = min_t(u32, nbits & ~1U, 2 * MAX_BPF_STACK_SLOTS);
++	for_each_set_bit(bit, mask, nbits)
++		__set_bit(bit / 2, slots);
+ }
+ 
+ /*
+@@ -1993,7 +1994,9 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+ 	struct arg_track at_stack_arg_entry[MAX_STACK_ARG_SLOTS];
+ 	struct arg_track unvisited = { .frame = ARG_UNVISITED };
+ 	struct arg_track none = { .frame = ARG_NONE };
+-	bool changed;
++	bool skip_clean = !(env->log.level & BPF_LOG_LEVEL2);
++	unsigned long *dirty = NULL;
++	bool changed, joined;
+ 	int i, p, r, err = -ENOMEM;
+ 
+ 	at_in = kvmalloc_objs(*at_in, len, GFP_KERNEL_ACCOUNT);
+@@ -2008,6 +2011,11 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+ 	if (!at_stack_out)
+ 		goto err_free;
+ 
++	dirty = bitmap_alloc(len, GFP_KERNEL_ACCOUNT);
++	if (!dirty)
++		goto err_free;
++	bitmap_fill(dirty, len);
++
+ 	for (i = 0; i < len; i++) {
+ 		for (r = 0; r < MAX_AT_TRACK_REGS; r++)
+ 			at_in[i][r] = unvisited;
+@@ -2050,6 +2058,18 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+ 		if (!arg_is_visited(&at_in[i][0]) && !arg_is_visited(&at_in[i][1]))
+ 			continue;
+ 
++		/*
++		 * An insn whose input has not changed since it was last
++		 * processed gives the same output, and joining an output into
++		 * a successor that already took it changes nothing: a join
++		 * only moves down the lattice, and what it moved past stays
++		 * absorbed. So skipping it leaves every pass, and the fixed
++		 * point, as they were. The level 2 log prints every insn.
++		 */
++		if (skip_clean && !test_bit(i, dirty))
++			continue;
++		__clear_bit(i, dirty);
++
+ 		memcpy(at_out, at_in[i], sizeof(at_out));
+ 		memcpy(at_stack_out, &at_stack_in[(size_t)i * nslots], nslots * sizeof(*at_stack_out));
+ 
+@@ -2069,14 +2089,18 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+ 				continue;
+ 			ti = target - start;
+ 
++			joined = false;
+ 			for (r = 0; r < MAX_AT_TRACK_REGS; r++)
+-				changed |= arg_track_join(env, idx, target, r,
+-							  &at_in[ti][r], at_out[r]);
++				joined |= arg_track_join(env, idx, target, r,
++							 &at_in[ti][r], at_out[r]);
+ 
+ 			for (r = 0; r < nslots; r++)
+-				changed |= arg_track_join(env, idx, target, -r - 1,
+-							  &at_stack_in[(size_t)ti * nslots + r],
+-							  at_stack_out[r]);
++				joined |= arg_track_join(env, idx, target, -r - 1,
++							 &at_stack_in[(size_t)ti * nslots + r],
++							 at_stack_out[r]);
++			if (joined)
++				__set_bit(ti, dirty);
++			changed |= joined;
+ 		}
+ 	}
+ 	if (changed)
+@@ -2122,6 +2146,7 @@ static int compute_subprog_args(struct bpf_verifier_env *env,
+ 	err = 0;
+ 
+ err_free:
++	bitmap_free(dirty);
+ 	kvfree(at_stack_out);
+ 	kvfree(at_stack_in);
+ 	kvfree(at_in);
+-- 
+2.53.0
+
