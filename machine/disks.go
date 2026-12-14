@@ -359,6 +359,9 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 	if err := m.unplug(ctx, id); err != nil {
 		return fmt.Errorf("detaching disk %q: %w", serial, err)
 	}
+	// Its limit went with its device. The hold names the device by its target, which the next
+	// disk attached takes, and the probe would read that disk's counters as this one's.
+	m.held.set(serial, "", DiskLimit{})
 	return m.releaseImages(ctx, serial)
 }
 

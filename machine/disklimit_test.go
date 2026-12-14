@@ -188,3 +188,38 @@ func TestADiskLimitIsNamedForItsField(t *testing.T) {
 		}
 	}
 }
+
+// A disk detached while held is no longer held: the probe reads no counters for it, and a disk
+// attached after it at the same target is not read as it. The hold named the device by its id,
+// hd<target>, which the next disk attached takes.
+func TestADetachedDiskIsNoLongerHeld(t *testing.T) {
+	detached := false
+	answer := limitAnswers(`"bps_rd": 0`, "")
+	f := &fakeQEMU{}
+	f.answer = func(c call) string {
+		switch c.Command {
+		case "device_del":
+			detached = true
+			return deleted("hd2") + "\n" + ok
+		case "query-named-block-nodes":
+			return ret(`[]`)
+		case "query-blockstats":
+			if !detached {
+				t.Error("the held disk's counters were read before its detach")
+			}
+			return ret(`[{"qdev": "/machine/peripheral/hd2", "stats": {"rd_bytes": 1, "wr_bytes": 2, "rd_operations": 3, "wr_operations": 4}}]`)
+		}
+		return answer(c)
+	}
+	m := f.attach(t)
+	if err := m.SetDiskLimit(ctx(t), "ext", DiskLimit{Reads: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DetachDisk(ctx(t), "ext"); err != nil {
+		t.Fatal(err)
+	}
+	var s limitSample
+	if err := m.heldSample(ctx(t), &s); err != nil || s.diskMax != nil || s.diskStat != nil {
+		t.Errorf("after ext's detach, heldSample = %v, limits %+v, counters %+v", err, s.diskMax, s.diskStat)
+	}
+}
