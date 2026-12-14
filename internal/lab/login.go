@@ -227,6 +227,24 @@ func DialVsock(cid uint32) (net.Conn, error) {
 	return vsockConn{os.NewFile(uintptr(fd), "vsock")}, nil
 }
 
+// HandshakeWait bounds an SSH handshake over vsock that has no deadline of its own to keep: a guest
+// that accepts and then says nothing holds the client's first read until the deadline.
+const HandshakeWait = 10 * time.Second
+
+// Handshake logs in over conn, a connection to cid's port 22, as config says, by deadline, and
+// closes conn when it cannot. A guest that accepts and then stalls is an error at deadline, not a
+// wait that never ends (#1092).
+func Handshake(conn net.Conn, cid uint32, config *xssh.ClientConfig, deadline time.Time) (*xssh.Client, error) {
+	_ = conn.SetDeadline(deadline)
+	c, chans, reqs, err := xssh.NewClientConn(conn, "vsock", config)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ssh to vsock %d:22: %w", cid, err)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return xssh.NewClient(c, chans, reqs), nil
+}
+
 // Login runs `true` as k.User over SSH on cid's port 22, offering only the key exchange kex, and says
 // how long it took from the connect. The client offers mlkem768x25519-sha256 because it is the one
 // key exchange the image's sshd accepts; the runners' OpenSSH 9.6 has no ML-KEM and is refused.
@@ -240,33 +258,33 @@ func (k *Key) Login(cid uint32, kex string) (time.Duration, error) {
 // connect and what it wrote.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (k *Key) Run(cid uint32, kex, command string) (time.Duration, string, error) {
-	return k.run(cid, kex, command, func(c net.Conn) net.Conn { return c })
+	return k.run(cid, kex, command, time.Now().Add(HandshakeWait), func(c net.Conn) net.Conn { return c })
 }
 
-// run is Run over the connection wrap makes of the vsock one.
+// run is Run over the connection wrap makes of the vsock one, its handshake done by deadline.
 // mutate-lane: TestEveryProbeMeasuresATree
-func (k *Key) run(cid uint32, kex, command string, wrap func(net.Conn) net.Conn) (time.Duration, string, error) {
+func (k *Key) run(cid uint32, kex, command string, deadline time.Time, wrap func(net.Conn) net.Conn) (time.Duration, string, error) {
 	t0 := time.Now()
 	conn, err := DialVsock(cid)
 	if err != nil {
 		return 0, "", err
 	}
-	out, err := k.session(wrap(conn), cid, kex, command)
+	out, err := k.session(wrap(conn), cid, kex, command, deadline)
 	if err != nil {
 		return 0, "", err
 	}
 	return time.Since(t0), out, nil
 }
 
-// session runs command as k.User over SSH on conn, a connection to cid's port 22, and closes it.
+// session runs command as k.User over SSH on conn, a connection to cid's port 22, its handshake
+// done by deadline, and closes it.
 // mutate-lane: TestEveryProbeMeasuresATree
-func (k *Key) session(conn net.Conn, cid uint32, kex, command string) (string, error) {
+func (k *Key) session(conn net.Conn, cid uint32, kex, command string, deadline time.Time) (string, error) {
 	defer func() { _ = conn.Close() }()
-	c, chans, reqs, err := xssh.NewClientConn(conn, "vsock", k.config(kex))
+	client, err := Handshake(conn, cid, k.config(kex), deadline)
 	if err != nil {
-		return "", fmt.Errorf("ssh to vsock %d:22: %w", cid, err)
+		return "", err
 	}
-	client := xssh.NewClient(c, chans, reqs)
 	defer func() { _ = client.Close() }()
 	s, err := client.NewSession()
 	if err != nil {
@@ -307,7 +325,7 @@ func (k *Key) LoggedIn(mc *Machine, cid uint32, t0 time.Time) (time.Duration, er
 	deadline := t0.Add(60 * time.Second)
 	var last error
 	for time.Now().Before(deadline) {
-		if _, last = k.Login(cid, xssh.KeyExchangeMLKEM768X25519); last == nil {
+		if _, _, last = k.run(cid, xssh.KeyExchangeMLKEM768X25519, "true", deadline, func(c net.Conn) net.Conn { return c }); last == nil {
 			return time.Since(t0), nil
 		}
 		if err := mc.Exited(); err != nil {
@@ -342,13 +360,13 @@ func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time
 	if first == nil {
 		return 0, Miss("sshd never accepted on vsock; spin-machine: %s", strings.TrimSpace(mc.Stderr.String()))
 	}
-	_, why := m.Key.session(first, cid, xssh.KeyExchangeMLKEM768X25519, command)
+	_, why := m.Key.session(first, cid, xssh.KeyExchangeMLKEM768X25519, command, deadline)
 	if why != nil {
 		m.Logf("the login on the connection accepted failed, logging in again: %v", why)
 	}
 	for why != nil && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
-		_, _, why = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, command)
+		_, _, why = m.Key.run(cid, xssh.KeyExchangeMLKEM768X25519, command, deadline, func(c net.Conn) net.Conn { return c })
 	}
 	if why != nil {
 		return 0, Miss("sshd accepted and no login came: %v", why)
