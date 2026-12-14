@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/spin-stack/machine/internal/lab"
+	"github.com/spin-stack/machine/internal/scan"
 )
 
 // withdrawnTitle ends a withdrawn release's title on GitHub.
@@ -285,13 +286,12 @@ func regressionBody(c *cobra.Command, repo string, r lab.Record, worse []string,
 // there, open or closed: an issue a verb opens is looked for by its title before it is opened
 // again. It answers the issue's URL, and says it.
 func openIssue(c *cobra.Command, title string, body func() (string, error)) (string, error) {
-	raw, err := gh(c.Context(), "issue", "list", "-R", github().Repo, "--state", "all", "--limit", "200", "--json", "title,url")
+	issues, err := scan.Issues[struct{ Title, URL string }](func(args ...string) ([]byte, error) {
+		out, err := gh(c.Context(), append(args, "-R", github().Repo)...)
+		return []byte(out), err
+	}, "title,url")
 	if err != nil {
 		return "", fmt.Errorf("looking for %q among the issues: %w", title, err)
-	}
-	var issues []struct{ Title, URL string }
-	if err := json.Unmarshal([]byte(raw), &issues); err != nil {
-		return "", fmt.Errorf("reading the issues: %w", err)
 	}
 	url := ""
 	if i := slices.IndexFunc(issues, func(i struct{ Title, URL string }) bool { return i.Title == title }); i >= 0 {

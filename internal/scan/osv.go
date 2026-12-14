@@ -4,7 +4,6 @@ package scan
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -36,15 +35,9 @@ func SyncIssues(release, findings string, gh func(args ...string) ([]byte, error
 	if err != nil {
 		return err
 	}
-	// Every issue and not a search: the search index lags the issues by minutes, and an issue
-	// it has not seen yet is one opened again.
-	out, err := gh("issue", "list", "--state", "all", "--limit", "1000", "--json", "number,title,state,body")
+	issues, err := Issues[issue](gh, "number,title,state,body")
 	if err != nil {
-		return fmt.Errorf("listing issues: %w", err)
-	}
-	var issues []issue
-	if err := json.Unmarshal(out, &issues); err != nil {
-		return fmt.Errorf("listing issues: %w", err)
+		return err
 	}
 	for _, a := range plan(release, found, issues) {
 		fmt.Fprintln(stdout, a.describe())

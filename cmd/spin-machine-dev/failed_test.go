@@ -45,3 +45,28 @@ esac`})
 		t.Error("no check named: exit 0")
 	}
 }
+
+// An issue is looked for among every issue the repository has, as GitHub lists them newest first
+// and as many as --limit asks for: one older than the newest few hundred is found, and not opened
+// again (#1057).
+func TestAnIssueIsFoundAmongEveryIssue(t *testing.T) {
+	checkout(t)
+	// 300 issues, the one of this title the oldest.
+	calls := fakes(t, map[string]string{"gh": `limit=0; prev=
+for a; do [ "$prev" = --limit ] && limit=$a; prev=$a; done
+case "$1 $2" in
+"issue list")
+	n=0; printf '['
+	while [ $n -lt "$limit" ] && [ $n -lt 300 ]; do
+		n=$((n+1)); [ $n -gt 1 ] && printf ,
+		if [ $n -eq 300 ]; then printf '{"title":"CodeQL failed on main 2026-11-24","url":"https://x/issues/1"}'
+		else printf '{"title":"other %d","url":"https://x/issues/%d"}' $n $((n+1000)); fi
+	done
+	printf ']\n';;
+"issue create") echo https://x/issues/9;;
+esac`})
+	if _, stderr, status := verb(t, "failed", "CodeQL", "--run", "https://x/runs/6", "--day", "2026-11-24"); status != 0 ||
+		strings.Contains(read(t, calls), "issue create") || !strings.Contains(stderr, "https://x/issues/1") {
+		t.Errorf("an issue older than the newest 200 was opened again: exit %d, %q, gh ran %q", status, stderr, read(t, calls))
+	}
+}
