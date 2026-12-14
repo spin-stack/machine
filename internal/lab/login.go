@@ -236,13 +236,6 @@ func (k *Key) Login(cid uint32, kex string) (time.Duration, error) {
 	return d, err
 }
 
-// LoginOn is Login over conn, a connection to cid's port 22 already made, which it closes.
-// mutate-lane: TestEveryProbeMeasuresATree
-func (k *Key) LoginOn(conn net.Conn, cid uint32, kex string) error {
-	_, err := k.session(conn, cid, kex, "true")
-	return err
-}
-
 // Run runs command as k.User over SSH on cid's port 22 and returns how long it took from the
 // connect and what it wrote.
 // mutate-lane: TestEveryProbeMeasuresATree
@@ -323,6 +316,44 @@ func (k *Key) LoggedIn(mc *Machine, cid uint32, t0 time.Time) (time.Duration, er
 		time.Sleep(2 * time.Millisecond)
 	}
 	return 0, Miss("never logged into on vsock: %v", last)
+}
+
+// firstLogin waits until deadline for cid's sshd to accept on vsock, and runs command over the
+// connection it accepted, then over new ones while that fails, as a login spin starts is. It
+// answers when sshd accepted, from t0. The first login runs over the connection accepted: a login
+// on a new one, after the accepted one closed, had sshd start a session for that one on the
+// guest's one vCPU beside the login timed, which spin, opening the user's connection once, never
+// makes it do (#450).
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time, command string) (time.Duration, error) {
+	var accepts time.Duration
+	var first net.Conn
+	for first == nil && time.Now().Before(deadline) {
+		c, err := DialVsock(cid)
+		if err == nil {
+			accepts, first = time.Since(t0), c
+			break
+		}
+		if err := mc.Exited(); err != nil {
+			return 0, err
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if first == nil {
+		return 0, Miss("sshd never accepted on vsock; spin-machine: %s", strings.TrimSpace(mc.Stderr.String()))
+	}
+	_, why := m.Key.session(first, cid, xssh.KeyExchangeMLKEM768X25519, command)
+	if why != nil {
+		m.Logf("the login on the connection accepted failed, logging in again: %v", why)
+	}
+	for why != nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		_, _, why = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, command)
+	}
+	if why != nil {
+		return 0, Miss("sshd accepted and no login came: %v", why)
+	}
+	return accepts, nil
 }
 
 // vsockConn is a connected vsock socket as the net.Conn x/crypto/ssh takes: net.FileConn knows no
