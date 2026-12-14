@@ -398,9 +398,19 @@ func TestDialWaitsOnlyForASocketThatMayStillCome(t *testing.T) {
 		t.Errorf("the monitor was asked %v (%v), want qmp_capabilities alone", s.asked, s.err)
 	}
 
-	start := time.Now()
-	if _, err := dial(filepath.Join(dir, "never"), 50*time.Millisecond); err == nil || time.Since(start) > 2*time.Second {
-		t.Errorf("a socket nobody makes: %v after %v, want an error once the wait is over", err, time.Since(start))
+	// On its own goroutine: a dial that waits past its wait fails the test, not hangs it.
+	never := make(chan error, 1)
+	go func() {
+		_, err := dial(filepath.Join(dir, "never"), 50*time.Millisecond)
+		never <- err
+	}()
+	select {
+	case err := <-never:
+		if err == nil {
+			t.Error("a socket nobody makes was dialled")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a socket nobody makes is still waited for 2 s on, want an error once the wait is over")
 	}
 }
 
