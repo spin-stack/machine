@@ -26,6 +26,7 @@ import (
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/elftest"
+	"github.com/spin-stack/machine/internal/patched"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -754,6 +755,52 @@ func TestAPackedReleaseIsWhatOpenReleaseReads(t *testing.T) {
 		"bios_sha256": filepath.Join(kvm.Firmware, machine.DefaultBIOS), "image_sha256": rootfs} {
 		if sum, _ := build.FileSHA256(f); m[k] != sum {
 			t.Errorf("machine.env %s=%q, not the sum of %s", k, m[k], f)
+		}
+	}
+}
+
+// Each part built with this repository's patches (patched.Parts) carries them in its source's
+// pedigree, so the SBOM does not say upstream's source is what was compiled: swtpm's among them,
+// which qemu/Dockerfile applies before it builds the swtpm the release ships (#1059). The
+// kernel's are the build's, from _output.
+func TestEachPatchedSourceCarriesItsPatches(t *testing.T) {
+	root, out := tree(t)
+	o := options(t, root, out)
+	if _, err := Pack(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	inner, err := sbom.Read(filepath.Join(out, "release", Name(o.Version), "usr/share/spin-stack/sbom/machine.cdx.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patches := map[string][]string{}
+	var walk func([]cdx.Component)
+	walk = func(cs []cdx.Component) {
+		for _, c := range cs {
+			if c.Pedigree != nil && c.Pedigree.Patches != nil {
+				for _, p := range *c.Pedigree.Patches {
+					patches[c.Name] = append(patches[c.Name], p.Diff.URL)
+				}
+			}
+			if c.Components != nil {
+				walk(*c.Components)
+			}
+		}
+	}
+	walk(*inner.Components)
+	for _, p := range patched.Parts {
+		dir := root
+		if p.Name == "kernel" {
+			dir = out
+		}
+		found, _ := filepath.Glob(filepath.Join(dir, p.Patches))
+		var want []string
+		for _, f := range found {
+			want = append(want, filepath.Base(f))
+		}
+		slices.Sort(want)
+		if got := patches[p.Pin]; !slices.Equal(got, want) {
+			t.Errorf("the SBOM's %s carries the patches %v, want %v", p.Pin, got, want)
 		}
 	}
 }
