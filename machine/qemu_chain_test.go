@@ -34,6 +34,7 @@ func TestAChainOverDescriptorsIsBoundToItsPlaceAndSealedUnderAnOverlay(t *testin
 	base := qcow2In(t, qemu, dir, "base.qcow2", "")
 	top := qcow2In(t, qemu, dir, "top.qcow2", base)
 	next := qcow2In(t, qemu, dir, "next.qcow2", top)
+	last := qcow2In(t, qemu, dir, "last.qcow2", next)
 
 	open := func(path string, flag int) *os.File {
 		t.Helper()
@@ -54,6 +55,7 @@ func TestAChainOverDescriptorsIsBoundToItsPlaceAndSealedUnderAnOverlay(t *testin
 		t.Fatalf("OpenDisk read %+v from qemu-img's headers, want %s over %s, locked", disk, top, base)
 	}
 	nextFile := open(next, os.O_RDWR)
+	lastFile := open(last, os.O_RDWR)
 	// The console, a FIFO as a runner keeps one: its reader first, or opening the writer blocks.
 	fifo := filepath.Join(t.TempDir(), "console")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -126,16 +128,40 @@ func TestAChainOverDescriptorsIsBoundToItsPlaceAndSealedUnderAnOverlay(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []qmp.BlockNode{
-		qmp.FileNode{NodeName: "next-file", Filename: set.Path(), AIO: "io_uring", Locking: "on"},
-		qmp.Qcow2Node{NodeName: "next", File: qmp.NodeRef("next-file"), Backing: qmp.NoBacking},
-	} {
-		if _, err := qmp.Do(ctx, m.c, qmp.BlockdevAdd, n); err != nil {
-			t.Fatal(err)
-		}
+	// The overlay's file is given in place, and its set holds a read-only copy to be sealed with,
+	// as spin's storage gives them.
+	if err := m.addReadOnlyCopy(ctx, set.Set, nextFile, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qmp.Do(ctx, m.c, qmp.BlockdevAdd, qmp.BlockNode(qmp.Qcow2Node{
+		NodeName: "next", File: qmp.Inline(qmp.FileNode{NodeName: "next-file", Filename: set.Path(), AIO: "io_uring", Locking: "on"}), Backing: qmp.NoBacking,
+	})); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := qmp.Do(ctx, m.c, qmp.BlockdevSnapshot, qmp.BlockdevSnapshotArgs{Node: qcow2NodeOf(ctx, t, m, top), Overlay: "next"}); err != nil {
 		t.Fatalf("sealing the top under an overlay: %v", err)
+	}
+	// Sealed in turn, the overlay is read-only down to its file. A file node given in place and
+	// told read-write would keep that mode through the seal, and the chain's next reopen ask its
+	// set for a read-write descriptor, which spin's storage drops once a layer is sealed.
+	lastSet, err := qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: lastFile, Opaque: last})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qmp.Do(ctx, m.c, qmp.BlockdevAdd, qmp.BlockNode(qmp.Qcow2Node{
+		NodeName: "last", File: qmp.Inline(qmp.FileNode{NodeName: "last-file", Filename: lastSet.Path(), AIO: "io_uring", Locking: "on"}), Backing: qmp.NoBacking,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qmp.Do(ctx, m.c, qmp.BlockdevSnapshot, qmp.BlockdevSnapshotArgs{Node: "next", Overlay: "last"}); err != nil {
+		t.Fatalf("sealing the overlay under another: %v", err)
+	}
+	nodes, err := qmp.Do(ctx, m.c, qmp.QueryNamedBlockNodes, qmp.QueryNamedBlockNodesArgs{Flat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(nodes, func(n qmp.BlockNodeInfo) bool { return n.NodeName == "next-file" }); i < 0 || !nodes[i].ReadOnly {
+		t.Errorf("the sealed overlay's file is not read-only: %+v", nodes)
 	}
 
 	blocks, err := qmp.Do(ctx, m.c, qmp.QueryBlock, qmp.None{})
@@ -158,7 +184,7 @@ func TestAChainOverDescriptorsIsBoundToItsPlaceAndSealedUnderAnOverlay(t *testin
 	b, _ := json.Marshal(opaque)
 	// Each image's set says its path, as spin's storage finds an open image by it, and the
 	// writable top's holds a read-only copy too (spin-machine#297): two descriptors for top.
-	for want, n := range map[string]int{top: 2, base: 1, next: 1, fifo: 1} {
+	for want, n := range map[string]int{top: 2, base: 1, next: 2, last: 1, fifo: 1} {
 		if got := countOf(opaque, want); got != n {
 			t.Errorf("%d descriptors say they are %q, want %d: %s", got, want, n, b)
 		}
