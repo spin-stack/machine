@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // settledAt is a now past every file a test writes, so its change time is not too new to keep.
@@ -300,18 +302,58 @@ func TestADigestOfAFileOpenForWritingIsNeverKept(t *testing.T) {
 	}
 }
 
-// A file on a loop device, or on a device that stands on one, is on an image its owner can rewrite
-// under the mount; the sysfs says which.
-func TestAFileOnALoopDeviceIsOnAnImage(t *testing.T) {
+// A digest is kept only of a file on tmpfs or on hardware: a disk, a partition of one, or a device
+// mapped onto them. A loop device, a partition of one, a device mapped onto one, and a filesystem
+// with no block device of its own are written to beneath the filesystem.
+func TestOnlyAFileOnHardwareIsOnAFilesystemOnlyTheKernelWrites(t *testing.T) {
 	sys := t.TempDir()
-	for _, dir := range []string{"dev/block/7:0/loop", "dev/block/253:0/slaves/loop0/loop", "dev/block/253:1/slaves/nvme0n1p2", "dev/block/259:2"} {
-		if err := os.MkdirAll(filepath.Join(sys, dir), 0o755); err != nil {
+	devices := filepath.Join(sys, "devices")
+	for _, dir := range []string{
+		"pci/nvme0n1/device", "pci/nvme0n1/nvme0n1p2/partition",
+		"virtual/loop0", "virtual/loop0/loop0p1/partition",
+		"virtual/dm-0/slaves", "virtual/dm-1/slaves", "virtual/dm-2/slaves",
+	} {
+		if err := os.MkdirAll(filepath.Join(devices, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for dev, want := range map[[2]uint32]bool{{7, 0}: true, {253, 0}: true, {253, 1}: false, {259, 2}: false, {0, 40}: false} {
-		if got := onLoop(sys, dev[0], dev[1]); got != want {
-			t.Errorf("%d:%d stands on a loop: %t, want %t", dev[0], dev[1], got, want)
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(filepath.Join(devices, "pci/nvme0n1/nvme0n1p2"), filepath.Join(devices, "virtual/dm-0/slaves/nvme0n1p2"))
+	link(filepath.Join(devices, "virtual/loop0"), filepath.Join(devices, "virtual/dm-1/slaves/loop0"))
+	link(filepath.Join(devices, "pci/nvme0n1/nvme0n1p2"), filepath.Join(devices, "virtual/dm-2/slaves/nvme0n1p2"))
+	link(filepath.Join(devices, "virtual/loop0"), filepath.Join(devices, "virtual/dm-2/slaves/loop0"))
+	for dev, at := range map[string]string{
+		"259:0": "pci/nvme0n1", "259:2": "pci/nvme0n1/nvme0n1p2", "7:0": "virtual/loop0",
+		"259:9": "virtual/loop0/loop0p1", "253:0": "virtual/dm-0", "253:1": "virtual/dm-1", "253:2": "virtual/dm-2",
+	} {
+		link(filepath.Join(devices, at), filepath.Join(sys, "dev/block", dev))
+	}
+	disk := unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC}
+	for name, tc := range map[string]struct {
+		fs   unix.Statfs_t
+		dev  uint64
+		want bool
+	}{
+		"a disk":                       {disk, unix.Mkdev(259, 0), true},
+		"a partition of one":           {disk, unix.Mkdev(259, 2), true},
+		"a device mapped onto one":     {disk, unix.Mkdev(253, 0), true},
+		"tmpfs":                        {unix.Statfs_t{Type: unix.TMPFS_MAGIC}, unix.Mkdev(0, 40), true},
+		"a loop device":                {disk, unix.Mkdev(7, 0), false},
+		"a partition of a loop device": {disk, unix.Mkdev(259, 9), false},
+		"a device mapped onto a loop":  {disk, unix.Mkdev(253, 1), false},
+		"a device mapped onto both":    {disk, unix.Mkdev(253, 2), false},
+		"no block device of its own":   {unix.Statfs_t{Type: unix.OVERLAYFS_SUPER_MAGIC}, unix.Mkdev(0, 198), false},
+	} {
+		if got := onHardware(sys, tc.fs, tc.dev); got != tc.want {
+			t.Errorf("%s: on hardware %t, want %t", name, got, tc.want)
 		}
 	}
 }

@@ -118,12 +118,14 @@ func hashFile(f *os.File) ([sha256.Size]byte, error) {
 // no write was under way on as its identity was read: one no process held open for writing, or
 // mapped so, as a read lease on it says. A write the lease holds back starts after, and moves the
 // change time past the identity. A caller that may not take one - the file is another user's -
-// keeps a digest only of a file on a mount that is read-only. Neither says anything of the image
-// under a loop device, which its owner can rewrite under the mount, so nothing on one is kept
-// (onLoop).
+// keeps nothing.
 //
-// The rule holds where the change time does: not over NFS's attribute cache, on a FUSE filesystem
-// that reports another, or on msdos, whose clock ticks every two seconds.
+// Nor does the change time see a write beneath the filesystem: to the image under a loop device,
+// the directory under an overlay, a network's or a daemon's file. So a digest is kept only of a file
+// whose filesystem the kernel alone writes to (onHardware): tmpfs, or a filesystem on a disk, a
+// partition of one, or a device mapped onto such.
+//
+// It holds where the change time does: not on msdos, whose clock ticks every two seconds.
 type FileDigest struct {
 	SHA256  [sha256.Size]byte
 	file    measuredFile
@@ -162,23 +164,34 @@ func identify(dir int, path string, flags int) (measuredFile, error) {
 	return f, nil
 }
 
-// onLoop is whether the block device major:minor is, or stands on, a loop device, as the sysfs at
-// sys says.
-func onLoop(sys string, major, minor uint32) bool {
-	return standsOnLoop(filepath.Join(sys, "dev/block", fmt.Sprintf("%d:%d", major, minor)))
-}
-
-func standsOnLoop(dev string) bool {
-	if _, err := os.Stat(filepath.Join(dev, "loop")); err == nil {
+// onHardware is whether a file of the filesystem fs, on the device dev, is written only by the
+// kernel, as the sysfs at sys says: tmpfs, or a block device each leaf of which is hardware - a
+// disk, or a partition of one, alone or under a device mapper. A loop device, nbd, ublk, zram, and
+// every filesystem with no block device of its own (an overlay, btrfs, NFS, FUSE) is not.
+func onHardware(sys string, fs unix.Statfs_t, dev uint64) bool {
+	if fs.Type == unix.TMPFS_MAGIC {
 		return true
 	}
-	under, _ := os.ReadDir(filepath.Join(dev, "slaves")) // a device on none has no such directory
+	block, err := filepath.EvalSymlinks(filepath.Join(sys, "dev/block", fmt.Sprintf("%d:%d", unix.Major(dev), unix.Minor(dev))))
+	return err == nil && hardware(block)
+}
+
+func hardware(block string) bool {
+	if _, err := os.Stat(filepath.Join(block, "partition")); err == nil {
+		return hardware(filepath.Dir(block))
+	}
+	under, _ := os.ReadDir(filepath.Join(block, "slaves")) // a device on none has no such directory
+	if len(under) == 0 {
+		_, err := os.Lstat(filepath.Join(block, "device"))
+		return err == nil
+	}
 	for _, u := range under {
-		if standsOnLoop(filepath.Join(dev, "slaves", u.Name())) {
-			return true
+		leaf, err := filepath.EvalSymlinks(filepath.Join(block, "slaves", u.Name()))
+		if err != nil || !hardware(leaf) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // DigestFile is the digest of the file at path, hashed at now, which the caller reads before the
@@ -217,9 +230,8 @@ func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
 	if err != nil {
 		return FileDigest{}, err
 	}
-	unwritten := leased || fs.Flags&unix.ST_RDONLY != 0
 	return FileDigest{SHA256: sum, file: id,
-		settled: unwritten && !onLoop("/sys", unix.Major(id.dev), unix.Minor(id.dev)) && settled(id, now)}, nil
+		settled: leased && onHardware("/sys", fs, id.dev) && settled(id, now)}, nil
 }
 
 // settled is whether a digest of the file id, hashed at now, is worth keeping, as far as its
