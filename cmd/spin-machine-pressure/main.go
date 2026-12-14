@@ -7,8 +7,9 @@
 // at the lowest priority the guest has (image/.../spin-machine-pressure.service).
 //
 // It wakes only when the kernel says something happened: no timer, no wake in an idle guest. While
-// the host is not listening, or after a checkpoint's restore has reset the connection, it dials
-// again with a backoff, and the hello it sends then carries the OOM kills it could not report.
+// the host is not listening or ends each connection at once, or after a checkpoint's restore has
+// reset the connection, it dials again with a backoff, and the hello it sends then carries the OOM
+// kills it could not report.
 package main
 
 import (
@@ -129,6 +130,8 @@ type sender struct {
 	fd     int
 	next   time.Time
 	redial time.Duration
+	// dialled is when the connection was made.
+	dialled time.Time
 	// connect dials the host: hostVsock.
 	connect func() (int, error)
 }
@@ -154,12 +157,17 @@ func hostVsock() (int, error) {
 func (s *sender) dial(kills uint64) {
 	fd, err := s.connect()
 	if err != nil {
-		s.redial = min(max(2*s.redial, firstRedial), lastRedial)
-		s.next = time.Now().Add(s.redial)
+		s.later()
 		return
 	}
-	s.fd, s.redial = fd, 0
+	s.fd, s.dialled = fd, time.Now()
 	s.send(pressure.Hello{OOMKills: kills})
+}
+
+// later sets the next dial, each wait twice the one before, from firstRedial up to lastRedial.
+func (s *sender) later() {
+	s.redial = min(max(2*s.redial, firstRedial), lastRedial)
+	s.next = time.Now().Add(s.redial)
 }
 
 // send writes l to the host, and drops the connection when the host does not take it.
@@ -175,11 +183,17 @@ func (s *sender) send(l pressure.Line) {
 	}
 }
 
+// drop ends the connection. One the host held for lastRedial was a host that listens, and the
+// next dial is firstRedial away, as after a restore's reset. One it ended sooner backs off as a
+// host not there does: a host that watches no machine under this guest's CID takes each
+// connection and ends it at once, and dialled each second it would wake the guest each second.
 func (s *sender) drop() {
 	_ = unix.Close(s.fd)
 	s.fd = -1
-	s.redial = firstRedial
-	s.next = time.Now().Add(firstRedial)
+	if time.Since(s.dialled) >= lastRedial {
+		s.redial = 0 // mutate-exempt: any wait under half of firstRedial doubles to firstRedial in later
+	}
+	s.later()
 }
 
 // memoryEvents opens memory.events of every cgroup at the top of the hierarchy under root. Every

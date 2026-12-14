@@ -75,7 +75,7 @@ func TestAHostThatAnswersIsSentTheHello(t *testing.T) {
 	defer func() { _ = host.Close() }()
 	b := make([]byte, 64)
 	n, _ := host.Read(b)
-	if string(b[:n]) != "spin-machine-pressure 1 oom=3\n" || s.fd < 0 || s.redial != 0 {
+	if string(b[:n]) != "spin-machine-pressure 1 oom=3\n" || s.fd < 0 {
 		t.Errorf("the host read %q, the sender is %+v", b[:n], s)
 	}
 	s.send(pressure.Stall{Resource: pressure.IO})
@@ -246,4 +246,34 @@ func TestTheSenderReportsTheHostsOwnPressure(t *testing.T) {
 	hog.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd())}
 	_ = hog.Run()
 	t.Log(next("oom "))
+}
+
+// A host that takes each connection and ends it at once, as one that watches no machine under the
+// guest's CID does, is dialled again later and later too: such a host listens for nobody.
+func TestAHostThatEndsEachConnectionAtOnceIsDialledLessOften(t *testing.T) {
+	var hosts []*os.File
+	s := sender{fd: -1, connect: func() (int, error) {
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		hosts = append(hosts, os.NewFile(uintptr(fds[1]), "host"))
+		return fds[0], err
+	}}
+	defer func() {
+		for _, h := range hosts {
+			_ = h.Close()
+		}
+	}()
+	var waits []time.Duration
+	for range 7 {
+		s.dial(0)
+		_ = hosts[len(hosts)-1].Close()
+		before := time.Now()
+		s.drop() // as run does once the connection reads as ended
+		waits = append(waits, s.next.Sub(before).Round(time.Second))
+	}
+	want := []time.Duration{1, 2, 4, 8, 16, 30, 30}
+	for i := range want {
+		if waits[i] != want[i]*time.Second {
+			t.Fatalf("the waits between dials are %v", waits)
+		}
+	}
 }

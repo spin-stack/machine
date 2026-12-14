@@ -121,15 +121,16 @@ var ErrGuestTooFast = fmt.Errorf("the guest sent more than %d pressure lines at 
 // in count (one connection per CID), and in rate, by these. The sender writes a Stall at most once
 // a trigger's window, 1 s, for each of cpu, memory and io; an OOM line each time memory.events of a
 // top-level cgroup notifies a changed oom_kill, at most every 10 ms a cgroup and only in an OOM
-// storm; and a hello on each connection. It dials again 1 s after a connection ends and backs off
-// to 30 s while nobody listens (cmd/spin-machine-pressure). So:
+// storm; and a hello on each connection. It dials again 1 s after a connection the host held ends,
+// and backs off to 30 s while nobody listens or each connection ends at once
+// (cmd/spin-machine-pressure). So:
 //
 //   - lineBurst and lineRate pace a watch's lines, ~5 times the 3 Stalls a second a guest sends
 //     outside an OOM storm. A guest over them is cut off: its next hello carries the kills it could
 //     not send, and its next Stall the stall, since both are totals, so a legitimate guest caught
 //     by an OOM storm loses a second, not a count.
-//   - acceptBurst and acceptRate pace a watch's connections, at the rate the sender dials when each
-//     connection ends at once. A connection over them is closed and the one held stays.
+//   - acceptBurst and acceptRate pace a watch's connections, at the most the sender dials, once a
+//     second. A connection over them is closed and the one held stays.
 const (
 	lineBurst   = 64
 	lineRate    = 16
