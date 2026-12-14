@@ -769,7 +769,7 @@ func TestAMigrationThatCompletesAsItsContextEndsLetsGoOfTheState(t *testing.T) {
 // A state's set that QEMU makes after the add-fd that handed it the file gave up, its answer
 // dropped, is still let go: nobody else would ever remove it (#1068).
 func TestAStateHandedOverAfterItsCallGaveUpIsLetGo(t *testing.T) {
-	var sets fdsets
+	sets := fdsets{held: map[int]string{0: "/var/lib/disk"}} // a disk's, which stays
 	c, cancel := context.WithCancel(ctx(t))
 	added := make(chan struct{})
 	f := &fakeQEMU{answer: func(cl call) string {
@@ -790,6 +790,44 @@ func TestAStateHandedOverAfterItsCallGaveUpIsLetGo(t *testing.T) {
 		t.Errorf("migrate = %v, want the caller's context's end", err)
 	}
 	<-added
+	if left := sets.left(); !maps.Equal(left, map[int]string{0: "/var/lib/disk"}) {
+		t.Errorf("QEMU holds sets %v, want only the disk's", left)
+	}
+}
+
+// An add-fd QEMU refused made no set, and nothing is asked to find one.
+func TestAStateQEMURefusedIsNotLookedFor(t *testing.T) {
+	f := &fakeQEMU{answer: func(c call) string {
+		if c.Command == "add-fd" {
+			return refused("no")
+		}
+		return ok
+	}}
+	err := f.attach(t).migrate(ctx(t), migrateOut, image(t, "raw").File, os.O_WRONLY, func() error { return nil }, nil)
+	if err == nil || !strings.Contains(err.Error(), "add-fd: GenericError: no") {
+		t.Errorf("migrate = %v, want QEMU's refusal", err)
+	}
+	if cmds := f.commands(); !slices.Equal(cmds, []string{"add-fd"}) {
+		t.Errorf("commands %v, want the add-fd alone", cmds)
+	}
+}
+
+// A completed migration's set is let go on the caller's own deadline when that is later than
+// answerWait: a checkpoint with time left is not failed by a QEMU slow to answer the remove-fd.
+func TestAMigrationsSetIsLetGoOnTheCallersDeadlineWhenLater(t *testing.T) {
+	var sets fdsets
+	f := &fakeQEMU{answer: func(c call) string {
+		if c.Command == "remove-fd" {
+			time.Sleep(answerWait + answerWait/5)
+		}
+		if r, ok := sets.answer(c); ok {
+			return r
+		}
+		return ok
+	}}
+	if err := f.attach(t).migrate(ctx(t), migrateOut, image(t, "raw").File, os.O_WRONLY, func() error { return nil }, nil); err != nil {
+		t.Errorf("migrate = %v, want nil", err)
+	}
 	if left := sets.left(); len(left) != 0 {
 		t.Errorf("QEMU still holds sets %v", left)
 	}
@@ -823,6 +861,54 @@ func TestAFastResumeOutOfTimeGivesTheUserfaultfdDeviceBack(t *testing.T) {
 	}
 	if left := sets.left(); !maps.Equal(left, bound) {
 		t.Errorf("QEMU holds sets %v after the resume, want only the disks' %v", left, bound)
+	}
+}
+
+// A fast resume whose context ends once the load has reached postcopy-active, or while QEMU
+// answers the add-fd that lends it the userfaultfd device, still takes the device back (#1068).
+func TestAFastResumeEndedAroundTheLendGivesTheDeviceBack(t *testing.T) {
+	from := fakeTarget(t)
+	for _, tc := range []struct {
+		name     string
+		cancelAt func(call) bool
+		statuses []string
+	}{
+		{"at postcopy-active", func(c call) bool { return c.Command == "remove-fd" && c.Args["fdset-id"] != float64(userfaultfdSet) },
+			[]string{"setup", "postcopy-active"}},
+		{"in the lend's add-fd", func(c call) bool { return c.Command == "add-fd" && c.Args["fdset-id"] == float64(userfaultfdSet) }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loadingFast(t, true)
+			var sets fdsets
+			var bound map[int]string
+			c, cancel := context.WithCancel(ctx(t))
+			answered := make(chan struct{})
+			f := &fakeQEMU{}
+			f.answer = migrations(func(cl call) string {
+				if cl.Command == "blockdev-set-active" {
+					bound = sets.left()
+				}
+				r, isSet := sets.answer(cl)
+				if tc.cancelAt(cl) {
+					cancel()
+					time.Sleep(answerWait / 10) // answered past the call's end
+					close(answered)
+				}
+				if isSet {
+					return r
+				}
+				return machineAnswers("inmigrate", "root")(cl)
+			}, tc.statuses...)
+			err := f.attach(t).Resume(c, image(t, "raw").File, Saved{Format: FormatMappedRAM, From: from}, from, LoadOptions{},
+				Disk{Serial: "root", Images: []Image{image(t, "qcow2")}})
+			if err == nil {
+				t.Fatal("Resume = <nil>, want its context's end")
+			}
+			<-answered
+			if left := sets.left(); !maps.Equal(left, bound) {
+				t.Errorf("QEMU holds sets %v after the resume, want only the disks' %v", left, bound)
+			}
+		})
 	}
 }
 
