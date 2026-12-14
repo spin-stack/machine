@@ -484,7 +484,7 @@ func TestUsageRefusesTheCallersCgroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Usage(ctx(t)); err == nil || !strings.Contains(err.Error(), "QEMU is in its caller's cgroup") {
+	if _, err := p.Usage(); err == nil || !strings.Contains(err.Error(), "QEMU is in its caller's cgroup") {
 		t.Errorf("Usage of a QEMU in its caller's cgroup: %v", err)
 	}
 }

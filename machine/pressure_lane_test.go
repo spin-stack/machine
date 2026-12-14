@@ -4,7 +4,6 @@ package machine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -113,11 +112,6 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 		Disk{Serial: "lim", Images: []Image{{File: lim, Format: "raw"}}}); err != nil {
 		t.Fatal(err)
 	}
-	// Usage reads the balloon's report once GuestMemory has turned the reports on.
-	if _, err := p.GuestMemory(ctx); err != nil && !errors.Is(err, ErrNoGuestStats) {
-		t.Fatal(err)
-	}
-
 	var before, after Usage
 	var hogs []*exec.Cmd
 	set := func(file, value string) {
@@ -158,7 +152,7 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 		if !changed {
 			continue
 		}
-		u, err := p.Usage(ctx)
+		u, err := p.Usage()
 		if err != nil {
 			t.Errorf("Usage at %s: %v", now, err)
 		}
@@ -261,12 +255,6 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 	}
 	if after.CPU.Used <= before.CPU.Used {
 		t.Errorf("QEMU's CPU did not move: %v then %v", before.CPU.Used, after.CPU.Used)
-	}
-	if len(after.Disks) == 0 || len(before.Disks) == 0 || after.Disks[0].Read <= before.Disks[0].Read {
-		t.Errorf("the disk's reads did not move: %+v then %+v", before.Disks, after.Disks)
-	}
-	if after.Guest == nil || after.Guest.OOMKills == 0 {
-		t.Errorf("the balloon reported no OOM kill: %+v", after.Guest)
 	}
 }
 

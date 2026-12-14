@@ -137,10 +137,8 @@ const unreported = math.MaxUint64
 type balloonStats struct {
 	Updated int64 `json:"last-update"`
 	Stats   struct {
-		Total       uint64 `json:"stat-total-memory"`
-		Available   uint64 `json:"stat-available-memory"`
-		OOMKills    uint64 `json:"stat-oom-kills"`
-		AllocStalls uint64 `json:"stat-alloc-stalls"`
+		Total     uint64 `json:"stat-total-memory"`
+		Available uint64 `json:"stat-available-memory"`
 	} `json:"stats"`
 }
 

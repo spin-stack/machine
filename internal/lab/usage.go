@@ -19,8 +19,8 @@ import (
 	"github.com/spin-stack/machine/qmp"
 )
 
-// usage is what reading a running machine's counters costs it: machine.QEMU.DiskUsage, the QMP
-// half of Process.Usage and what the probe's watch asks each second while a disk is held (#402).
+// usage is what reading a running machine's counters costs it: machine.QEMU.DiskUsage, what
+// spin's probe asks of the root disk and what the probe's watch asks each second while a disk is held (#402).
 // QEMU runs the command on its main loop, which also runs the disks' I/O, so its time there is
 // time the guest's disks wait.
 //
