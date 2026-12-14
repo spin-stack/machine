@@ -1,0 +1,8 @@
+---
+date: "2026-12-14"
+order: 30
+area: kernel
+title: kernel 0035 keeps a tpmrm space's contexts loaded until another user needs the TPM
+runs: [49194782070, 49202526166, 49200118705, 49205629880, 49205638755, 49205656212, 49206139000]
+---
+*Why:* on the shirudo machine the TPM's work before the first login ran in kworkers' tpm_dev_async_work, 63-84 ms for 75 commands, and 33-39 ms of it was the resource manager's ContextLoads and ContextSaves around every command of one process: 71 and 77 a boot at 0.2 ms each (ledger with workqueue tracepoints and a kprobe on tpm_transmit, lab 49200118705, #983). *Measured* (bench, spin's shape, a TPM and shirudo, v20261214.01 with main's spin-machine and shirudo, main's kernel of parts run 49194782070 against parts run 49202526166, which adds 0035, 40 a side, interleaved, 2026-12-14): the first login −28.4 [−40.2, −19.4], p50/p95 917/950 to 889/909, sshd accepting −29.1 [−38.4, −21.1] (lab 49205629880); restored +0.2 [−2.1, +2.9] evicted, +0.6 [−4.3, +8.8] cached (lab 49205638755). The ledger counted 97 ContextLoads and 107 ContextSaves a boot to none, and the kworkers' CPU from PID 1 to the login 103-107 ms to 73-78 (lab 49205656212). `check:shirudo` passed (lab 49206139000). *Done:* kernel/patches carries 0035. kernel/Dockerfile checks that `tpm_transmit` calls `tpm2_evict_space`. An independent adversarial reviewer read the patch three times, and the bugs it found are fixed in it: a release that cannot reach the TPM flushes its contexts, a lost save is reported, a session is deduped by its index, and ops_sem is taken before tpm_mutex. *Status:* carried from the next release.
