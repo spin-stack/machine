@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -106,7 +107,15 @@ func TestADigestOfAFileTooNewIsNeverKept(t *testing.T) {
 	if _, err := d.MarshalText(); err == nil {
 		t.Fatal("a digest of a file too new to keep was written to be kept")
 	}
-	if d := digestOf(t, path, time.Now().Add(time.Second+time.Millisecond)); !d.Keep() {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	changed := time.Unix(0, st.Ctim.Nano())
+	if d := digestOf(t, path, changed.Add(time.Second)); d.Keep() {
+		t.Fatal("a file a second old is old enough to keep")
+	}
+	if d := digestOf(t, path, changed.Add(time.Second+time.Nanosecond)); !d.Keep() {
 		t.Fatal("a file over a second old is still too new to keep")
 	}
 }
@@ -128,12 +137,19 @@ func TestAKeptDigestReadsBackAsWritten(t *testing.T) {
 		t.Fatalf("%q reads back as %+v, want %+v", line, back, d)
 	}
 	fields := strings.Fields(string(line))
+	if err := new(FileDigest).UnmarshalText(append(line, '\n')); err != nil {
+		t.Fatalf("%q, as a file keeps it, is refused: %v", line, err)
+	}
 	for name, bad := range map[string]string{
 		"empty":                "",
 		"a field short":        strings.Join(fields[1:], " "),
-		"a short digest":       strings.Join(append(fields[:5:5], "ffff"), " "),
-		"a digest not hex":     strings.Join(append(fields[:5:5], strings.Repeat("zz", sha256.Size)), " "),
+		"a short digest":       strings.Join(append(fields[:3:3], "ffff"), " "),
+		"a digest not hex":     strings.Join(append(fields[:3:3], strings.Repeat("zz", sha256.Size)), " "),
 		"a field not a number": strings.Join(append([]string{"x"}, fields[1:]...), " "),
+		"something after it":   string(line) + " more",
+		"a second line":        string(line) + "\n" + string(line),
+		"a space too many":     strings.Replace(string(line), " ", "  ", 1),
+		"a sign":               "+" + string(line),
 	} {
 		if err := new(FileDigest).UnmarshalText([]byte(bad)); err == nil {
 			t.Errorf("%s: %q was read as a kept digest", name, bad)
@@ -188,5 +204,29 @@ func TestAProcessKeepsADigestWhileItIsTheFiles(t *testing.T) {
 	}
 	if _, err := k.SHA256(filepath.Join(t.TempDir(), "gone")); err == nil {
 		t.Fatal("a file that is not there has a digest")
+	}
+}
+
+// A digest taken through a link is of the file the link named, and is not the link's once it names
+// another, whichever way it is moved there.
+func TestADigestTakenThroughALinkIsOfTheFileItNamed(t *testing.T) {
+	a, b := measured(t, "kernel a"), measured(t, "kernel b")
+	link := filepath.Join(t.TempDir(), "current")
+	if err := os.Symlink(a, link); err != nil {
+		t.Fatal(err)
+	}
+	d := digestOf(t, link, settledAt)
+	if d.SHA256 != sha256.Sum256([]byte("kernel a")) || !d.Of(link) || !d.Of(a) {
+		t.Fatalf("the digest through the link is %x, the link's %t, the file's %t", d.SHA256, d.Of(link), d.Of(a))
+	}
+	next := link + ".next"
+	if err := os.Symlink(b, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, link); err != nil {
+		t.Fatal(err)
+	}
+	if d.Of(link) {
+		t.Fatal("the digest of the file a link named is the link's once it names another")
 	}
 }
