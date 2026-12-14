@@ -1571,32 +1571,39 @@ func TestADiskQEMURefusesLeavesNothingAdded(t *testing.T) {
 	}
 }
 
-// An undo whose node QEMU will not delete keeps the disk's sets: the node holds its image through
-// its own descriptor, and the set is what names that image to spin's storage.
+// An undo whose node QEMU will not delete, one of them, keeps the disk's sets: the node holds its
+// image through its own descriptor, and the set is what names that image to spin's storage. A set
+// QEMU will not let go of is the undo's error.
 func TestAnUndoThatCannotDeleteANodeKeepsItsSets(t *testing.T) {
-	set := 0
-	f := &fakeQEMU{}
-	f.answer = func(c call) string {
-		switch c.Command {
-		case "qom-list":
-			return ret(`[]`)
-		case "add-fd":
-			if c.Args["fdset-id"] == nil {
-				set++
+	for _, tc := range []struct {
+		name, refuse, node, want string
+		removed                  int
+	}{
+		{"a node", "blockdev-del", "d-ext-0-f", "deleting node d-ext-0-f", 0},
+		{"a set", "remove-fd", "", "letting go of descriptor set 1", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeQEMU{}
+			f.answer = func(c call) string {
+				switch {
+				case c.Command == "qom-list":
+					return ret(`[]`)
+				case c.Command == "add-fd":
+					return ret(`{"fdset-id": 1, "fd": 20}`)
+				case c.Command == "device_add":
+					return refused("no room")
+				case c.Command == tc.refuse && (tc.node == "" || c.Args["node-name"] == tc.node):
+					return refused("in use")
+				}
+				return ok
 			}
-			return ret(fmt.Sprintf(`{"fdset-id": %d, "fd": 20}`, set))
-		case "device_add":
-			return refused("no room")
-		case "blockdev-del":
-			return refused("Node d-ext-0 is in use")
-		}
-		return ok
-	}
-	err := f.attach(t).AttachDisk(ctx(t), Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}})
-	if err == nil || !strings.Contains(err.Error(), "in use") {
-		t.Errorf("AttachDisk = %v, want the refused delete", err)
-	}
-	if got := f.sent("remove-fd"); got != nil {
-		t.Errorf("removed %v while a node over them stayed", got)
+			err := f.attach(t).AttachDisk(ctx(t), Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("AttachDisk = %v, want %q", err, tc.want)
+			}
+			if got := len(f.sent("remove-fd")); got != tc.removed {
+				t.Errorf("asked to remove %d sets, want %d", got, tc.removed)
+			}
+		})
 	}
 }
