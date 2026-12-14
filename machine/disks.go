@@ -152,11 +152,12 @@ func (m *QEMU) bindAll(ctx context.Context, disks []Disk, hot []hotDisk) error {
 	return nil
 }
 
-// bind puts disk d under the place s. The place is a raw node over an empty placeholder, the
-// device's drive since exec; blockdev-reopen moves the raw node onto the disk's top image, and
-// the placeholder goes. It is the seam because a realized device's drive cannot change and a raw
-// node's file can, and raw passes every request through (measured on QEMU 11.1.3 and 11.2.0-rc0:
-// the guest sees the image's size and writes land in it).
+// bind puts disk d under the place s. The place is a throttle node with no limits over an empty
+// placeholder, the device's drive since exec (placeNode); blockdev-reopen moves it onto the disk's
+// top image, and the placeholder goes. It is the seam because a realized device's drive cannot
+// change and a node's file can, and the node passes every request through (measured on QEMU 11.1.3
+// and 11.2.0-rc0 with a raw node, the place before placeNode: the guest sees the image's size and
+// writes land in it).
 func (m *QEMU) bind(ctx context.Context, s slot, d Disk) error {
 	if d.Readonly != s.readonly {
 		// The device took its permissions when it was realized: QEMU refuses a writable

@@ -60,8 +60,8 @@ type IOUsage struct {
 
 // DiskUsage is one disk device's query-blockstats.
 type DiskUsage struct {
-	// Device is the device's id: slot<i> for Spec.Places[i], hd<i> for a disk attached at
-	// hotplug target i.
+	// Device is the device's id: disk<i> for Spec.Places[i] (slotDevice), hd<i> for a disk
+	// attached at hotplug target i.
 	Device                                string
 	Read, Written, Reads, Writes, Flushes int64
 }
