@@ -186,7 +186,7 @@ func TestAQEMUBumpSaysWhatNewerTypesChange(t *testing.T) {
 	if err != nil || !strings.Contains(got, `"x-new-feature", "off"`) || !strings.Contains(got, `"x-something", "false"`) {
 		t.Errorf("QEMUCompat = %q, %v", got, err)
 	}
-	if _, err := QEMUCompat(context.Background(), served(t, pins(t), tarball)); err == nil || !strings.Contains(err.Error(), "sha256") {
+	if _, err := QEMUCompat(context.Background(), served(t, pins(t), tarball)); err == nil || !strings.Contains(err.Error(), "is not what versions.yaml pins") {
 		t.Errorf("a source not the pin's: %v", err)
 	}
 	tarball, v = qemuSource(t, "GlobalProperty hw_compat_99_0[] = {};\n", "GlobalProperty pc_compat_99_0[] = {};\n")

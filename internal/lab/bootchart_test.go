@@ -114,7 +114,7 @@ func TestTheBootchartEditRefusesWhatItCannotBuild(t *testing.T) {
 	dir := t.TempDir()
 	log := fakeDocker(t, builds("the binary"))
 	if _, err := namedEdit("bootchart", checkoutPinning(t, "another source", sha("the source")), dir); err == nil ||
-		!strings.Contains(err.Error(), "versions.yaml pins "+sha("the source")) {
+		!strings.Contains(err.Error(), "is not what versions.yaml pins") {
 		t.Errorf("a source that is not the pin's: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bootchart", "source", bootchartCommit+".tar.gz")); err == nil {
