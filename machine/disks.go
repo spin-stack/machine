@@ -209,7 +209,8 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 	var nodes []string
 	// unsure is a blockdev-add of this one's that ended without QEMU's answer, the caller's ctx or
 	// the connection gone: QEMU may still have done it, a node this undo does not know of over a
-	// set. An add-fd leaves nothing unsure: its answer is waited for past the caller's end (heard).
+	// set. An add-fd leaves no node unsure: its answer is waited for past the caller's end (heard), and
+	// only one QEMU left unanswered past that bound, ErrNoAnswer, leaves a set nobody names.
 	unsure := false
 	letGo := func(ctx context.Context) error {
 		var errs []error

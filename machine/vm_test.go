@@ -2085,13 +2085,18 @@ func TestAnUndoAfterAnUnansweredAddKeepsItsSets(t *testing.T) {
 // image gave up is still let go when the attach is undone: no node was asked for over it, and
 // nobody else would ever remove it, the image held open in QEMU for good (#1068's leak, a disk's).
 func TestADiskHandedOverAfterItsCallGaveUpIsLetGo(t *testing.T) {
+	writable := func(t *testing.T) Disk { return Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}} }
 	for _, tc := range []struct {
 		name string
 		// copy is whether the add-fd given up is the read-only copy's, into the set named.
 		copy bool
+		disk func(*testing.T) Disk
 	}{
-		{"the image's set", false},
-		{"the top's read-only copy", true},
+		{"the image's set", false, writable},
+		{"the top's read-only copy", true, writable},
+		{"a read-only disk's set", false, func(t *testing.T) Disk {
+			return Disk{Serial: "ext", Readonly: true, Images: []Image{image(t, "raw")}}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sets fdsets
@@ -2113,7 +2118,7 @@ func TestADiskHandedOverAfterItsCallGaveUpIsLetGo(t *testing.T) {
 				}
 				return ok
 			}
-			err := f.attach(t).AttachDisk(c, Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}})
+			err := f.attach(t).AttachDisk(c, tc.disk(t))
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("AttachDisk = %v, want the caller's context's end", err)
 			}
@@ -2140,7 +2145,9 @@ func TestADisksAddFDIsWaitedForOnlyPastItsCallersEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			silent := make(chan struct{})
 			defer close(silent) // before the fake's cleanup, which waits for its answer
-			c, cancel := context.WithCancel(ctx(t))
+			// No deadline: a caller with one has answered wait for it too.
+			c, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			f := &fakeQEMU{}
 			f.answer = func(cl call) string {
 				switch cl.Command {
