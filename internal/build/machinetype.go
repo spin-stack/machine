@@ -19,8 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/spin-stack/go-tools/versions"
+	"github.com/spin-stack/go-tools/versions/upstream"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -162,8 +161,8 @@ func QEMUCompat(ctx context.Context, pins *versions.Versions) (string, error) {
 		return "", fmt.Errorf("making a place for QEMU's source: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	tarball := filepath.Join(dir, "qemu.tar.xz")
-	if err := FetchPinned(ctx, e.URL(), e.Pin, tarball); err != nil {
+	tarball, err := upstream.PinnedFile(ctx, e, dir)
+	if err != nil {
 		return "", err
 	}
 	prefix := "qemu-" + e.Version + "/"
@@ -184,53 +183,4 @@ func QEMUCompat(ctx context.Context, pins *versions.Versions) (string, error) {
 		return machine.Type + " is the newest type in this QEMU: nothing newer to differ from it", nil
 	}
 	return out, err
-}
-
-// FetchPinned downloads url to path unless a file is there, and refuses one whose sha256 is not pin
-// either way, removing it: a file kept from an earlier download is checked as a fresh one is.
-func FetchPinned(ctx context.Context, url, pin, path string) error {
-	if _, err := os.Stat(path); err != nil {
-		if err := download(ctx, url, path); err != nil {
-			return err
-		}
-	}
-	got, err := FileSHA256(path)
-	if err != nil {
-		return err
-	}
-	if got != pin {
-		_ = os.Remove(path)
-		return fmt.Errorf("%s from %s has sha256 %s, and versions.yaml pins %s", path, url, got, pin)
-	}
-	return nil
-}
-
-func download(ctx context.Context, url, path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("making %s: %w", filepath.Dir(path), err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return fmt.Errorf("downloading %s: %w", url, err)
-	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // a URL from versions.yaml, checked against its pin
-	if err != nil {
-		return fmt.Errorf("downloading %s: %w", url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("downloading %s: %s", url, resp.Status)
-	}
-	f, err := os.Create(path) //nolint:gosec // where the caller keeps it
-	if err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("downloading %s to %s: %w", url, path, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spin-stack/go-tools/versions"
+	"github.com/spin-stack/go-tools/versions/upstream"
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/cpio"
 	xssh "golang.org/x/crypto/ssh"
@@ -66,7 +67,7 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 		return Edit{}, err
 	}
 	source := filepath.Join(dir, bootchartName, "source")
-	if err := build.FetchPinned(context.Background(), e.URL(), e.Pin, filepath.Join(source, e.Version+".tar.gz")); err != nil {
+	if _, err := upstream.PinnedFile(context.Background(), e, source); err != nil {
 		return Edit{}, err
 	}
 	args, err := build.Args(pins, strings.Fields("ubuntu systemd-bootchart")...)

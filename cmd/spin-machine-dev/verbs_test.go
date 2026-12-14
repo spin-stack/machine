@@ -1393,7 +1393,7 @@ func TestAQEMUBumpSaysWhatNewerTypesChange(t *testing.T) {
 	put(t, filepath.Join(dir, "versions.yaml"), raw, 0o644)
 	fakes(t, map[string]string{"versions": ""})
 	// The pin is the real QEMU's, so this tarball does not have its sha256: refused.
-	if _, stderr, status := verb(t, "bump", "qemu"); status != 2 || !strings.Contains(stderr, "sha256") {
+	if _, stderr, status := verb(t, "bump", "qemu"); status != 2 || !strings.Contains(stderr, "is not what versions.yaml pins") {
 		t.Errorf("a source not the pin's: exit %d, %q", status, stderr)
 	}
 	sum, _ := build.FileSHA256(tarball)
