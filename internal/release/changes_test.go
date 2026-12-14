@@ -215,3 +215,42 @@ func TestVersionsAtATreeWithoutTheFile(t *testing.T) {
 		t.Error("versions at a ref git does not know: no error")
 	}
 }
+
+// The notes name a patch of every part built with this repository's patches (patched.Parts),
+// added, changed or removed: swtpm's, OpenSSH's and systemd's as much as QEMU's (#1059).
+func TestTheNotesSayEveryPartsPatches(t *testing.T) {
+	r := newRepo(t)
+	r.commit("the first release", map[string]*string{
+		"qemu/swtpm/openssl.patch":    s("Subject: [PATCH] swtpm: before\n\ndiff\n"),
+		"image/openssh/delay.patch":   s("Subject: [PATCH] sshd: delay failures\n\ndiff\n"),
+		"image/systemd/Dockerfile":    s("FROM ubuntu\n"),
+		"qemu/patches/0001-old.patch": s("Subject: [PATCH] vl: unchanged\n\ndiff\n"),
+	})
+	r.git("tag", "v1")
+	r.commit("swtpm: a patch changed", map[string]*string{"qemu/swtpm/openssl.patch": s("Subject: [PATCH] swtpm: after\n\ndiff\n")})
+	r.commit("image: OpenSSH's patch dropped", map[string]*string{"image/openssh/delay.patch": nil})
+	r.commit("image: systemd patched", map[string]*string{"image/systemd/0001-pid1.patch": s("Subject: [PATCH] pid1: faster\n\ndiff\n")})
+	r.commit("image: a systemd experiment", map[string]*string{"image/systemd/experiments/try.patch": s("Subject: [PATCH] pid1: an experiment\n\ndiff\n")})
+
+	notes, err := Changes(r.dir, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Index(notes, "### Patches to upstream source")
+	if head < 0 {
+		t.Fatalf("no patches in the notes:\n%s", notes)
+	}
+	for _, line := range []string{
+		"- changed `qemu/swtpm/openssl.patch`: swtpm: after",
+		"- removed `image/openssh/delay.patch`: sshd: delay failures",
+		"- added `image/systemd/0001-pid1.patch`: pid1: faster",
+	} {
+		if !strings.Contains(underHeading(notes[head:]), line) {
+			t.Errorf("%q is not under the patches:\n%s", line, notes)
+		}
+	}
+	// An experiment is applied by no build that ships.
+	if strings.Contains(notes, "try.patch") {
+		t.Errorf("the notes name a systemd experiment as a patch:\n%s", notes)
+	}
+}

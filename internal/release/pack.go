@@ -28,6 +28,7 @@ import (
 	"github.com/spin-stack/go-tools/versions"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/patched"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -268,26 +269,22 @@ func shipped(o Options, top, share string) ([]file, error) {
 	for _, f := range build.Firmware {
 		files = append(files, file{fromOut("qemu/" + f), at("qemu/" + f), "firmware " + f, 0o644})
 	}
-	// Every patch in each directory, never a list of them: mtrr.patch was added to the build and
-	// not to a list here, and v20261001.01 shipped a qboot.bin without the change it was built with.
-	// A changed GPL source is distributed with its changes. Each directory is the one its build
-	// applies, so one with no patch is a part built as upstream has it (systemd since 262, #791);
-	// a missing directory is a build or checkout that is not there.
-	for _, d := range []struct{ glob, prefix, what string }{
-		{filepath.Join(o.Root, "qemu/qboot/*.patch"), "qemu/qboot-", "qboot's patch"},
-		{filepath.Join(o.Root, "qemu/swtpm/*.patch"), "qemu/swtpm-", "swtpm's patch"},
-		{filepath.Join(o.Root, "qemu/patches/*.patch"), "qemu/patches/", "QEMU patch"},
-		{fromOut("kernel/patches/*.patch"), "kernel/patches/", "kernel patch"},
-		{filepath.Join(o.Root, "image/openssh/*.patch"), "openssh/", "OpenSSH patch"},
-		{filepath.Join(o.Root, "image/systemd/*.patch"), "systemd/", "systemd patch"},
-	} {
-		if _, err := os.Stat(filepath.Dir(d.glob)); err != nil {
-			return nil, fmt.Errorf("missing every %s: %w", d.what, err)
+	// Every patch of every part the machine patches (patched.Parts), never a list of patches:
+	// mtrr.patch was added to the build and not to a list here, and v20261001.01 shipped a qboot.bin
+	// without the change it was built with. A changed GPL source is distributed with its changes. A
+	// directory with no patch is a part built as upstream has it (systemd since 262, #791); a missing
+	// directory is a build or checkout that is not there.
+	for _, p := range patched.Parts {
+		at, ok := patchesShipped[p.Name]
+		if !ok {
+			return nil, fmt.Errorf("%s's patches have no place in the release: patchesShipped names none", p.Name)
 		}
-		found, _ := filepath.Glob(d.glob)
-		slices.Sort(found)
-		for _, p := range found {
-			files = append(files, file{p, at(d.prefix + filepath.Base(p)), d.what + " " + filepath.Base(p), 0o644})
+		found, err := patchesOf(o, p)
+		if err != nil {
+			return nil, fmt.Errorf("missing every %s: %w", at.what, err)
+		}
+		for _, f := range found {
+			files = append(files, file{f, filepath.Join(share, at.prefix+filepath.Base(f)), at.what + " " + filepath.Base(f), 0o644})
 		}
 	}
 	files = append(files,
@@ -307,6 +304,34 @@ func shipped(o Options, top, share string) ([]file, error) {
 		file{fromOut("licenses.txt"), at("licenses.txt"), "the image's licence texts", 0o644},
 	)
 	return files, nil
+}
+
+// patchesShipped is where in usr/share/spin-stack the release ships each patched part's patches,
+// and what an error calls one.
+var patchesShipped = map[string]struct{ prefix, what string }{
+	"qboot":   {"qemu/qboot-", "qboot's patch"},
+	"swtpm":   {"qemu/swtpm-", "swtpm's patch"},
+	"qemu":    {"qemu/patches/", "QEMU patch"},
+	"kernel":  {"kernel/patches/", "kernel patch"},
+	"openssh": {"openssh/", "OpenSSH patch"},
+	"systemd": {"systemd/", "systemd patch"},
+}
+
+// patchesOf are part p's patches, sorted, as the release ships them and the SBOM names them: the
+// checkout's, and the kernel's as its build left them in Out, which is what its Dockerfile applied.
+// A part's directory that is not there is an error.
+func patchesOf(o Options, p patched.Part) ([]string, error) {
+	dir := o.Root
+	if p.Name == "kernel" {
+		dir = o.Out
+	}
+	glob := filepath.Join(dir, p.Patches)
+	if _, err := os.Stat(filepath.Dir(glob)); err != nil {
+		return nil, err
+	}
+	found, _ := filepath.Glob(glob)
+	slices.Sort(found)
+	return found, nil
 }
 
 // ObjectsRecord is the release's record of what an installation may sign, under
@@ -583,34 +608,23 @@ func BOM(o Options, share string) (*cdx.BOM, error) {
 		return nil, err
 	}
 	parts = append(parts, sbom.New(subject("base-image", o.Version), image, nil, o.Epoch))
-	// QEMU, qboot, the kernel, systemd and OpenSSH are built with this repository's patches, when
-	// their directories hold any: each is in its component's pedigree, so the SBOM does not say
+	// Each part the machine patches (patched.Parts) is built with this repository's patches, when
+	// its directory holds any: they are in its source's pedigree, so the SBOM does not say
 	// upstream's source is what was compiled.
 	pins, err := sbom.Pins(o.Pins, strings.Fields("qemu qboot swtpm libtpms json-glib passt e2fsprogs kernel shirudo openssl curl tpm2-tss ubuntu systemd-source openssh-source task git-lfs buildkit")...)
 	if err != nil {
 		return nil, err
 	}
-	patches := map[string]string{
-		"qemu":           filepath.Join(o.Root, "qemu/patches"),
-		"qboot":          filepath.Join(o.Root, "qemu/qboot"),
-		"kernel":         filepath.Join(o.Out, "kernel/patches"),
-		"openssh-source": filepath.Join(o.Root, "image/openssh"),
-		"systemd-source": filepath.Join(o.Root, "image/systemd"),
-	}
-	for i, c := range pins {
-		dir, ok := patches[c.Name]
-		if !ok {
-			continue
+	for _, p := range patched.Parts {
+		i := slices.IndexFunc(pins, func(c cdx.Component) bool { return c.Name == p.Pin })
+		if i < 0 {
+			return nil, fmt.Errorf("%s is patched, and the SBOM names no source %s", p.Name, p.Pin)
 		}
-		if _, err := os.Stat(dir); err != nil {
-			return nil, fmt.Errorf("%s's patches: %w", c.Name, err)
+		found, err := patchesOf(o, p)
+		if err != nil {
+			return nil, fmt.Errorf("%s's patches: %w", p.Pin, err)
 		}
-		found, _ := filepath.Glob(filepath.Join(dir, "*.patch"))
-		if len(found) == 0 {
-			continue
-		}
-		slices.Sort(found)
-		if pins[i], err = sbom.Patched(c, found...); err != nil {
+		if pins[i], err = sbom.Patched(pins[i], found...); err != nil {
 			return nil, err
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/spin-stack/go-tools/versions"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/patched"
 )
 
 // Changes is what HEAD of the repository at repo changed against from, the release before it, in
@@ -43,9 +44,6 @@ var parts = []struct {
 	{"Base image", []string{"image/", "e2fsprogs/"}},
 	{"The machine's definition and the spin-machine CLI", []string{"machine/", "cmd/"}},
 }
-
-// patchDirs are where the patches applied to upstream source live; each ships in the release.
-var patchDirs = []string{"qemu/patches", "qemu/qboot", "kernel/patches"}
 
 func write(w io.Writer, repo, from, to string) error {
 	g := git{repo}
@@ -162,17 +160,20 @@ func writeKernelConfig(w io.Writer, g git, from, to string) error {
 	return nil
 }
 
-// writePatches lists the patches to upstream source added, removed or changed, by subject.
+// writePatches lists the patches to upstream source added, removed or changed, by subject: those
+// of every part the machine patches (patched.Parts), each of which ships in the release.
 func writePatches(w io.Writer, g git, from, to string) error {
 	var lines []string
-	for _, dir := range patchDirs {
-		changes, err := g.run("diff", "--name-status", from, to, "--", dir)
+	for _, p := range patched.Parts {
+		// A glob pathspec, whose * stays in the directory: image/systemd/experiments' patches
+		// are no part's, and every name listed is a patch.
+		changes, err := g.run("diff", "--name-status", from, to, "--", ":(glob)"+p.Patches)
 		if err != nil {
 			return err
 		}
 		for line := range strings.Lines(changes) {
 			status, file, ok := strings.Cut(strings.TrimSpace(line), "\t")
-			if !ok || !strings.HasSuffix(file, ".patch") {
+			if !ok {
 				continue
 			}
 			// A renamed patch reads "R100\told\tnew": the new name is the one that ships.
