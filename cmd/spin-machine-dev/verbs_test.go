@@ -1344,7 +1344,7 @@ esac`
 	}
 	sum, _ = build.FileSHA256(tarball)
 	fakes(t, map[string]string{"gh": strings.Replace(gh, "SUM", sum, 1), "go": "", "git": records})
-	if _, stderr, status := verb(t, "cves"); status != 2 || !strings.Contains(stderr, "is not a kernel version") {
+	if _, stderr, status := verb(t, "cves"); status != 2 || !strings.Contains(stderr, "names no kernel_version") {
 		t.Errorf("a release with no kernel version: exit %d, %q", status, stderr)
 	}
 	// A release from before kernel/Dockerfile wrote the sources list has none to judge by.

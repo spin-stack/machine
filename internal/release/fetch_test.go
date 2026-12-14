@@ -236,72 +236,46 @@ func TestAReleasesAssetsAreTheNamesItPublished(t *testing.T) {
 	}
 }
 
-// A release's kernel is its signed tarball's: the version its manifest names and the sources list
-// it carries, in a dir emptied first. A release from before either is refused by what it lacks.
-func TestAReleasesKernelIsItsSignedTarballs(t *testing.T) {
-	dir := t.TempDir()
-	put(t, filepath.Join(dir, "stale"), "x", 0o644)
-	github(t, published(t, map[string]string{
-		"usr/share/spin-stack/machine.env":    "kernel_version=7.3.3\n",
-		"usr/share/spin-stack/kernel/sources": "a.c\n",
-	}, ""), "", "")
-	version, sources, err := Kernel(context.Background(), pins(t), "v1", dir)
-	if err != nil || version != "7.3.3" || read(t, sources) != "a.c\n" {
-		t.Fatalf("Kernel = %q, %q, %v", version, sources, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "stale")); err == nil {
-		t.Error("dir was not emptied first")
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/machine.env": "kernel_version=7.3.3\n"}, ""), "", "")
-	if _, _, err := Kernel(context.Background(), pins(t), "v1", dir); err == nil || !strings.Contains(err.Error(), "v1 carries no kernel/sources") {
-		t.Errorf("a release with no sources list: %v", err)
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/kernel/sources": "a.c\n"}, ""), "", "")
-	if _, _, err := Kernel(context.Background(), pins(t), "v1", dir); err == nil || !strings.Contains(err.Error(), "reading v1's manifest") {
-		t.Errorf("a release with no manifest: %v", err)
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/machine.env": "kernel_version=7.3.3\n"}, ""), "", "exit 1")
-	if _, _, err := Kernel(context.Background(), pins(t), "v1", dir); err == nil {
-		t.Error("a tarball not signed by the release: fetched")
-	}
-	if _, _, err := Kernel(context.Background(), pins(t), "v1", "/proc/version/x"); err == nil {
-		t.Error("a dir that cannot be made: fetched")
-	}
-}
-
-// A release's QEMU is its signed tarball's, as its kernel is: the version its manifest names and the
-// sources list it carries, in a dir emptied first.
-func TestAReleasesQEMUIsItsSignedTarballs(t *testing.T) {
-	dir := t.TempDir()
-	put(t, filepath.Join(dir, "stale"), "x", 0o644)
-	github(t, published(t, map[string]string{
-		"usr/share/spin-stack/machine.env":  "qemu_version=11.2.0\nkernel_version=7.3.3\n",
-		"usr/share/spin-stack/qemu/sources": "hw/block/virtio-blk.c\n",
-	}, ""), "", "")
-	version, sources, err := QEMU(context.Background(), pins(t), "v1", dir)
-	if err != nil || version != "11.2.0" || read(t, sources) != "hw/block/virtio-blk.c\n" {
-		t.Fatalf("QEMU = %q, %q, %v", version, sources, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "stale")); err == nil {
-		t.Error("dir was not emptied first")
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/machine.env": "qemu_version=11.2.0\n"}, ""), "", "")
-	if _, _, err := QEMU(context.Background(), pins(t), "v1", dir); err == nil || !strings.Contains(err.Error(), "v1 carries no qemu/sources") {
-		t.Errorf("a release with no sources list: %v", err)
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/qemu/sources": "a.c\n"}, ""), "", "")
-	if _, _, err := QEMU(context.Background(), pins(t), "v1", dir); err == nil || !strings.Contains(err.Error(), "reading v1's manifest") {
-		t.Errorf("a release with no manifest: %v", err)
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/machine.env": "kernel_version=7.3.3\n", "usr/share/spin-stack/qemu/sources": "a.c\n"}, ""), "", "")
-	if _, _, err := QEMU(context.Background(), pins(t), "v1", dir); err == nil || !strings.Contains(err.Error(), "names no qemu_version") {
-		t.Errorf("a manifest naming no QEMU: %v", err)
-	}
-	github(t, published(t, map[string]string{"usr/share/spin-stack/machine.env": "qemu_version=11.2.0\n"}, ""), "", "exit 1")
-	if _, _, err := QEMU(context.Background(), pins(t), "v1", dir); err == nil {
-		t.Error("a tarball not signed by the release: fetched")
-	}
-	if _, _, err := QEMU(context.Background(), pins(t), "v1", "/proc/version/x"); err == nil {
-		t.Error("a dir that cannot be made: fetched")
+// A release's kernel and its QEMU are its signed tarball's: the version its manifest names and the
+// sources list it carries, in a dir emptied first. A release from before either is refused by what
+// it lacks.
+func TestAReleasesPartIsItsSignedTarballs(t *testing.T) {
+	for _, tc := range []struct{ part, version, sources string }{
+		{"kernel", "7.3.3", "a.c\n"},
+		{"qemu", "11.2.0", "hw/block/virtio-blk.c\n"},
+	} {
+		t.Run(tc.part, func(t *testing.T) {
+			env := "usr/share/spin-stack/machine.env"
+			list := "usr/share/spin-stack/" + tc.part + "/sources"
+			manifest := tc.part + "_version=" + tc.version + "\n"
+			dir := t.TempDir()
+			put(t, filepath.Join(dir, "stale"), "x", 0o644)
+			github(t, published(t, map[string]string{env: "other_version=1\n" + manifest, list: tc.sources}, ""), "", "")
+			version, sources, err := Part(context.Background(), pins(t), "v1", dir, tc.part)
+			if err != nil || version != tc.version || read(t, sources) != tc.sources {
+				t.Fatalf("Part = %q, %q, %v", version, sources, err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "stale")); err == nil {
+				t.Error("dir was not emptied first")
+			}
+			for name, c := range map[string]struct {
+				files map[string]string
+				gh    string
+				want  string
+			}{
+				"no sources list":             {map[string]string{env: manifest}, "", "v1 carries no " + tc.part + "/sources"},
+				"no manifest":                 {map[string]string{list: tc.sources}, "", "reading v1's manifest"},
+				"no version":                  {map[string]string{env: "other_version=1\n", list: tc.sources}, "", "names no " + tc.part + "_version"},
+				"a tarball not the release's": {map[string]string{env: manifest, list: tc.sources}, "exit 1", ""},
+			} {
+				github(t, published(t, c.files, ""), "", c.gh)
+				if _, _, err := Part(context.Background(), pins(t), "v1", dir, tc.part); err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			if _, _, err := Part(context.Background(), pins(t), "v1", "/proc/version/x", tc.part); err == nil {
+				t.Error("a dir that cannot be made: fetched")
+			}
+		})
 	}
 }

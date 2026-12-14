@@ -136,10 +136,12 @@ func verify(ctx context.Context, pins *versions.Versions, file string) error {
 	return nil
 }
 
-// Kernel fetches the release tag into dir, emptied first (Fetch), and says its kernel's version and
-// where its sources list is: what spin-machine-dev cves judges CVEs against. The tarball and not a
-// file of its own, because the sources list is in what a release signs already.
-func Kernel(ctx context.Context, pins *versions.Versions, tag, dir string) (version, sources string, err error) {
+// Part fetches the release tag into dir, emptied first (Fetch), and says part's version, as its
+// manifest names it (part_version), and where its sources list is (part/sources): what
+// spin-machine-dev cves judges the kernel's CVEs against, and qemu-cves QEMU's. The tarball and not
+// a file of its own, because the sources list is in what a release signs already. A release from
+// before either is refused by what it lacks.
+func Part(ctx context.Context, pins *versions.Versions, tag, dir, part string) (version, sources string, err error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return "", "", fmt.Errorf("emptying %s: %w", dir, err)
 	}
@@ -150,41 +152,17 @@ func Kernel(ctx context.Context, pins *versions.Versions, tag, dir string) (vers
 	if err != nil {
 		return "", "", err
 	}
-	sources = filepath.Join(share, "kernel", "sources")
+	sources = filepath.Join(share, part, "sources")
 	if _, err := os.Stat(sources); err != nil {
-		return "", "", fmt.Errorf("%s carries no kernel/sources: cves reads releases from the one after kernel/Dockerfile wrote it: %w", tag, err)
+		return "", "", fmt.Errorf("%s carries no %s/sources: it is read from the release after %s/Dockerfile wrote it: %w", tag, part, part, err)
 	}
 	env, err := os.ReadFile(filepath.Join(share, "machine.env"))
 	if err != nil {
 		return "", "", fmt.Errorf("reading %s's manifest: %w", tag, err)
 	}
-	return ParseEnv(string(env))["kernel_version"], sources, nil
-}
-
-// QEMU fetches the release tag into dir, emptied first (Fetch), and says its QEMU's version and
-// where its sources list is: what spin-machine-dev qemu-cves judges CVEs against.
-func QEMU(ctx context.Context, pins *versions.Versions, tag, dir string) (version, sources string, err error) {
-	if err := os.RemoveAll(dir); err != nil {
-		return "", "", fmt.Errorf("emptying %s: %w", dir, err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", fmt.Errorf("making %s: %w", dir, err)
-	}
-	share, err := Fetch(ctx, pins, tag, dir)
-	if err != nil {
-		return "", "", err
-	}
-	sources = filepath.Join(share, "qemu", "sources")
-	if _, err := os.Stat(sources); err != nil {
-		return "", "", fmt.Errorf("%s carries no qemu/sources: qemu-cves reads releases from the one after qemu/Dockerfile wrote it: %w", tag, err)
-	}
-	env, err := os.ReadFile(filepath.Join(share, "machine.env"))
-	if err != nil {
-		return "", "", fmt.Errorf("reading %s's manifest: %w", tag, err)
-	}
-	version = ParseEnv(string(env))["qemu_version"]
+	version = ParseEnv(string(env))[part+"_version"]
 	if version == "" {
-		return "", "", fmt.Errorf("%s's manifest names no qemu_version", tag)
+		return "", "", fmt.Errorf("%s's manifest names no %s_version", tag, part)
 	}
 	return version, sources, nil
 }

@@ -181,7 +181,7 @@ release.`,
 				if err != nil {
 					return couldNot(err)
 				}
-				if version, sources, err = release.Kernel(c.Context(), w.pins, tag, filepath.Join(dir, "release")); err != nil {
+				if version, sources, err = release.Part(c.Context(), w.pins, tag, filepath.Join(dir, "release"), "kernel"); err != nil {
 					return couldNot(err)
 				}
 			}
@@ -190,25 +190,31 @@ release.`,
 				return couldNot(err)
 			}
 			out, err := scan.KernelCVEs(filepath.Join(dir, "vulns", "cve", "published"), v, sources)
-			if err != nil {
-				return exitError{code: 1, err: err}
-			}
-			if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte(out), 0o644); err != nil { //nolint:gosec // a summary, for a person
-				return couldNot(fmt.Errorf("writing the summary: %w", err))
-			}
-			if err := summary(out); err != nil {
-				return couldNot(err)
-			}
-			for line := range strings.Lines(out) {
-				if strings.HasPrefix(line, "|") {
-					_, _ = fmt.Fprint(c.OutOrStdout(), line)
-				}
-			}
-			return nil
+			return judged(c, dir, out, err)
 		},
 	}
 	c.Flags().BoolVar(&local, "local", false, "judge the kernel in _output instead of the newest release's")
 	return c
+}
+
+// judged says what cves or qemu-cves judged, out, or why it could not (err, exit 1): in
+// dir/summary.md, on the run's summary, and its table on stdout.
+func judged(c *cobra.Command, dir, out string, err error) error {
+	if err != nil {
+		return exitError{code: 1, err: err}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte(out), 0o644); err != nil { //nolint:gosec // a summary, for a person
+		return couldNot(fmt.Errorf("writing the summary: %w", err))
+	}
+	if err := summary(out); err != nil {
+		return couldNot(err)
+	}
+	for line := range strings.Lines(out) {
+		if strings.HasPrefix(line, "|") {
+			_, _ = fmt.Fprint(c.OutOrStdout(), line)
+		}
+	}
+	return nil
 }
 
 // records is the kernel CNA's published CVE records, as they are today, in dir: data, read the way
@@ -274,7 +280,7 @@ the run's summary. Needs git and the network; gh for a release.`,
 				if err != nil {
 					return couldNot(err)
 				}
-				if version, sources, err = release.QEMU(c.Context(), w.pins, tag, filepath.Join(dir, "release")); err != nil {
+				if version, sources, err = release.Part(c.Context(), w.pins, tag, filepath.Join(dir, "release"), "qemu"); err != nil {
 					return couldNot(err)
 				}
 			}
@@ -288,21 +294,7 @@ the run's summary. Needs git and the network; gh for a release.`,
 				return couldNot(err)
 			}
 			out, err := scan.QEMUCVEs(log, have, version, qemuSince, sources)
-			if err != nil {
-				return exitError{code: 1, err: err}
-			}
-			if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte(out), 0o644); err != nil { //nolint:gosec // a summary, for a person
-				return couldNot(fmt.Errorf("writing the summary: %w", err))
-			}
-			if err := summary(out); err != nil {
-				return couldNot(err)
-			}
-			for line := range strings.Lines(out) {
-				if strings.HasPrefix(line, "|") {
-					_, _ = fmt.Fprint(c.OutOrStdout(), line)
-				}
-			}
-			return nil
+			return judged(c, dir, out, err)
 		},
 	}
 	c.Flags().BoolVar(&local, "local", false, "judge the QEMU in _output instead of the newest release's")
