@@ -455,11 +455,14 @@ func (m *QEMU) Checkpoint(ctx context.Context, to *os.File, save SaveOptions, se
 		completedAt, err = m.switchover(ctx, at, seal, stop, save.Phases)
 		return err
 	}
-	if err := m.migrate(ctx, migrateOut, to, os.O_WRONLY, writing); err != nil {
-		// A migration left at pre-switchover holds the guest paused with nobody to continue
-		// it; a cancel with none running succeeds.
-		_, cancelErr := qmp.Do(context.WithoutCancel(ctx), m.c, migrateCancel, qmp.None{})
-		return Saved{}, Cost{}, errors.Join(fmt.Errorf("checkpointing: %w", err), cancelErr)
+	// A migration left at pre-switchover holds the guest paused with nobody to continue it; a
+	// cancel with none running succeeds.
+	cancelling := func(ctx context.Context) error {
+		_, err := qmp.Do(ctx, m.c, migrateCancel, qmp.None{})
+		return err
+	}
+	if err := m.migrate(ctx, migrateOut, to, os.O_WRONLY, writing, cancelling); err != nil {
+		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", err)
 	}
 	from, err := m.Target(ctx)
 	if err != nil {
@@ -556,10 +559,13 @@ func (m *QEMU) setCapabilities(ctx context.Context, caps map[migrationCapability
 // QEMU's migration thread, after the command has returned. QEMU frees the set when it closes the
 // last descriptor it took from it.
 //
+// A migration that failed is undone, when undo is not nil, and its set removed by unwind, whose
+// bound is its own: ctx may be what ended it.
+//
 // f is reopened for access, because QEMU takes from a set only a descriptor whose access mode
 // is the one it opens the file with - write-only to save, read-only to load ("Failed to find file
 // descriptor with matching flags") - and the caller's file need not be either.
-func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp.None], f *os.File, access int, done func() error) error {
+func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp.None], f *os.File, access int, done func() error, undo func(context.Context) error) error {
 	if f == nil {
 		return errors.New("no file for the state")
 	}
@@ -582,8 +588,32 @@ func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp
 	if err == nil {
 		err = done()
 	}
-	if _, rmErr := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set.Set}); rmErr != nil && err == nil {
-		err = rmErr
+	if err != nil {
+		return errors.Join(err, m.unwind(ctx, set.Set, undo))
+	}
+	_, err = qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set.Set})
+	return err
+}
+
+// ErrNoAnswer is a QEMU whose monitor did not answer what a migration that failed asked of it
+// afterwards, within answerWait: its main loop is stuck, the guest may be paused with no one to
+// continue it, and the caller stops the machine, as Process.Stop does one that does not answer.
+var ErrNoAnswer = errors.New("QEMU did not answer")
+
+// unwind undoes a migration that failed and lets go of the state's set, within answerWait of a
+// context of their own: a checkpoint fails when its caller's context ends, and on that context
+// QEMU would be sent neither, keeping the state's file open for its life (#1011).
+func (m *QEMU) unwind(ctx context.Context, set int, undo func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerWait)
+	defer cancel()
+	var undoErr error
+	if undo != nil {
+		undoErr = undo(ctx)
+	}
+	_, rmErr := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set})
+	err := errors.Join(undoErr, rmErr)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w within %s: %w", ErrNoAnswer, answerWait, err)
 	}
 	return err
 }
@@ -720,7 +750,7 @@ func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Tar
 		}
 		return nil
 	}
-	if err := m.migrate(ctx, migrateIn, state, os.O_RDONLY, loaded); err != nil {
+	if err := m.migrate(ctx, migrateIn, state, os.O_RDONLY, loaded, nil); err != nil {
 		return fmt.Errorf("resuming: %w", err)
 	}
 	// At postcopy-active QEMU has made the one userfaultfd a fast load uses, and the device goes
