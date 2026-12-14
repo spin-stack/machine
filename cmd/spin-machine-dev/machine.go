@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/machine"
 )
 
 // consoleAutologin logs the serial console in as root, for shell's boot only. systemd ≥256's
@@ -48,11 +49,17 @@ slower. Leave with 'poweroff -f', or Ctrl-A then X.`,
 			if err != nil {
 				return err
 			}
-			base := filepath.Join(w.out, "image", "rootfs.qcow2")
-			for _, f := range []string{"bin/spin-machine", "bin/qemu-system-x86_64", "kernel/vmlinux", "image/rootfs.qcow2"} {
-				if _, err := os.Stat(filepath.Join(w.out, f)); err != nil {
-					return couldNot(fmt.Errorf("missing %s: spin-machine-dev build makes it", filepath.Join(w.out, f)))
-				}
+			// The machine as spin-machine boot opens it, and the spin-machine that boots it.
+			rel, err := machine.OpenRelease(w.out)
+			if err != nil {
+				return couldNot(fmt.Errorf("missing a machine: %w; spin-machine-dev build makes it", err))
+			}
+			base, err := rel.Rootfs()
+			if err != nil {
+				return couldNot(fmt.Errorf("missing the base image: %w; spin-machine-dev build makes it", err))
+			}
+			if _, err := os.Stat(filepath.Join(w.out, "bin", "spin-machine")); err != nil {
+				return couldNot(fmt.Errorf("missing spin-machine: %w; spin-machine-dev build makes it", err))
 			}
 			before, err := build.FileSHA256(base)
 			if err != nil {

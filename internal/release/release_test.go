@@ -25,6 +25,8 @@ import (
 	"github.com/spin-stack/go-tools/versions"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/elftest"
+	"github.com/spin-stack/machine/machine"
 )
 
 func pins(t *testing.T) *versions.Versions {
@@ -74,10 +76,12 @@ func tree(t *testing.T) (root, out string) {
 	for _, f := range build.Firmware {
 		put(t, filepath.Join(out, "qemu", f), f, 0o644)
 	}
-	for _, f := range []string{"e2fsprogs/mke2fs.conf", "kernel/vmlinux", "kernel/kernel-config", "kernel/sources", "qemu/sources",
+	for _, f := range []string{"e2fsprogs/mke2fs.conf", "kernel/kernel-config", "kernel/sources", "qemu/sources",
 		"kernel/patches/0001-k.patch", "image/rootfs.qcow2", "licenses.txt"} {
 		put(t, filepath.Join(out, f), f, 0o644)
 	}
+	// A vmlinux as a release's is: entered through PVH, and moving itself (machine.PVH).
+	put(t, filepath.Join(out, "kernel/vmlinux"), string(elftest.Kernel([]uint32{18, 19}, nil)), 0o644)
 	// Docker's packages, as dpkg records them: an epoch and Docker's suffix around the pinned version.
 	// First, so that the first line of the list is one of them.
 	var list string
@@ -694,6 +698,62 @@ func TestTheOperatorHalfsSBOMRefusesWhatItCannotName(t *testing.T) {
 		}
 		if _, err := OperatorBOM(o); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", what, err, c.want)
+		}
+	}
+}
+
+// A packed release is a machine as machine.OpenRelease reads one: the reader spin and the CLI open
+// every release with is the description of the tree, and pack is its writer (#1012). Each part a
+// consumer asks the Release for is where the tarball put it, and the manifest's sums are of the
+// files the Release names.
+func TestAPackedReleaseIsWhatOpenReleaseReads(t *testing.T) {
+	root, out := tree(t)
+	o := options(t, root, out)
+	if _, err := Pack(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	share := filepath.Join(out, "release", Name(o.Version), "usr/share/spin-stack")
+	r, err := machine.OpenRelease(share)
+	if err != nil {
+		t.Fatalf("the packed tree does not open: %v", err)
+	}
+	if r.Version() != o.Version {
+		t.Errorf("the packed tree says it is %q, not %q", r.Version(), o.Version)
+	}
+	kvm, err := r.Spec("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcg, err := r.Spec("tcg")
+	if err != nil {
+		t.Fatalf("the packed tree has no TCG QEMU: %v", err)
+	}
+	rootfs, err := r.Rootfs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	swtpm, err := r.SWTPM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	passt, err := r.Passt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for got, want := range map[string]string{
+		kvm.QEMU: "bin/qemu-system-x86_64", tcg.QEMU: "bin/qemu-system-x86_64-tcg", r.QEMUImg(): "bin/qemu-img",
+		kvm.Kernel: "kernel/vmlinux", filepath.Join(kvm.Firmware, machine.DefaultBIOS): "qemu/qboot.bin",
+		rootfs: "image/rootfs.qcow2", swtpm: "bin/swtpm", passt: "bin/passt",
+	} {
+		if src := filepath.Join(out, want); string(mustRead(t, got)) != string(mustRead(t, src)) {
+			t.Errorf("the Release names %s, which is not the build's %s", got, want)
+		}
+	}
+	m := ParseEnv(string(mustRead(t, filepath.Join(share, "machine.env"))))
+	for k, f := range map[string]string{"qemu_sha256": kvm.QEMU, "kernel_sha256": kvm.Kernel,
+		"bios_sha256": filepath.Join(kvm.Firmware, machine.DefaultBIOS), "image_sha256": rootfs} {
+		if sum, _ := build.FileSHA256(f); m[k] != sum {
+			t.Errorf("machine.env %s=%q, not the sum of %s", k, m[k], f)
 		}
 	}
 }

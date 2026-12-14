@@ -19,6 +19,7 @@ import (
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/lab"
+	"github.com/spin-stack/machine/machine"
 )
 
 // releasesCommand is each release's numbers kept in the repository, one small file a release, and
@@ -483,8 +484,16 @@ proposes both.`,
 				if err != nil {
 					return couldNot(err)
 				}
+				r, err := machine.OpenRelease(share)
+				if err != nil {
+					return couldNot(fmt.Errorf("release %s: %w", tag, err))
+				}
+				s, err := r.Spec("")
+				if err != nil {
+					return couldNot(fmt.Errorf("release %s: %w", tag, err))
+				}
 				ctx, cancel := context.WithTimeout(c.Context(), time.Minute)
-				schema, err := build.QMPSchema(ctx, filepath.Join(share, "bin", "qemu-system-x86_64"))
+				schema, err := build.QMPSchema(ctx, s.QEMU)
 				cancel()
 				if err != nil {
 					return couldNot(fmt.Errorf("release %s: %w", tag, err))

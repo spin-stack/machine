@@ -13,7 +13,11 @@ import (
 )
 
 // A release is one directory tree, and this is the only description of its
-// shape.
+// shape that anything reads it by: spin, spin-machine and spin-machine-dev open a
+// tree through OpenRelease and ask it where each part is. The trees are written by
+// spin-machine-dev's build (_output) and release, and the lab's trees are made
+// from those; a release's pack refuses a tree OpenRelease does not open, and its
+// manifest's sums are of the files the Release names.
 //
 // It is here rather than in each consumer because the alternative was measured:
 // the same four files had three layouts — the tarball's, the one a fetch script
