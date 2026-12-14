@@ -115,11 +115,12 @@ func hashFile(f *os.File) ([sha256.Size]byte, error) {
 // twice in a boot, and the boot; a kernel that names no mount so leaves nothing worth keeping.
 //
 // A write moves the change time as it starts, not as it ends, so a digest is kept only of a file
-// nothing could write while it was hashed: one no process held open for writing, or mapped so, as
-// a read lease on it says, and that no write could open until the hash was done, which the lease
-// holds back. A caller that may not take one - the file is another user's - keeps a digest only of
-// a file on a mount that is read-only. Neither says anything of the image under a loop device,
-// which its owner can rewrite under the mount, so nothing on one is kept (onLoop).
+// no write was under way on as its identity was read: one no process held open for writing, or
+// mapped so, as a read lease on it says. A write the lease holds back starts after, and moves the
+// change time past the identity. A caller that may not take one - the file is another user's -
+// keeps a digest only of a file on a mount that is read-only. Neither says anything of the image
+// under a loop device, which its owner can rewrite under the mount, so nothing on one is kept
+// (onLoop).
 //
 // The rule holds where the change time does: not over NFS's attribute cache, on a FUSE filesystem
 // that reports another, or on msdos, whose clock ticks every two seconds.
@@ -197,7 +198,8 @@ func DigestFile(path string, now time.Time) (FileDigest, error) {
 // past the one the digest is kept under.
 func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
 	fd := f.Fd()
-	// Taken before the identity is read: a write already under way is refused it.
+	// Taken before the identity is read: a write already under way is refused it, and one held back
+	// until the lease is broken, past the identity, moves the change time past it.
 	_, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_RDLCK)
 	leased := err == nil
 	if leased {
@@ -214,11 +216,6 @@ func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
 	sum, err := hashFile(f)
 	if err != nil {
 		return FileDigest{}, err
-	}
-	if leased {
-		// A lease the kernel took back, its break time past, held nothing back for the whole hash.
-		held, err := unix.FcntlInt(fd, unix.F_GETLEASE, 0)
-		leased = err == nil && held == unix.F_RDLCK
 	}
 	unwritten := leased || fs.Flags&unix.ST_RDONLY != 0
 	return FileDigest{SHA256: sum, file: id,
