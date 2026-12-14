@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package rawroot is a private raw copy of a release's root filesystem, edited without mounts or
-// NBD, and a disposable guest of the release booted on one until a unit says on the console that
-// it passed or failed. boot/'s checks run on it, and internal/shirudo runs shirudo's operator in
-// one, so that a lab probe can make a shirudo machine from a release alone (#810).
+// NBD, and the screen a guest booted on one writes its console to. boot/'s checks and machine's
+// lane tests edit one, and internal/shirudo runs shirudo's operator in one (internal/rawguest), so
+// that a lab probe can make a shirudo machine from a release alone (#810). It imports nothing of
+// machine, so that machine's own tests can.
 package rawroot
 
 import (
@@ -12,7 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Root is edited by the release's own debugfs: the one the image was made and checked with, not
@@ -95,6 +99,19 @@ func (r *Root) Write(p string, content []byte) error {
 	return nil
 }
 
+// Replace puts content at p over the file there, if one is: debugfs writes no file over one that
+// is there, so Write refuses it at the read-back. A lane that tests this checkout's copy of a file
+// the image carries replaces it.
+// mutate-lane: ./machine.TestThePressureProbeReportsEachPressure
+func (r *Root) Replace(p string, content []byte) error {
+	if strings.Contains(r.stat(p), "Inode:") {
+		if err := r.Edit("rm " + p); err != nil {
+			return err
+		}
+	}
+	return r.Write(p, content)
+}
+
 // Read is the file at p in the guest's root, which must be there: debugfs cats nothing, and exits
 // 0, for a path that is not.
 // mutate-lane: ./boot.TestOnlyModulesSpinStackSignedLoad
@@ -154,4 +171,85 @@ func (r *Root) Link(l, target string) error {
 		return fmt.Errorf("%s is not a symlink in the guest's root", l)
 	}
 	return nil
+}
+
+// OneshotAtBoot has the root run script, put at /name.sh, as the oneshot unit name three seconds
+// after boot, its output on the console. env is a line of the unit's [Service], or empty.
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func (r *Root) OneshotAtBoot(name string, script []byte, env string) error {
+	if err := r.Write("/"+name+".sh", script); err != nil {
+		return err
+	}
+	if err := r.Write("/etc/systemd/system/"+name+".service", []byte(`[Unit]
+Description=A check in a disposable guest
+After=multi-user.target
+[Service]
+Type=oneshot
+`+env+`
+ExecStart=/bin/sh /`+name+`.sh
+StandardOutput=journal+console
+StandardError=journal+console
+`)); err != nil {
+		return err
+	}
+	if err := r.Write("/etc/systemd/system/"+name+".timer", []byte(`[Timer]
+OnBootSec=3s
+AccuracySec=100ms
+`)); err != nil {
+		return err
+	}
+	return r.Link("/etc/systemd/system/timers.target.wants/"+name+".timer", "/etc/systemd/system/"+name+".timer")
+}
+
+// Screen is what a guest's serial console has said, written by QEMU's side and read by a check's,
+// with when each write arrived.
+type Screen struct {
+	mu     sync.Mutex
+	b      bytes.Buffer
+	writes []arrival
+	news   chan struct{}
+}
+
+// arrival is when a write to a Screen arrived, and the Screen's length after it.
+type arrival struct {
+	end int
+	at  time.Time
+}
+
+// NewScreen is an empty Screen.
+func NewScreen() *Screen { return &Screen{news: make(chan struct{}, 1)} }
+
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func (s *Screen) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	s.b.Write(p)
+	s.writes = append(s.writes, arrival{end: s.b.Len(), at: time.Now()})
+	s.mu.Unlock()
+	select {
+	case s.news <- struct{}{}:
+	default:
+	}
+	return len(p), nil
+}
+
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func (s *Screen) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// News has a value once something was written since it was last taken.
+func (s *Screen) News() <-chan struct{} { return s.news }
+
+// Arrived is when the screen first held end bytes, and false when it has not yet.
+// mutate-lane: ./boot.TestARollbackBringsBackTheSameMemoryAndDisk
+func (s *Screen) Arrived(end int) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, _ := slices.BinarySearchFunc(s.writes, end, func(w arrival, end int) int { return w.end - end })
+	if i == len(s.writes) {
+		return time.Time{}, false
+	}
+	return s.writes[i].at, true
 }

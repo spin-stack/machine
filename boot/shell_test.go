@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spin-stack/machine/internal/rawroot"
 )
 
 // TestShellIsRootUnderSystemd is `spin-machine-dev shell` as a person runs it, over the release:
@@ -32,7 +34,7 @@ func TestShellIsRootUnderSystemd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen := newScreen()
+	screen := rawroot.NewScreen()
 	cmd.Stdout, cmd.Stderr = screen, screen
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting spin-machine-dev shell: %v", err)
@@ -43,7 +45,7 @@ func TestShellIsRootUnderSystemd(t *testing.T) {
 		deadline := time.After(within)
 		for !re.MatchString(screen.String()) {
 			select {
-			case <-screen.news:
+			case <-screen.News():
 			case <-deadline:
 				t.Fatalf("no %q on shell's console in %s:\n%s", re, within, tail([]byte(screen.String()), 3000))
 			}

@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/spin-stack/machine/internal/rawroot"
 )
 
 // TestAFastLoadNeedsNoUserfaultfdGrant is the lane of the userfaultfd device a fast load hands
@@ -49,10 +51,11 @@ func TestAFastLoadNeedsNoUserfaultfdGrant(t *testing.T) {
 	root := newGuestRoot(t, out, base)
 	// PID 1 fills 1700 MiB of a tmpfs, so the state carries more than fastAbove of data, and then
 	// counts, so a line after the load is the guest running.
-	root.write("/fastload.sh", "#!/bin/sh\nmount -t proc proc /proc\n"+
+	must(t, root.Write("/fastload.sh", []byte("#!/bin/sh\nmount -t proc proc /proc\n"+
 		"mount -t tmpfs -o size=1800m fill /tmp && head -c 1700M /dev/zero | tr '\\0' '\\377' > /tmp/f && echo FILLED\n"+
-		"n=0; while :; do n=$((n+1)); echo TICK-$n; sleep 0.2; done\n")
-	root.debugfs("sif /fastload.sh mode 0100755")
+		"n=0; while :; do n=$((n+1)); echo TICK-$n; sleep 0.2; done\n")))
+	must(t, root.Edit("sif /fastload.sh mode 0100755"))
+	must(t, root.Fsck())
 
 	spec, err := rel.Spec("kvm")
 	if err != nil {
@@ -67,9 +70,9 @@ func TestAFastLoadNeedsNoUserfaultfdGrant(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 
-	start := func(t *testing.T, s Spec) (*Process, *consoleText) {
+	start := func(t *testing.T, s Spec) (*Process, *rawroot.Screen) {
 		t.Helper()
-		console := &consoleText{news: make(chan struct{}, 1)}
+		console := rawroot.NewScreen()
 		p, err := Start(ctx, s, StartOptions{Console: console, Cmd: func(c *exec.Cmd) {
 			c.Dir = "/"
 			c.SysProcAttr = &syscall.SysProcAttr{Chroot: jail, Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
@@ -84,11 +87,11 @@ func TestAFastLoadNeedsNoUserfaultfdGrant(t *testing.T) {
 		}
 		return p, console
 	}
-	await := func(t *testing.T, p *Process, console *consoleText, want *regexp.Regexp) {
+	await := func(t *testing.T, p *Process, console *rawroot.Screen, want *regexp.Regexp) {
 		t.Helper()
 		for !want.MatchString(console.String()) {
 			select {
-			case <-console.news:
+			case <-console.News():
 			case <-p.Exited():
 				t.Fatalf("QEMU %s\n%s", p.Wait(), console.String())
 			case <-ctx.Done():
@@ -98,7 +101,7 @@ func TestAFastLoadNeedsNoUserfaultfdGrant(t *testing.T) {
 	}
 	disk := func(t *testing.T) Disk {
 		t.Helper()
-		f, err := os.OpenFile(root.path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
+		f, err := os.OpenFile(root.Path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
 		if err != nil {
 			t.Fatal(err)
 		}

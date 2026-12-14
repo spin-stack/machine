@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/rawguest"
 	"github.com/spin-stack/machine/internal/rawroot"
 	"github.com/spin-stack/machine/machine"
 	"github.com/spin-stack/machine/seal"
@@ -117,7 +118,7 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 	if err := root.OneshotAtBoot("shirudo-operator", operatorScript, ""); err != nil {
 		return Work{}, "", err
 	}
-	said, err := rawroot.Check(ctx, rel, root, "SHIRUDO_OPERATOR_OK", "SHIRUDO_OPERATOR_FAILED", func(s *machine.Spec) {
+	said, err := rawguest.Check(ctx, rel, root, "SHIRUDO_OPERATOR_OK", "SHIRUDO_OPERATOR_FAILED", func(s *machine.Spec) {
 		s.BootCPUs = 4
 		s.Memory.BaseMB = 4096
 	}, func(*machine.QEMU, string) {}, machine.DiskPath{Serial: "op", Path: opDisk, Format: "raw"})

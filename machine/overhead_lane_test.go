@@ -19,6 +19,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/spin-stack/machine/internal/rawroot"
 	"golang.org/x/sys/unix"
 )
 
@@ -53,10 +54,11 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root.write("/overhead-check.sh", string(check))
-	root.write("/etc/systemd/system/overhead-check.service", "[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\n"+
-		"TasksMax=infinity\nExecStart=/bin/sh /overhead-check.sh\nStandardOutput=journal+console\nStandardError=journal+console\n")
-	root.debugfs("symlink /etc/systemd/system/multi-user.target.wants/overhead-check.service /etc/systemd/system/overhead-check.service")
+	must(t, root.Write("/overhead-check.sh", check))
+	must(t, root.Write("/etc/systemd/system/overhead-check.service", []byte("[Unit]\nAfter=multi-user.target\n[Service]\nType=oneshot\n"+
+		"TasksMax=infinity\nExecStart=/bin/sh /overhead-check.sh\nStandardOutput=journal+console\nStandardError=journal+console\n")))
+	must(t, root.Link("/etc/systemd/system/multi-user.target.wants/overhead-check.service", "/etc/systemd/system/overhead-check.service"))
+	must(t, root.Fsck())
 
 	spec, err := rel.Spec("kvm")
 	if err != nil {
@@ -91,7 +93,7 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	console := &consoleText{news: make(chan struct{}, 1)}
+	console := rawroot.NewScreen()
 	p, err := Start(ctx, spec, StartOptions{Files: []*os.File{tap}, Console: console, Cmd: func(c *exec.Cmd) {
 		c.Dir = "/"
 		c.SysProcAttr = &syscall.SysProcAttr{
@@ -104,7 +106,7 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 		t.Fatalf("starting spin's shape in a root of %v and /dev/null: %v", spec.Files(), err)
 	}
 	defer p.Kill()
-	rootFile, err := os.OpenFile(root.path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
+	rootFile, err := os.OpenFile(root.Path, os.O_RDWR, 0) // #nosec G304 -- the root this test made
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +166,7 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 			t.Fatalf("the check failed: %v\n%s\nQEMU %s", ctx.Err(), text, p.Kill())
 		}
 		select {
-		case <-console.news:
+		case <-console.News():
 		case <-p.Exited():
 			t.Fatalf("QEMU %s\n%s", p.Wait(), text)
 		case <-ctx.Done():

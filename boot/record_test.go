@@ -3,7 +3,6 @@
 package boot_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,11 +15,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/spin-stack/machine/internal/qmpdef"
+	"github.com/spin-stack/machine/internal/rawroot"
 	"github.com/spin-stack/machine/machine"
 	"github.com/spin-stack/machine/qmp"
 )
@@ -390,47 +389,11 @@ func spinsNIC(mac string) func(*exec.Cmd) {
 	}
 }
 
-// screen is what a console has said, written by QEMU's side and read by the test's.
-type screen struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-	// writes is when each write arrived, by the length of b after it.
-	writes []stamp
-	// news has a value once something was written since it was last taken.
-	news chan struct{}
-}
-
-// stamp is when a write to a screen arrived, and the screen's length after it.
-type stamp struct {
-	end int
-	at  time.Time
-}
-
-func newScreen() *screen { return &screen{news: make(chan struct{}, 1)} }
-
-func (s *screen) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	s.b.Write(p)
-	s.writes = append(s.writes, stamp{end: s.b.Len(), at: time.Now()})
-	s.mu.Unlock()
-	select {
-	case s.news <- struct{}{}:
-	default:
-	}
-	return len(p), nil
-}
-
-func (s *screen) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
-
 // guest is one machine whose console is QEMU's stdin and stdout.
 type guest struct {
 	*machine.Process
 	stdin  *os.File
-	screen *screen
+	screen *rawroot.Screen
 	// n counts the commands side typed, whose output it tells apart by it.
 	n int
 }
@@ -446,7 +409,7 @@ func startGuest(t *testing.T, s machine.Spec, mac string, events func(qmp.Event)
 	}
 	t.Cleanup(func() { _ = w.Close() })
 	defer func() { _ = r.Close() }()
-	g := &guest{stdin: w, screen: newScreen()}
+	g := &guest{stdin: w, screen: rawroot.NewScreen()}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	g.Process, err = machine.Start(ctx, s, machine.StartOptions{
