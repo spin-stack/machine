@@ -46,8 +46,9 @@ const ledgerBuffer = "2M"
 
 // The ledger edit's scripts in the overlay, run by the probe as root after the first login.
 const (
-	ledgerSync  = "/usr/local/lib/spin-lab/ledger-sync"
-	ledgerUnits = "/usr/local/lib/spin-lab/ledger-units"
+	ledgerSync    = "/usr/local/lib/spin-lab/ledger-sync"
+	ledgerUnits   = "/usr/local/lib/spin-lab/ledger-units"
+	ledgerShirudo = "/usr/local/lib/spin-lab/ledger-shirudo"
 )
 
 // ledgerEdit is what a ledger's boot needs in its overlay beside its command line: sshd logging at
@@ -73,6 +74,46 @@ while read -r n; do
 	echo "` + syncMarker + `$n" > /sys/kernel/tracing/trace_marker
 	echo "$n"
 done
+`,
+		ledgerShirudo: `exec 2>&1
+T=/sys/kernel/tracing
+mountpoint -q $T || mount -t tracefs tracefs $T
+I=$T/instances/shirudo
+S=$(command -v shirudo)
+echo "shirudo $S"
+rmdir $I 2>/dev/null
+mkdir $I || exit 1
+echo 131072 > $I/buffer_size_kb
+echo mono > $I/trace_clock
+echo 'p:shopen do_sys_openat2 name=+0(%si):ustring' >> $T/kprobe_events || echo "no open kprobe"
+echo 'p:shtpm tpm_transmit' >> $T/kprobe_events || echo "no tpm kprobe"
+echo 'r:shtpmr tpm_transmit ret=$retval' >> $T/kprobe_events || echo "no tpm kretprobe"
+for e in raw_syscalls/sys_enter raw_syscalls/sys_exit kprobes/shopen kprobes/shtpm kprobes/shtpmr sched/sched_process_exec sched/sched_process_exit exceptions/page_fault_user; do
+	test -d $I/events/$e || { echo "no event $e"; continue; }
+	echo 'comm ~ "shirudo*"' > $I/events/$e/filter || echo "no filter $e"
+	echo 1 > $I/events/$e/enable || echo "no enable $e"
+done
+echo 'prev_comm ~ "shirudo*" || next_comm ~ "shirudo*"' > $I/events/sched/sched_switch/filter && echo 1 > $I/events/sched/sched_switch/enable
+cd /
+run() {
+	n=$1; shift; i=0
+	while [ $i -lt $n ]; do
+		echo "CMD $*" > $I/trace_marker
+		"$S" "$@" >/dev/null 2>&1
+		echo "RC $? $*" > $I/trace_marker
+		i=$((i+1))
+	done
+}
+run 10 version
+run 10 upatch list --json
+run 10 status --json
+run 10 init --check-only
+run 10 init
+echo 0 > $I/tracing_on
+echo "=== stats"
+cat $I/per_cpu/cpu*/stats
+echo "=== trace"
+cat $I/trace
 `,
 		ledgerUnits: `for p in /proc/[0-9]*; do
 	read -r c < "$p/cgroup" 2>/dev/null && echo "${p#/proc/} ${c#0::}"
@@ -255,13 +296,14 @@ func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
 		{"trace", asRoot + "cat /sys/kernel/tracing/trace"},
 		{"journal", asRoot + "journalctl -b -o short-monotonic --no-pager"},
 		{"units", asRoot + "sh " + ledgerUnits},
+		{"shirudo", asRoot + "sh " + ledgerShirudo},
 	} {
 		if _, fetched[f.name], err = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, f.command); err != nil {
 			return Miss("fetching the %s: %v", f.name, err)
 		}
 	}
 	text, data, trace, journal := LedgerFiles(m.Tree.Name(), m.Rep+1)
-	for name, body := range map[string]string{trace: fetched["trace"], journal: fetched["journal"]} {
+	for name, body := range map[string]string{trace: fetched["trace"], journal: fetched["journal"], fmt.Sprintf("%s-%d.shirudo.txt", m.Tree.Name(), m.Rep+1): fetched["shirudo"]} {
 		if err := os.WriteFile(filepath.Join(m.Keep, name), []byte(body), 0o644); err != nil { //nolint:gosec // for a person, and for Perfetto
 			return fmt.Errorf("keeping %s: %w", name, err)
 		}
