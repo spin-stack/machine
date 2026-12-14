@@ -24,13 +24,14 @@ commit did before: another space's command in tpm2_prepare_space(), and
 any command without a space in tpm_transmit(), which the kernel's own
 commands and /dev/tpm0's reach. A command that fails between prepare
 and commit saves them too. The space's release flushes them. All of it
-runs under the chip's tpm_mutex, as before; a release that cannot reach
-the TPM takes the mutex to mark the contexts it leaves loaded as having
-no owner, and the next user of the TPM flushes them first.
+runs under the chip's tpm_mutex or with its ops_sem held for writing,
+as before; a release that cannot reach the TPM takes both, in that
+order, to mark the contexts it leaves loaded as having no owner, and the
+next user of the TPM flushes them first.
 
-A save that fails used to fail the space's own command. It now happens
-in another user's command, so the contexts are flushed there and the
-space's next command fails with the error instead.
+A save that fails used to fail the space's own command. When it now
+happens in another user's command, the contexts are flushed there and
+the space's next command fails with the error instead.
 
 A resident space may still name a context the TPM has since flushed,
 such as a session used without continueSession, which the save after
@@ -48,9 +49,9 @@ Assisted-by: LLM
  drivers/char/tpm/tpm-dev-common.c |   2 +-
  drivers/char/tpm/tpm-interface.c  |   3 +
  drivers/char/tpm/tpm.h            |   2 +
- drivers/char/tpm/tpm2-space.c     | 218 ++++++++++++++++++++++++------
+ drivers/char/tpm/tpm2-space.c     | 228 ++++++++++++++++++++++++------
  include/linux/tpm.h               |   8 ++
- 5 files changed, 191 insertions(+), 42 deletions(-)
+ 5 files changed, 201 insertions(+), 42 deletions(-)
 
 diff --git a/drivers/char/tpm/tpm-dev-common.c b/drivers/char/tpm/tpm-dev-common.c
 index 6700423..90abc59 100644
@@ -93,7 +94,7 @@ index d19c8e0..0553818 100644
  		       size_t cmdsiz);
  int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space, void *buf,
 diff --git a/drivers/char/tpm/tpm2-space.c b/drivers/char/tpm/tpm2-space.c
-index 5b0f233..3813826 100644
+index 5b0f233..aa2a99e 100644
 --- a/drivers/char/tpm/tpm2-space.c
 +++ b/drivers/char/tpm/tpm2-space.c
 @@ -15,6 +15,8 @@
@@ -105,7 +106,7 @@ index 5b0f233..3813826 100644
  static void tpm2_flush_sessions(struct tpm_chip *chip, struct tpm_space *space)
  {
  	int i;
-@@ -47,8 +49,25 @@ void tpm2_del_space(struct tpm_chip *chip, struct tpm_space *space)
+@@ -47,8 +49,27 @@ void tpm2_del_space(struct tpm_chip *chip, struct tpm_space *space)
  {
  
  	if (tpm_try_get_ops(chip) == 0) {
@@ -123,16 +124,18 @@ index 5b0f233..3813826 100644
 +		 * loaded have no owner left, and are flushed before anything
 +		 * else uses the TPM.
 +		 */
++		down_read(&chip->ops_sem);
 +		mutex_lock(&chip->tpm_mutex);
 +		if (chip->resident == space) {
 +			chip->resident = NULL;
 +			chip->space_orphan = true;
 +		}
 +		mutex_unlock(&chip->tpm_mutex);
++		up_read(&chip->ops_sem);
  	}
  
  	kfree(space->context_buf);
-@@ -206,6 +225,90 @@ static int tpm2_load_space(struct tpm_chip *chip)
+@@ -206,6 +227,94 @@ static int tpm2_load_space(struct tpm_chip *chip)
  	return 0;
  }
  
@@ -140,10 +143,12 @@ index 5b0f233..3813826 100644
 + * Save the resident space's objects and sessions into it and take them out
 + * of the TPM. A context that is gone from the TPM, such as a session the
 + * TPM flushed after its last use, is forgotten, as tpm2_save_space() does.
-+ * If the TPM cannot save them, they are flushed and the space's next
-+ * command fails with the error, as its own command would have before.
++ * If the TPM cannot save them, they are flushed and the error returned. When
++ * the space's own command is not the one that unloads it (@own false), its
++ * next command fails with the error instead, as its own command would have
++ * before.
 + */
-+static void tpm2_unload_resident(struct tpm_chip *chip)
++static int tpm2_unload_resident(struct tpm_chip *chip, bool own)
 +{
 +	struct tpm_space *space = chip->resident;
 +	int rc;
@@ -151,11 +156,11 @@ index 5b0f233..3813826 100644
 +	if (chip->space_orphan) {
 +		chip->space_orphan = false;
 +		tpm2_flush_space(chip);
-+		return;
++		return 0;
 +	}
 +
 +	if (!space)
-+		return;
++		return 0;
 +
 +	chip->resident = NULL;
 +	rc = tpm2_save_space(chip);
@@ -163,8 +168,9 @@ index 5b0f233..3813826 100644
 +		tpm2_flush_space(chip);
 +		memset(space->context_tbl, 0, sizeof(space->context_tbl));
 +		memset(space->session_tbl, 0, sizeof(space->session_tbl));
-+		space->lost = rc;
-+		return;
++		if (!own)
++			space->lost = rc;
++		return rc;
 +	}
 +
 +	memcpy(&space->context_tbl, &chip->work_space.context_tbl,
@@ -175,6 +181,7 @@ index 5b0f233..3813826 100644
 +	       space->buf_size);
 +	memcpy(space->session_buf, chip->work_space.session_buf,
 +	       space->buf_size);
++	return 0;
 +}
 +
 +/**
@@ -188,7 +195,7 @@ index 5b0f233..3813826 100644
 +void tpm2_evict_space(struct tpm_chip *chip)
 +{
 +	if (!chip->space_busy)
-+		tpm2_unload_resident(chip);
++		tpm2_unload_resident(chip, false);
 +}
 +
 +/*
@@ -223,7 +230,7 @@ index 5b0f233..3813826 100644
  static bool tpm2_map_to_phandle(struct tpm_space *space, void *handle)
  {
  	u32 vhandle = be32_to_cpup((__be32 *)handle);
-@@ -295,27 +398,41 @@ int tpm2_prepare_space(struct tpm_chip *chip, struct tpm_space *space, u8 *cmd,
+@@ -295,27 +404,44 @@ int tpm2_prepare_space(struct tpm_chip *chip, struct tpm_space *space, u8 *cmd,
  	if (cc < 0)
  		return cc;
  
@@ -245,11 +252,14 @@ index 5b0f233..3813826 100644
  		return rc;
  	}
  
-+	if (chip->resident == space && tpm2_space_full(chip, cc))
-+		tpm2_unload_resident(chip);
++	if (chip->resident == space && tpm2_space_full(chip, cc)) {
++		rc = tpm2_unload_resident(chip, true);
++		if (rc)
++			return rc;
++	}
 +
 +	if (chip->resident != space) {
-+		tpm2_unload_resident(chip);
++		tpm2_unload_resident(chip, false);
 +
 +		memcpy(&chip->work_space.context_tbl, &space->context_tbl,
 +		       sizeof(space->context_tbl));
@@ -280,7 +290,7 @@ index 5b0f233..3813826 100644
  	chip->last_cc = cc;
  	return 0;
  }
-@@ -325,6 +442,18 @@ static bool tpm2_add_session(struct tpm_chip *chip, u32 handle)
+@@ -325,6 +451,19 @@ static bool tpm2_add_session(struct tpm_chip *chip, u32 handle)
  	struct tpm_space *space = &chip->work_space;
  	int i;
  
@@ -290,7 +300,8 @@ index 5b0f233..3813826 100644
 +	 * session, only once the session it named is gone.
 +	 */
 +	for (i = 0; i < ARRAY_SIZE(space->session_tbl); i++) {
-+		if ((space->session_tbl[i] & 0xFFFFFF) == (handle & 0xFFFFFF)) {
++		if (space->session_tbl[i] &&
++		    (space->session_tbl[i] & 0xFFFFFF) == (handle & 0xFFFFFF)) {
 +			space->session_tbl[i] = handle;
 +			return true;
 +		}
@@ -299,7 +310,7 @@ index 5b0f233..3813826 100644
  	for (i = 0; i < ARRAY_SIZE(space->session_tbl); i++)
  		if (space->session_tbl[i] == 0)
  			break;
-@@ -340,6 +469,14 @@ static u32 tpm2_map_to_vhandle(struct tpm_space *space, u32 phandle, bool alloc)
+@@ -340,6 +479,14 @@ static u32 tpm2_map_to_vhandle(struct tpm_space *space, u32 phandle, bool alloc)
  {
  	int i;
  
@@ -314,7 +325,7 @@ index 5b0f233..3813826 100644
  	for (i = 0; i < ARRAY_SIZE(space->context_tbl); i++) {
  		if (alloc) {
  			if (!space->context_tbl[i]) {
-@@ -526,38 +663,37 @@ int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space,
+@@ -526,38 +673,37 @@ int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space,
  		return 0;
  
  	rc = tpm2_map_response_header(chip, chip->last_cc, buf, *bufsiz);
@@ -324,7 +335,7 @@ index 5b0f233..3813826 100644
  	if (rc) {
 -		tpm2_flush_space(chip);
 -		goto out;
-+		tpm2_unload_resident(chip);
++		tpm2_unload_resident(chip, true);
 +		dev_err(&chip->dev, "%s: error %d\n", __func__, rc);
 +		return rc;
  	}
@@ -373,7 +384,7 @@ index 5b0f233..3813826 100644
 -	dev_err(&chip->dev, "%s: error %d\n", __func__, rc);
 -	return rc;
 +	chip->space_busy = false;
-+	tpm2_unload_resident(chip);
++	tpm2_unload_resident(chip, true);
  }
  
  /*
