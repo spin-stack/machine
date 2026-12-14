@@ -322,9 +322,11 @@ func attests(t *testing.T, w *rollbackGuest, booted machine.Spec) {
 	}
 	kernel := func(v []byte) string { return fmt.Sprintf("--expect-pcr=4=%x", v) }
 	rest := func(v []byte) string { return fmt.Sprintf("--expect-bind-pcr=9=%x", v) }
-	if said, err := verify(kernel(pcrs[4]), rest(pcrs[9])); err != nil {
+	said, err := verify(kernel(pcrs[4]), rest(pcrs[9]))
+	if err != nil {
 		t.Fatalf("the evidence does not hold to the PCRs the machine computes for its boot: %v\n%s", err, said)
 	}
+	t.Logf("the evidence holds to PCR 4 %x and PCR 9 at binding %x: %s", pcrs[4], pcrs[9], said)
 	for what, pins := range map[string][]string{
 		"a kernel":                    {kernel(off(pcrs[4])), rest(pcrs[9])},
 		"a command line or an initrd": {kernel(pcrs[4]), rest(off(pcrs[9]))},
