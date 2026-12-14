@@ -286,8 +286,8 @@ func TestStopEscalatesUntilQEMUEnds(t *testing.T) {
 	}{
 		{"obeys", "running", 0, 0, GuestShutdown, "query-status system_powerdown"},
 		// A guest that is not running cannot answer its button: QEMU is asked to quit.
-		{"obeys", "prelaunch", 0, 0, "host-qmp-quit", "query-status quit"},
-		{"ignores-button", "running", 0, 0, "host-qmp-quit", "query-status system_powerdown quit"},
+		{"obeys", "prelaunch", 0, 0, HostQuit, "query-status quit"},
+		{"ignores-button", "running", 0, 0, HostQuit, "query-status system_powerdown quit"},
 		{"ignores-all", "running", -1, syscall.SIGKILL, "", "query-status system_powerdown quit"},
 		// A QEMU loading a state answers nothing, and is killed once the status goes unanswered.
 		{"busy", "running", -1, syscall.SIGKILL, "", "query-status"},
@@ -335,8 +335,14 @@ func TestStopEscalatesUntilQEMUEnds(t *testing.T) {
 			mu.Unlock()
 			// Each step is bounded: a QEMU deaf to all of it is killed after the button's and
 			// quit's waits, and one that answers nothing after the status's.
-			if limit := powerOffWait + quitWait + 3*answerWait; took > limit {
-				t.Errorf("Stop took %v, over every step's bound %v", took, limit)
+			if limit := p.StopBound(); took > limit {
+				t.Errorf("Stop took %v, over its bound %v", took, limit)
+			}
+			// A guest deaf to its button is given its whole power-off before QEMU is asked to quit,
+			// and a QEMU deaf to quit its whole quit before it is killed.
+			least := map[string]time.Duration{"ignores-button": powerOffWait, "ignores-all": powerOffWait + quitWait}[c.mode]
+			if took < least {
+				t.Errorf("Stop took %v, less than the %v its steps give the guest and QEMU", took, least)
 			}
 			if again := p.Stop(context.Background()); again.State != e.State {
 				t.Errorf("a second Stop said %s, the first %s", again.State, e.State)
@@ -347,6 +353,77 @@ func TestStopEscalatesUntilQEMUEnds(t *testing.T) {
 				t.Error("Exited is open once Stop has returned")
 			}
 		})
+	}
+}
+
+// StopQEMU is Stop's steps over a QEMU Start did not start: the caller's exit and kill. It says
+// which step ended QEMU, kills at once when there is no monitor to ask, and kills nothing that has
+// exited.
+func TestStopQEMUSaysWhichStepEndedIt(t *testing.T) {
+	refused := errors.New("kill refused")
+	for _, c := range []struct {
+		name, mode string
+		noMonitor  bool
+		exited     bool
+		killErr    error
+		want       StopStep
+		killed     bool
+	}{
+		{"a guest that powers off at its button", "obeys", false, false, nil, StopPoweredOff, false},
+		{"a guest deaf to its button", "ignores-button", false, false, nil, StopQuit, false},
+		{"a QEMU deaf to it all", "ignores-all", false, false, nil, StopKilled, true},
+		{"a QEMU with no monitor to ask", "obeys", true, false, nil, StopKilled, true},
+		{"a QEMU that had exited", "obeys", false, true, nil, StopExited, false},
+		{"a kill that fails", "ignores-all", false, false, refused, StopKilled, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("FAKE_STATUS", "running")
+			p, err := startFake(t, ctx(t), c.mode, Spec{}, StartOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			exited := p.Exited()
+			if c.exited {
+				done := make(chan struct{})
+				close(done)
+				exited = done
+			}
+			m := p.QEMU
+			if c.noMonitor {
+				m = nil
+			}
+			killed := false
+			step, err := StopQEMU(ctx(t), m, exited, func() error {
+				killed = true
+				if c.killErr != nil {
+					return c.killErr
+				}
+				return p.cmd.Process.Kill()
+			})
+			if step != c.want || killed != c.killed || !errors.Is(err, c.killErr) {
+				t.Errorf("StopQEMU = %d, %v, killed %t; want %d, %v, killed %t", step, err, killed, c.want, c.killErr, c.killed)
+			}
+		})
+	}
+}
+
+// The bound of a stop is StopWait, then each process beside QEMU's wait to follow it out, then the
+// monitor's last lines.
+func TestAStopsBoundCountsEachProcessBesideQEMU(t *testing.T) {
+	plain, err := startFake(t, ctx(t), "obeys", Spec{}, StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, o, _ := tpmSpec(t, "swtpm")
+	withTPM, err := startFake(t, ctx(t), "obeys", s, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := plain.StopBound(), StopWait+answerWait; got != want {
+		t.Errorf("a machine with nothing beside it is bounded by %v, want %v", got, want)
+	}
+	if got, want := withTPM.StopBound()-plain.StopBound(), besideWait; got != want {
+		t.Errorf("a swtpm beside QEMU adds %v to the bound, want %v", got, want)
 	}
 }
 

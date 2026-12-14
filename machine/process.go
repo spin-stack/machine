@@ -392,35 +392,69 @@ func (p *Process) Kill() Exit {
 	return p.Wait()
 }
 
-// Stop ends QEMU, asking first: a running guest's power button, then QEMU's quit, then SIGKILL,
-// each step given a bounded time to end it (powerOffWait, quitWait) and ctx bounding all but the
-// last. A monitor that does not answer within answerWait is a QEMU busy, as one loading a state
-// is, or a monitor closed: it is killed. Stop returns how QEMU ended, and again on a second call.
+// Stop ends QEMU in StopQEMU's steps and returns how it ended, once Wait has it, and again on a
+// second call. StopBound bounds it, but for the kernel's reap of a QEMU it killed.
 func (p *Process) Stop(ctx context.Context) Exit {
 	p.stopping.Lock()
 	defer p.stopping.Unlock()
-	select {
-	case <-p.exited:
-		return p.exit
-	default:
-	}
-	actx, cancel := context.WithTimeout(ctx, answerWait)
-	st, err := p.Status(actx)
-	cancel()
-	if err != nil {
-		return p.Kill()
-	}
-	if st == Running && p.ask(ctx, p.Shutdown, powerOffWait) {
-		return p.exit
-	}
-	if p.ask(ctx, p.Quit, quitWait) {
-		return p.exit
-	}
-	return p.Kill()
+	_, _ = StopQEMU(ctx, p.QEMU, p.exited, p.cmd.Process.Kill) // Wait says how it ended, a kill that failed included
+	return p.Wait()
 }
 
-// ask sends one of Stop's commands and says whether QEMU exited within d of it.
-func (p *Process) ask(ctx context.Context, command func(context.Context) error, d time.Duration) bool {
+// StopBound is the longest Stop takes, but for the kernel's reap of a QEMU it killed: StopWait,
+// then the wait for each process beside QEMU to follow it out and for the monitor's last lines.
+func (p *Process) StopBound() time.Duration {
+	return StopWait + time.Duration(len(p.besides))*besideWait + answerWait
+}
+
+// StopWait is the longest StopQEMU asks before it kills: the status, the power button and the
+// guest's power-off, quit and QEMU's exit.
+const StopWait = answerWait + (answerWait + powerOffWait) + (answerWait + quitWait)
+
+// StopStep is the step of StopQEMU that QEMU ended at.
+type StopStep int
+
+const (
+	// StopExited is a QEMU that had exited before it was asked anything.
+	StopExited StopStep = iota
+	// StopPoweredOff is a running guest that powered itself off at its power button.
+	StopPoweredOff
+	// StopQuit is a QEMU that quit when asked.
+	StopQuit
+	// StopKilled is a QEMU sent SIGKILL: StopQEMU returns once it is sent, not once QEMU is reaped.
+	StopKilled
+)
+
+// StopQEMU ends the QEMU m is the monitor of, asking first: a running guest's power button, then
+// QEMU's quit, then kill, each step given a bounded time to end it (powerOffWait, quitWait) and
+// ctx bounding all but the last. A monitor that does not answer within answerWait is a QEMU busy,
+// as one loading a state is, or a monitor closed: it is killed. exited is closed once QEMU has
+// exited, or later, as Stop's is after the processes beside QEMU: the step is as exact as exited.
+// It is Stop's steps, for a QEMU that Start did not start, as one a caller before this one
+// started, which the caller kills; nil m is a machine with no monitor to ask, killed at once. The
+// error is kill's.
+func StopQEMU(ctx context.Context, m *QEMU, exited <-chan struct{}, kill func() error) (StopStep, error) {
+	select {
+	case <-exited:
+		return StopExited, nil
+	default:
+	}
+	if m != nil {
+		actx, cancel := context.WithTimeout(ctx, answerWait)
+		st, err := m.Status(actx)
+		cancel()
+		if err == nil && st == Running && ask(ctx, m.Shutdown, exited, powerOffWait) {
+			return StopPoweredOff, nil
+		}
+		if err == nil && ask(ctx, m.Quit, exited, quitWait) {
+			return StopQuit, nil
+		}
+	}
+	return StopKilled, kill()
+}
+
+// ask sends one of StopQEMU's commands and says whether QEMU exited within d of it.
+func ask(ctx context.Context, command func(context.Context) error, exited <-chan struct{}, d time.Duration) bool {
 	actx, cancel := context.WithTimeout(ctx, answerWait)
 	err := command(actx)
 	cancel()
@@ -430,7 +464,7 @@ func (p *Process) ask(ctx context.Context, command func(context.Context) error, 
 	wctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	select {
-	case <-p.exited:
+	case <-exited:
 		return true
 	case <-wctx.Done():
 		return false

@@ -48,7 +48,7 @@ func TestARealQEMUStartsAndEnds(t *testing.T) {
 	defer func() { _ = other.Close() }()
 	// Held, the guest cannot answer its button: Stop quits QEMU.
 	e := p.Stop(c)
-	if e.State.ExitCode() != 0 || e.End == nil || e.End.Reason != "host-qmp-quit" {
+	if e.State.ExitCode() != 0 || e.End == nil || e.End.Reason != HostQuit {
 		t.Errorf("Stop of a held machine: %s", e)
 	}
 	t.Logf("stopped: %s", e)
