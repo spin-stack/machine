@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -204,26 +203,8 @@ func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
 	plugged := m.Plug(qmp)
 	defer mc.Stop()
 
-	var first net.Conn
-	for first == nil && time.Now().Before(deadline) {
-		if first, err = DialVsock(cid); err != nil {
-			if err := mc.Exited(); err != nil {
-				return err
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
-	}
-	if first == nil {
-		return Miss("sshd never accepted on vsock; spin-machine: %s", strings.TrimSpace(mc.Stderr.String()))
-	}
-	// On the connection accepted, as ssh-first's first login (#450).
-	_, why := m.Key.session(first, cid, xssh.KeyExchangeMLKEM768X25519, ledgerCommand)
-	for why != nil && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-		_, _, why = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, ledgerCommand)
-	}
-	if why != nil {
-		return Miss("sshd accepted and no login came: %v", why)
+	if _, err := m.firstLogin(mc, cid, t0, deadline, ledgerCommand); err != nil {
+		return err
 	}
 	login := time.Since(t0)
 	if err := plugged(); err != nil {

@@ -6,10 +6,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -85,34 +83,9 @@ func (sshFirst) Measure(_ context.Context, m *Measurement) error {
 	}()
 
 	deadline := t0.Add(60 * time.Second)
-	var accepts time.Duration
-	var first net.Conn
-	for time.Now().Before(deadline) {
-		if c, err := DialVsock(cid); err == nil {
-			accepts, first = time.Since(t0), c
-			break
-		}
-		if err := mc.Exited(); err != nil {
-			return err
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	if first == nil {
-		return Miss("sshd never accepted on vsock; spin-machine: %s", strings.TrimSpace(mc.Stderr.String()))
-	}
-	// The first login runs over the connection accepted. A login on a new one, after the accepted
-	// one closed, had sshd start a session for that one on the guest's one vCPU beside the login
-	// timed, which spin, opening the user's connection once, never makes it do (#450).
-	why := m.Key.LoginOn(first, cid, xssh.KeyExchangeMLKEM768X25519)
-	if why != nil {
-		m.Logf("the login on the connection accepted failed, logging in again: %v", why)
-	}
-	for why != nil && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-		_, why = m.Key.Login(cid, xssh.KeyExchangeMLKEM768X25519)
-	}
-	if why != nil {
-		return Miss("sshd accepted and no login came: %v", why)
+	accepts, err := m.firstLogin(mc, cid, t0, deadline, "true")
+	if err != nil {
+		return err
 	}
 	login := time.Since(t0)
 	if err := plugged(); err != nil {
