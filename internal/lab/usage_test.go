@@ -26,7 +26,7 @@ import (
 // a running machine of one disk does, and returns the machine attached to it.
 func fakeMonitor(t *testing.T) *machine.QEMU {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "usage")
+	dir, err := shortDir()
 	if err != nil {
 		t.Fatal(err)
 	}

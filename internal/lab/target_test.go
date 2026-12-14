@@ -145,7 +145,7 @@ func TestATreeRefusedWhenItsRecordIsReadIsRefusedAtOnce(t *testing.T) {
 	}
 
 	silent, _ := recordTree(t, "silent", true, held(t))
-	if err := os.WriteFile(silent.SpinMachine(), []byte(strings.Replace(mustRead(t, silent.SpinMachine()),
+	if err := os.WriteFile(silent.SpinMachine(), []byte(strings.Replace(read(t, silent.SpinMachine()),
 		`[ -S "$3" ] && echo`, `echo "no monitor" >&2; exit 1; echo`, 1)), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -172,13 +172,4 @@ func TestARestoreNamesTheRecordItIsHanded(t *testing.T) {
 	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--disk-under", "/tree/shirudo/rootfs.qcow2", "--target", "/m/record.json"); !slices.Equal(got, want) {
 		t.Errorf("on the shirudo machine: %q, want %q", got, want)
 	}
-}
-
-func mustRead(t *testing.T, path string) string {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
