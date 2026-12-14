@@ -1123,7 +1123,7 @@ func TestOSVFindingsAreOneLineEach(t *testing.T) {
 
 // ghRelease is a gh that knows one release and downloads what it is asked for.
 const ghRelease = `case "$1 $2" in
-"release view") echo v20261119.01;;
+"release list") echo v20261119.01;;
 "release download") d=""; while [ $# -gt 0 ]; do case "$1" in -D) d=$2;; -p) mkdir -p "$d"; echo "$2" > "$d/$2";; esac; shift; done;;
 "issue list") echo '[]';;
 "issue create") echo https://x/issues/1;;
@@ -1273,7 +1273,7 @@ func TestQEMUCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
 	}
 	sum, _ := build.FileSHA256(tarball)
 	gh := `case "$1 $2" in
-"release view") echo v20261119.01;;
+"release list") echo v20261119.01;;
 "release download") d=""; while [ $# -gt 0 ]; do [ "$1" = -D ] && d=$2; shift; done; mkdir -p "$d"
   cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256";;
 esac`
@@ -1303,7 +1303,7 @@ func TestCVEsOfAReleaseAreOfItsSignedTarball(t *testing.T) {
 	}
 	sum, _ := build.FileSHA256(tarball)
 	gh := `case "$1 $2" in
-"release view") echo v20261119.01;;
+"release list") echo v20261119.01;;
 "release download") d=""; while [ $# -gt 0 ]; do [ "$1" = -D ] && d=$2; shift; done; mkdir -p "$d"
   cp ` + tarball + ` "$d"/; echo "SUM  spin-machine-v20261119.01-linux-x86_64.tar.gz" > "$d/spin-machine-v20261119.01-linux-x86_64.tar.gz.sha256";;
 esac`

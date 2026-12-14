@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -42,7 +43,8 @@ func (g *GitHub) gh(args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// LatestRelease is the newest published release's tag.
+// LatestRelease is the newest published release's tag, withdrawn ones left out: what anything
+// takes next, and what GitHub's latest is kept as (releases withdraw).
 //
 // mutate-lane: TestTheLabTalksToGitHub
 func (g *GitHub) LatestRelease() (string, error) {
@@ -53,10 +55,13 @@ func (g *GitHub) LatestRelease() (string, error) {
 	}
 	tag := strings.TrimSpace(string(out))
 	if tag == "" {
-		return "", fmt.Errorf("%s has no published release", g.Repo)
+		return "", fmt.Errorf("%s: %w", g.Repo, ErrNoRelease)
 	}
 	return tag, nil
 }
+
+// ErrNoRelease is a repository with no release published and not withdrawn.
+var ErrNoRelease = errors.New("no published release")
 
 // Published is a release on GitHub: its tag, and whether it was withdrawn (releases withdraw).
 // GitHub shows a withdrawn release as a prerelease, and its "latest release", which go-tools'

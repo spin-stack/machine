@@ -21,12 +21,6 @@ import (
 	"github.com/spin-stack/machine/internal/scan"
 )
 
-// newestRelease is the newest published release's tag: what anything takes next, so what is
-// scanned. One still pinned somewhere is its consumer's to scan.
-func newestRelease(ctx context.Context) (string, error) {
-	return gh(ctx, "release", "view", "--json", "tagName", "-q", ".tagName")
-}
-
 func osvCmd() *cobra.Command {
 	var issues bool
 	c := &cobra.Command{
@@ -45,7 +39,7 @@ gets fixed. Needs gh and the network.`,
 			if err != nil {
 				return err
 			}
-			tag, err := newestRelease(c.Context())
+			tag, err := github().LatestRelease()
 			if err != nil {
 				return couldNot(err)
 			}
@@ -183,7 +177,7 @@ release.`,
 				}
 				version, sources = e.Version, filepath.Join(w.out, "kernel", "sources")
 			} else {
-				tag, err := newestRelease(c.Context())
+				tag, err := github().LatestRelease()
 				if err != nil {
 					return couldNot(err)
 				}
@@ -276,7 +270,7 @@ the run's summary. Needs git and the network; gh for a release.`,
 				}
 				version, sources = e.Version, filepath.Join(w.out, "qemu", "sources")
 			} else {
-				tag, err := newestRelease(c.Context())
+				tag, err := github().LatestRelease()
 				if err != nil {
 					return couldNot(err)
 				}
