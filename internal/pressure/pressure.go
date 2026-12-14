@@ -217,3 +217,9 @@ func SomeTotal(text []byte) (time.Duration, error) {
 	}
 	return 0, fmt.Errorf("no some total in %q", text)
 }
+
+// PollMillis is d as poll(2)'s timeout: whole milliseconds rounded up, so that a poll does not wake
+// a fraction of a millisecond early and turn again at once, and 0 for a d already past.
+func PollMillis(d time.Duration) int {
+	return int((max(0, d) + time.Millisecond - 1) / time.Millisecond)
+}

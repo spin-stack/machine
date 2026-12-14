@@ -146,3 +146,19 @@ func TestArmSaysWhatItCouldNotArm(t *testing.T) {
 		t.Errorf("a file that takes no trigger: %v", err)
 	}
 }
+
+func TestAPollWaitsWholeMillisecondsRoundedUp(t *testing.T) {
+	for d, want := range map[time.Duration]int{
+		-time.Second:              0,
+		0:                         0,
+		time.Nanosecond:           1,
+		time.Millisecond:          1,
+		time.Millisecond + 1:      2,
+		1500 * time.Millisecond:   1500,
+		1500*time.Millisecond + 1: 1501,
+	} {
+		if got := PollMillis(d); got != want {
+			t.Errorf("PollMillis(%v) = %d, want %d", d, got, want)
+		}
+	}
+}

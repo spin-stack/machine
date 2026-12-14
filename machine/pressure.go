@@ -635,9 +635,7 @@ func (h *hostTriggers) watch(stop *os.File, w *PressureWatch) {
 			fds[i] = unix.PollFd{Fd: int32(t.File.Fd()), Events: unix.POLLPRI}
 		}
 		fds[len(h.triggers)] = unix.PollFd{Fd: int32(stop.Fd()), Events: unix.POLLIN}
-		wait := max(time.Until(tick), 0)
-		// Rounded up: a poll that woke a fraction of a millisecond early would turn again at once.
-		if _, err := unix.Poll(fds, int((wait+time.Millisecond-1)/time.Millisecond)); err != nil && !errors.Is(err, unix.EINTR) {
+		if _, err := unix.Poll(fds, pressure.PollMillis(time.Until(tick))); err != nil && !errors.Is(err, unix.EINTR) {
 			return
 		}
 		at := time.Now()
