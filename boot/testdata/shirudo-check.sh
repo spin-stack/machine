@@ -19,8 +19,10 @@ journalctl -b -u shirudo-initrd.service -u shirudo.service -u shirudo-handover.s
 # The first NIC's coldplug starts the reconcile before the handover has adopted the initrd's
 # eventlog record, often before the handover's job is queued, and the reconcile refuses while that
 # record is pending: the unit failed in 20-50% of boots (#1005). The image's unit skips while it is
-# pending, and the handover of a shirudo from spin-stack/shirudo 35919585 on starts it after.
-if [ -e /etc/udev/rules.d/90-shirudo-xdp-reconcile.rules ] &&
+# pending, and the handover of a shirudo from spin-stack/shirudo 35919585 on starts it after. An
+# image whose unit does not skip, a release before that fix, which compat boots, still fails so
+# (#1123).
+if grep -qx 'ConditionPathExists=!/run/shirudo/eventlog.pending' /etc/systemd/system/shirudo-xdp-reconcile.service 2>/dev/null &&
 	journalctl -b -u shirudo-xdp-reconcile.service --no-pager -o cat | grep -q 'Failed with result'; then
 	journalctl -b -u shirudo-xdp-reconcile.service -u shirudo-handover.service --no-pager -o short-monotonic
 	echo "shirudo-xdp-reconcile.service failed in this boot"
