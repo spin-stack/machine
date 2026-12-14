@@ -74,6 +74,32 @@ func TestALateAnswerIsNotTheNextCallsAnswer(t *testing.T) {
 	}
 }
 
+// QEMU 10.2.1 answers a command its client left behind on the next connection to the monitor
+// (#1100): an answer meant for an earlier connection of this process, or of another process that
+// numbered its commands from 1, is not taken for the answer to a call on this one.
+func TestAnAnswerMeantForAnEarlierConnectionIsNotTaken(t *testing.T) {
+	earlier, m := start(t, Observer{})
+	left := do(bounded(t), earlier, echo, echoArgs{N: 1})
+	s, _ := m.next()
+	_ = m.answer(s, `{"n": 1}`)
+	if r := await(t, left); r.err != nil {
+		t.Fatal(r.err)
+	}
+	_ = earlier.Close()
+	stale := []uint64{s.ID, 1, 2, 3}
+
+	c, m := start(t, Observer{})
+	call := do(bounded(t), c, echo, echoArgs{N: 2})
+	s, _ = m.next()
+	for _, id := range stale {
+		_ = m.say(fmt.Sprintf(`{"return": {"n": -1}, "id": %d}`, id))
+	}
+	_ = m.answer(s, `{"n": 2}`)
+	if r := await(t, call); r.err != nil || r.r.N != 2 {
+		t.Errorf("a call answered after stale answers with ids %v = %+v, %v; want its own, 2", stale, r.r, r.err)
+	}
+}
+
 // A call whose ctx has ended sends nothing.
 func TestACallWithAnEndedCtxSendsNothing(t *testing.T) {
 	c, m := start(t, Observer{})
