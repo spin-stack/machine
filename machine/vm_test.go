@@ -2081,6 +2081,98 @@ func TestAnUndoAfterAnUnansweredAddKeepsItsSets(t *testing.T) {
 	}
 }
 
+// A disk's set that QEMU makes, or adds a read-only copy to, after the add-fd that handed it the
+// image gave up is still let go when the attach is undone: no node was asked for over it, and
+// nobody else would ever remove it, the image held open in QEMU for good (#1068's leak, a disk's).
+func TestADiskHandedOverAfterItsCallGaveUpIsLetGo(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// copy is whether the add-fd given up is the read-only copy's, into the set named.
+		copy bool
+	}{
+		{"the image's set", false},
+		{"the top's read-only copy", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sets fdsets
+			c, cancel := context.WithCancel(ctx(t))
+			added := make(chan struct{})
+			f := &fakeQEMU{}
+			f.answer = func(cl call) string {
+				if cl.Command == "qom-list" {
+					return ret(`[]`)
+				}
+				r, isSet := sets.answer(cl)
+				if _, named := cl.Args["fdset-id"]; cl.Command == "add-fd" && named == tc.copy {
+					cancel()
+					time.Sleep(answerWait / 10) // a main loop slow to answer, past the call's end
+					close(added)
+				}
+				if isSet {
+					return r
+				}
+				return ok
+			}
+			err := f.attach(t).AttachDisk(c, Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("AttachDisk = %v, want the caller's context's end", err)
+			}
+			<-added
+			if left := sets.left(); len(left) != 0 {
+				t.Errorf("QEMU still holds sets %v", left)
+			}
+		})
+	}
+}
+
+// A disk's add-fd has no bound of its own while its caller waits, and answerWait past the caller's
+// end: a QEMU slower than that bound still hands the disk over, and one that never answers has the
+// attach say so, ErrNoAnswer, for the caller to stop it.
+func TestADisksAddFDIsWaitedForOnlyPastItsCallersEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		leaves   bool // the caller gives up as the add-fd arrives
+		noAnswer bool
+	}{
+		{"QEMU slower than answerWait to a caller still there", false, false},
+		{"QEMU silent once the caller is gone", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			silent := make(chan struct{})
+			defer close(silent) // before the fake's cleanup, which waits for its answer
+			c, cancel := context.WithCancel(ctx(t))
+			f := &fakeQEMU{}
+			f.answer = func(cl call) string {
+				switch cl.Command {
+				case "qom-list":
+					return ret(`[]`)
+				case "add-fd":
+					if tc.leaves {
+						cancel()
+						<-silent
+					}
+					time.Sleep(answerWait + answerWait/5)
+					return ret(`{"fdset-id": 1, "fd": 20}`)
+				}
+				return ok
+			}
+			returned := make(chan error, 1)
+			go func() {
+				returned <- f.attach(t).AttachDisk(c, Disk{Serial: "ext", Readonly: true, Images: []Image{image(t, "raw")}})
+			}()
+			var err error
+			select {
+			case err = <-returned:
+			case <-time.After(5 * answerWait):
+				t.Fatalf("AttachDisk had not returned %s after it began", 5*answerWait)
+			}
+			if tc.noAnswer != errors.Is(err, ErrNoAnswer) || !tc.noAnswer && err != nil {
+				t.Errorf("AttachDisk = %v, saying QEMU did not answer: %t", err, tc.noAnswer)
+			}
+		})
+	}
+}
+
 // A detach asked again after one whose caller gave up once QEMU had let the device go lets go of
 // what that one left: the disk's nodes and descriptor sets, which hold its images open, each found
 // by its name, even under a node a release that stopped partway took. A disk bound to a place is no

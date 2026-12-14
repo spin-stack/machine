@@ -9,7 +9,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"time"
 
 	"github.com/spin-stack/machine/internal/qmpdef"
 	"github.com/spin-stack/machine/qmp"
@@ -208,14 +207,11 @@ func (m *QEMU) bind(ctx context.Context, s slot, d Disk) error {
 func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(context.Context) error, err error) {
 	var sets []int
 	var nodes []string
-	// unsure is a call of this one's that ended without QEMU's answer, the caller's ctx or the
-	// connection gone: QEMU may still have done it, a node this undo does not know of over a set.
+	// unsure is a blockdev-add of this one's that ended without QEMU's answer, the caller's ctx or
+	// the connection gone: QEMU may still have done it, a node this undo does not know of over a
+	// set. An add-fd leaves nothing unsure: its answer is waited for past the caller's end (heard).
 	unsure := false
-	release := func(ctx context.Context) error {
-		// Past the caller's cancel, since an undo left half done is the leak it is there to
-		// prevent, but bounded: a QEMU that answers nothing would hold the caller for ever.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWait)
-		defer cancel()
+	letGo := func(ctx context.Context) error {
 		var errs []error
 		for _, n := range slices.Backward(nodes) {
 			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: n}); err != nil {
@@ -241,10 +237,11 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 		}
 		return errors.Join(errs...)
 	}
+	// release is answered: past the caller's cancel, since an undo left half done is the leak it is
+	// there to prevent, but bounded, since a QEMU that answers nothing would hold the caller for ever.
+	release := func(ctx context.Context) error { return answered(ctx, letGo) }
 	defer func() {
 		if err != nil {
-			var refused *qmp.Error
-			unsure = !errors.As(err, &refused)
 			err = errors.Join(err, release(ctx))
 		}
 	}()
@@ -258,8 +255,12 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 		// drops the writable copy, leaving QEMU the read-only one to reopen the layer with -
 		// QEMU takes from a set only a descriptor of the access mode it asks for.
 		opaque := img.File.Name()
-		set, err := qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: img.File, Opaque: opaque})
-		if err != nil {
+		// Heard past the caller's end: its answer is the only name of the set QEMU made.
+		var set qmp.FDInfo
+		if err := heard(ctx, func(ctx context.Context) (err error) {
+			set, err = qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: img.File, Opaque: opaque})
+			return err
+		}); err != nil {
 			return "", nil, fmt.Errorf("disk %q: handing %s to QEMU: %w", d.Serial, opaque, err)
 		}
 		sets = append(sets, set.Set)
@@ -286,7 +287,13 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 			name string
 			node qmp.BlockNode
 		}{{file.NodeName, file}, {node, format}} {
+			// A caller already gone sends no add, and leaves nothing unsure.
+			if err := ctx.Err(); err != nil {
+				return "", nil, fmt.Errorf("disk %q: adding image %d: %w", d.Serial, j, err)
+			}
 			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevAdd, n.node); err != nil {
+				var refused *qmp.Error
+				unsure = !errors.As(err, &refused)
 				return "", nil, fmt.Errorf("disk %q: adding image %d: %w", d.Serial, j, err)
 			}
 			nodes = append(nodes, n.name)
@@ -294,10 +301,6 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 	}
 	return diskNode(d.Serial, 0), release, nil
 }
-
-// undoWait bounds an undo of addImages: a handful of commands QEMU answers at once, unless a
-// command the caller gave up on is still running ahead of them.
-const undoWait = 5 * time.Second
 
 // addReadOnlyCopy reopens f read-only and adds it to set.
 func (m *QEMU) addReadOnlyCopy(ctx context.Context, set int, f *os.File, opaque string) error {
