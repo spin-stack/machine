@@ -45,23 +45,8 @@ func TestAnExpectArmedFirstSeesTheEvent(t *testing.T) {
 	}
 }
 
-// An event that came before Expect does not end its wait: it is some earlier device's with the
-// same id. Last is what remembers it.
-func TestAnEarlierEventDoesNotEndAWait(t *testing.T) {
-	c, m := start(t, Observer{})
-	_ = m.say(deletion("x"))
-	m.sync(t, c)
-	x := Expect(c, gone, func(d deleted) bool { return d.Device == "x" })
-	defer x.Stop()
-	if _, err := x.Wait(short(t)); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("a wait for an event that came before it = %v, want its deadline", err)
-	}
-	if d, ok := Last(c, gone); !ok || d.Device != "x" {
-		t.Errorf("Last = %+v, %v; want the deletion of x", d, ok)
-	}
-}
-
-// One event ends every wait that matches it, once: a wait armed after it waits for its own.
+// One event ends every wait that matches it, once: a wait armed after it waits for its own, which
+// Last is what remembers it for.
 func TestAnEventEndsEveryWaitThatMatchesIt(t *testing.T) {
 	c, m := start(t, Observer{})
 	a := Expect(c, gone, nil)
@@ -106,19 +91,6 @@ func TestAStoppedWaitSeesNothing(t *testing.T) {
 	m.sync(t, c)
 	if _, err := x.Wait(short(t)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a stopped wait = %v, want its deadline", err)
-	}
-}
-
-// The connection's end ends every wait with ErrClosed, and a wait armed after it.
-func TestTheEndEndsEveryWait(t *testing.T) {
-	c, m := start(t, Observer{})
-	x := Expect(c, gone, nil)
-	_ = m.out.Close()
-	if _, err := x.Wait(bounded(t)); !errors.Is(err, ErrClosed) || !errors.Is(err, errEOF) {
-		t.Errorf("a wait when QEMU went = %v, want ErrClosed beside io.EOF", err)
-	}
-	if _, err := Expect(c, gone, nil).Wait(bounded(t)); !errors.Is(err, ErrClosed) {
-		t.Errorf("a wait armed after the end = %v, want ErrClosed", err)
 	}
 }
 

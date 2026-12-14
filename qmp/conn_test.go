@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-var errEOF = io.EOF
-
 // socketpair is the two ends of a QMP socket: the client's and QEMU's.
 func socketpair(t *testing.T) (client, qemu *net.UnixConn) {
 	t.Helper()
