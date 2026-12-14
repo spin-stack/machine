@@ -125,9 +125,8 @@ func verifyPasst(o Options) error {
 }
 
 // verifyTPM asks both halves of a machine's TPM what they can do: QEMU for its device and the
-// emulator backend, and swtpm for a TPM 2.0 that makes the RSA-3072 primaries shirudo's init makes.
-// A swtpm built without one of libtpms's algorithms still builds and starts, and the guest's
-// first TPM2_CreatePrimary is what fails.
+// emulator backend, and swtpm for a TPM 2.0. swtpm names RSA's sizes and no curve, so whether its
+// TPM makes the P-256 primary shirudo's init makes is `task boot:tpm`'s.
 func verifyTPM(o Options) error {
 	qemu := filepath.Join(o.Out, "bin", QEMUBinaries[0])
 	devices, err := output(qemu, "-device", "help")
@@ -152,10 +151,8 @@ func verifyTPM(o Options) error {
 	if err != nil {
 		return fmt.Errorf("asking swtpm what its TPM can do: %w", err)
 	}
-	for _, c := range []string{"tpm-2.0", "rsa-keysize-3072"} {
-		if !strings.Contains(caps, `"`+c+`"`) {
-			return fmt.Errorf("swtpm does not offer %s: %s", c, caps)
-		}
+	if !strings.Contains(caps, `"tpm-2.0"`) {
+		return fmt.Errorf("swtpm does not offer tpm-2.0: %s", caps)
 	}
 	return nil
 }

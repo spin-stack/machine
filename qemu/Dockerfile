@@ -690,9 +690,10 @@ RUN cd swtpm && \
     make -j"$(nproc)" -C src/swtpm LDFLAGS=-all-static LIBS="$(pkg-config --static --libs gobject-2.0 glib-2.0)" && \
     install -D -m 0755 -s src/swtpm/swtpm /opt/swtpm/bin/swtpm
 
-# Asked of the binary, as QEMU's devices are: static and hardened, and a TPM 2.0 that offers
-# RSA-3072, the size of shirudo's primaries. --print-capabilities is swtpm saying what libtpms was
-# built with, which a missing OpenSSL algorithm takes out without failing the build.
+# Asked of the binary, as QEMU's devices are: static and hardened, and a TPM 2.0 that takes a
+# profile. --print-capabilities is swtpm saying what libtpms was built with; it names RSA's sizes
+# and no curve, so the P-256 and P-384 keys shirudo makes are held by `task boot:tpm` and
+# `task boot:shirudo`, which make them.
 RUN b=/opt/swtpm/bin/swtpm && \
     ! readelf -lW "$b" | grep -q INTERP || { echo "ERROR: $b wants a dynamic loader"; exit 1; }; \
     ! readelf -dW "$b" | grep -q NEEDED || { echo "ERROR: $b has shared library dependencies"; exit 1; }; \
@@ -701,10 +702,10 @@ RUN b=/opt/swtpm/bin/swtpm && \
     case "$(readelf -lW "$b" | grep GNU_STACK)" in *RWE*|'') echo "ERROR: $b has an executable stack"; exit 1 ;; esac; \
     [ "$(objdump -d --no-show-raw-insn "$b" | grep -c '%fs:0x28')" -gt 0 ] || { echo "ERROR: $b has no stack canaries"; exit 1; }; \
     caps=$("$b" socket --tpm2 --print-capabilities) && echo "$caps" && \
-    for c in '"tpm-2.0"' '"rsa-keysize-3072"' '"cmdarg-profile"'; do \
+    for c in '"tpm-2.0"' '"cmdarg-profile"'; do \
         case "$caps" in *"$c"*) ;; *) echo "ERROR: $b does not offer $c"; exit 1 ;; esac; \
     done && \
-    echo "OK: swtpm is static and hardened, and its TPM 2.0 offers RSA-3072"
+    echo "OK: swtpm is static and hardened, and offers a TPM 2.0"
 
 # qemu/swtpm/openssl-unconfigured.patch, held by what it is for: an OpenSSL configuration file
 # whose provider cannot load leaves an unpatched swtpm no algorithm, and it exits at its TPM's

@@ -112,11 +112,8 @@ func TestAQEMUTreeVerifiesOnlyWhole(t *testing.T) {
 		}, "asking qemu-system-x86_64 for its TPM backends"},
 		{"no swtpm", func(out string) { _ = os.Remove(filepath.Join(out, "bin/swtpm")) }, "missing swtpm"},
 		{"a swtpm that cannot say", func(out string) { script(t, filepath.Join(out, "bin/swtpm"), "exit 1") }, "asking swtpm what its TPM can do"},
-		{"a swtpm without RSA-3072", func(out string) {
-			script(t, filepath.Join(out, "bin/swtpm"), `echo '{ "features": [ "tpm-2.0", "rsa-keysize-2048" ] }'`)
-		}, "does not offer rsa-keysize-3072"},
 		{"a swtpm without TPM 2.0", func(out string) {
-			script(t, filepath.Join(out, "bin/swtpm"), `echo '{ "features": [ "tpm-1.2", "rsa-keysize-3072" ] }'`)
+			script(t, filepath.Join(out, "bin/swtpm"), `echo '{ "features": [ "tpm-1.2", "rsa-keysize-2048" ] }'`)
 		}, "does not offer tpm-2.0"},
 		{"no passt", func(out string) { _ = os.Remove(filepath.Join(out, "bin/passt")) }, "missing passt"},
 		{"a passt that cannot say", func(out string) { script(t, filepath.Join(out, "bin/passt"), "exit 1") }, "asking passt for its options"},

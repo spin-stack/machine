@@ -34,7 +34,7 @@ tasks:
   tpm:
     desc: >-
       A machine with a TPM (machine.Spec.TPM) at spin's shape: the guest sees /dev/tpm0 and
-      /dev/tpmrm0 and, through the second, makes an RSA-3072 primary, extends PCR 16 and writes an
+      /dev/tpmrm0 and, through the second, makes a P-256 primary, extends PCR 16 and writes an
       NV index (boot/tpmcheck, a static binary put in a copy of the image), and reads the firmware's
       event log, which has the events the machine named and which every PCR bank replays to
       (qemu/qboot/tpm.patch); a checkpoint resumed onto
