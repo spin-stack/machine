@@ -345,7 +345,7 @@ p, err := machine.Start(ctx, spec, machine.StartOptions{
 	Pressure: l.Watch(func(e machine.Pressure) { /* must not block */ }),
 	Cmd:      func(c *exec.Cmd) { /* QEMU in a cgroup of its own */ },
 })
-u, err := p.Usage(ctx)              // counters; two Usages say what was used between them
+u, err := p.Usage()                 // counters; two Usages say what was used between them
 ```
 
 `machine.Pressure` is one of these types:
@@ -370,9 +370,8 @@ loops in the guest brought guest CPU stalls each second and no host ones. One lo
 hogs on the vCPU's core, brought host CPU stalls each second. The guest's CPU total did not move
 then. A load rarely stalls one resource alone: two readers of the disk on that one vCPU brought
 guest IO stalls, and guest CPU and host CPU stalls with them. Who causes a host stall is in every machine's `Usage`: QEMU's cgroup's `cpu.stat`,
-`memory.stat` (dirty and writeback pages), `io.stat`, each disk's counters (`DiskUsage`, whose
-`Device` for a disk's serial is `DiskDevice`), and the balloon's count of the guest's OOM kills and allocation stalls. Its `Stalled` fields are the
-cgroup's PSI totals. A host's IO is someone else's IO only when the disks are on a disk. A disk
+`memory.stat` (dirty and writeback pages) and `io.stat`, read from the cgroup without asking QEMU. Its `Stalled` fields are the
+cgroup's PSI totals. Each disk's counters are `DiskUsage`'s, whose `Device` for a disk's serial is `DiskDevice`. A host's IO is someone else's IO only when the disks are on a disk. A disk
 on tmpfs is memory to the host (#394).
 
 **Short of X, held at its X limit, or squeezed by the host.** These are three different answers.
@@ -512,7 +511,7 @@ long, and when to let go.
 
 | Signal | Actuator | Owner | Cost |
 |---|---|---|---|
-| Host IO stalls on the runner, and one machine's `Usage.Disks` counters far ahead of the rest | `SetDiskLimit(serial, DiskLimit)` on that machine's busy disk; `DiskLimit{}` lets it go | machine's method, spin's policy | 1.8-5.5 ms a call, 2026-11-21. Nothing at boot, since the command line does not change |
+| Host IO stalls on the runner, and one machine's `DiskUsage` counters far ahead of the rest | `SetDiskLimit(serial, DiskLimit)` on that machine's busy disk; `DiskLimit{}` lets it go | machine's method, spin's policy | 1.8-5.5 ms a call, 2026-11-21. Nothing at boot, since the command line does not change |
 | `Limited{Limit: DiskReadBytes…}` | the limit holding: spin keeps it, raises it or lets it go | spin | none: read only while a disk is held |
 | `Limited{Limit: IOReadBytes…}` | `io.max` on QEMU's cgroup | spin, which owns the cgroup | |
 | A guest `Stall` on CPU and no host one: the machine is too small for its load | `SetCPUs(n)` up to its ceiling | machine's method, spin's policy | One vCPU added: the call 2.3 ms, `/sys/devices/system/cpu/online` showing it 13.2 ms p50 [7.6, 16.2]. One removed: 14.8 [8.5, 23.7], the call returning only once the guest has let the vCPU go. Bench, spin's shape, 10 each, lab 45117940800, 2026-11-23, `boot:actuators`. 16 vCPUs, 8192 MiB and four disks plugged at once reached the guest in 0.31-0.71 s after a checkpoint (laptop, 2026-11-21, `boot:cpu-plug`) |

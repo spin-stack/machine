@@ -29,11 +29,6 @@ type Usage struct {
 	CPU    CPUUsage
 	Memory MemoryUsage
 	IO     IOUsage
-	// Disks are what each disk device did, as QEMU counts it.
-	Disks []DiskUsage
-	// Guest is what the guest's balloon last reported, or nil before its first report and before
-	// GuestMemory has turned the reports on.
-	Guest *GuestUsage
 }
 
 // CPUUsage is cpu.stat, and cpu.pressure's some total. Throttled and Throttles are cpu.max's
@@ -67,12 +62,6 @@ type DiskUsage struct {
 	Read, Written, Reads, Writes, Flushes int64
 }
 
-// GuestUsage is the guest's own word, through the balloon, on what it went without.
-type GuestUsage struct {
-	OOMKills, AllocStalls uint64
-	At                    time.Time
-}
-
 // Unstable: it sends x-flat, the member qemu/patches adds (0004).
 var queryBlockstats = qmpdef.Define[blockstatsArgs, []blockStats]("query-blockstats", qmpdef.Unstable)
 
@@ -93,11 +82,11 @@ type blockStats struct {
 	} `json:"stats"`
 }
 
-// Usage reads what the machine has used: QEMU's cgroup, then DiskUsage and, once GuestMemory has
-// turned the reports on, the balloon's report (0.45 ms both). It refuses a QEMU in its caller's
-// cgroup, whose counters are every machine's.
+// Usage reads what the machine has used from QEMU's cgroup, and asks QEMU nothing: spin reads every
+// machine's Usage each collection, and a question there waits on each QEMU's main loop, which runs
+// the disks' I/O too. It refuses a QEMU in its caller's cgroup, whose counters are every machine's.
 // mutate-lane: TestThePressureProbeReportsEachPressure
-func (p *Process) Usage(ctx context.Context) (Usage, error) {
+func (p *Process) Usage() (Usage, error) {
 	if p.cgroup == "" {
 		return Usage{}, errors.New("reading a machine's usage: QEMU is in its caller's cgroup, whose counters are every machine's")
 	}
@@ -105,34 +94,12 @@ func (p *Process) Usage(ctx context.Context) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	if u.Disks, err = p.DiskUsage(ctx); err != nil {
-		return Usage{}, err
-	}
-	// GuestMemory turns the balloon's reports on, and Usage leaves them as they are: spin reads
-	// every machine's Usage each collection, and turned on here a report would be a wake a second
-	// in every guest (#1037).
-	if p.polling.Load() {
-		st, err := p.guestStats(ctx)
-		switch {
-		case errors.Is(err, ErrNoGuestStats):
-		case err != nil:
-			return Usage{}, err
-		default:
-			u.Guest = &GuestUsage{OOMKills: st.Stats.OOMKills, AllocStalls: st.Stats.AllocStalls, At: time.Unix(st.Updated, 0)}
-			if st.Stats.OOMKills == unreported {
-				u.Guest.OOMKills = 0
-			}
-			if st.Stats.AllocStalls == unreported {
-				u.Guest.AllocStalls = 0
-			}
-		}
-	}
 	u.At = time.Now()
 	return u, nil
 }
 
-// DiskUsage is what each disk device did, as QEMU counts it: Usage's Disks, and what the probe
-// reads a held disk's rate from each second.
+// DiskUsage is what each disk device did, as QEMU counts it: what the probe reads a held disk's
+// rate from each second.
 //
 // It asks query-blockstats for each device's own counters (x-flat). Without it, QEMU answers each
 // device with every image of its backing chain, twice under a place's throttle filter, so the

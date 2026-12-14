@@ -505,7 +505,7 @@ default `load=cpu`. A row such as `16:nice=10` runs the crowd's QEMUs at that ni
 gives the measured QEMU the share it would get at the same value below 0. The detail under its
 table lists each kind of thread's wait.
 
-`usage` is what reading a running machine's disk counters costs it: `DiskUsage`, which `Usage`
+`usage` is what reading a running machine's disk counters costs it: `DiskUsage`, which spin's probe
 and the probe's watch of a held disk send (#402). After the cold login it times `calls` round
 trips (default 200) of DiskUsage, each beside a query-status, and QEMU's main thread's CPU time
 across each. It then pins QEMU's threads to one host CPU beside two busy loops and times them
