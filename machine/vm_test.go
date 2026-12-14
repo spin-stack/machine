@@ -1642,6 +1642,28 @@ func TestADiskSealedUnderAnotherClientsOverlayIsNotDetached(t *testing.T) {
 	}
 }
 
+// A device QEMU lists with no disk in it, or not at all, is not detached on a guess.
+func TestADiskQEMUDoesNotListIsNotDetached(t *testing.T) {
+	f := &fakeQEMU{answer: func(c call) string {
+		switch c.Command {
+		case "qom-list":
+			return ret(`[{"name": "hd4", "type": "child<scsi-hd>"}]`)
+		case "qom-get":
+			return ret(`"ext"`)
+		case "query-block":
+			return ret(`[{"qdev": "hd40", "inserted": {"node-name": "d-ext-0"}}, {"qdev": "hd4"}]`)
+		}
+		return ok
+	}}
+	err := f.attach(t).DetachDisk(ctx(t), "ext")
+	if err == nil || !strings.Contains(err.Error(), "no disk in device hd4") {
+		t.Errorf("DetachDisk = %v, want the device's disk not found", err)
+	}
+	if slices.Contains(f.commands(), "device_del") {
+		t.Error("the device was taken away")
+	}
+}
+
 // deleted is DEVICE_DELETED for the device id.
 func deleted(id string) string {
 	return `{"event": "DEVICE_DELETED", "data": {"device": "` + id + `", "path": "/machine/peripheral/` + id + `"}}`
@@ -1657,7 +1679,7 @@ func TestARemovalWaitsForItsOwnDeletion(t *testing.T) {
 		case "qom-get":
 			return ret(`"ext"`)
 		case "query-block":
-			return ret(`[]`)
+			return ret(`[{"qdev": "hd4", "inserted": {"node-name": "d-ext-0"}}]`)
 		case "device_del":
 			return deleted("hd40") + "\n" + ok
 		}
@@ -2126,6 +2148,9 @@ func TestAReleaseThatStopsPartwayLeavesNoSetBehind(t *testing.T) {
 		case "qom-get":
 			return ret(`"ext"`)
 		case "query-block":
+			if _, ok := nodes["d-ext-0"]; ok && !refusedOnce {
+				return ret(`[{"qdev": "hd0", "inserted": {"node-name": "d-ext-0"}}]`)
+			}
 			return ret(`[]`)
 		case "device_del":
 			return deleted("hd0") + "\n" + ok
