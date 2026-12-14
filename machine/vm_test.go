@@ -1273,36 +1273,6 @@ func TestARemovalWaitsForItsOwnDeletion(t *testing.T) {
 	}
 }
 
-// An attach takes the first target free.
-func TestAttachDiskTakesTheFirstFreeTarget(t *testing.T) {
-	f := &fakeQEMU{}
-	f.answer = func(c call) string {
-		switch c.Command {
-		case "qom-list":
-			return ret(`[{"name": "hd0", "type": "child<scsi-hd>"}, {"name": "hd2", "type": "child<scsi-hd>"}]`)
-		case "qom-get":
-			return ret(`"x"`)
-		case "add-fd":
-			return ret(`{"fdset-id": 1}`)
-		}
-		return ok
-	}
-	m := f.attach(t)
-	if err := m.AttachDisk(ctx(t), Disk{Serial: "ext", Readonly: true, Images: []Image{image(t, "qcow2")}}); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"driver": "scsi-hd", "id": "hd1", "drive": "d-ext-0", "bus": "scsi0.0", "scsi-id": float64(1), "lun": float64(0), "serial": "ext"}
-	if got := f.sent("device_add"); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
-		t.Errorf("device_add %v, want %v", got, want)
-	}
-	if err := m.attachAt(ctx(t), maxHotplugDisks, Disk{Serial: "y", Images: []Image{image(t, "qcow2")}}); err == nil {
-		t.Error("a target past the controller's was taken")
-	}
-	if err := m.AttachDisk(ctx(t), Disk{Serial: "bad serial"}); err == nil {
-		t.Error("a disk validate refuses was attached")
-	}
-}
-
 // Quit's reply may never come: QEMU closes the monitor first, which is the quit having worked. A
 // quit QEMU refuses is an error.
 func TestQuitThatClosesTheMonitorHasQuit(t *testing.T) {
@@ -1358,28 +1328,52 @@ func TestModels(t *testing.T) {
 	}
 }
 
-// An attach to a machine with no disk attached takes target 0; a target outside the
-// controller's is refused, named.
-func TestAttachDiskTargets(t *testing.T) {
-	f := &fakeQEMU{answer: func(c call) string {
-		switch c.Command {
-		case "qom-list":
-			return ret(`[]`)
-		case "add-fd":
-			return ret(`{"fdset-id": 1}`)
-		}
-		return ok
-	}}
+// An attach takes the first target free, 0 on a machine with none attached; a target outside the
+// controller's and a disk validate refuses are refused before QEMU is asked to add a device.
+func TestAttachDiskTakesTheFirstFreeTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, attached string
+		want           float64
+	}{
+		{"none attached", `[]`, 0},
+		{"a gap", `[{"name": "hd0", "type": "child<scsi-hd>"}, {"name": "hd2", "type": "child<scsi-hd>"}]`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeQEMU{}
+			f.answer = func(c call) string {
+				switch c.Command {
+				case "qom-list":
+					return ret(tc.attached)
+				case "qom-get":
+					return ret(`"x"`)
+				case "add-fd":
+					return ret(`{"fdset-id": 1}`)
+				}
+				return ok
+			}
+			m := f.attach(t)
+			if err := m.AttachDisk(ctx(t), Disk{Serial: "ext", Readonly: true, Images: []Image{image(t, "qcow2")}}); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"driver": "scsi-hd", "id": fmt.Sprintf("hd%v", tc.want), "drive": "d-ext-0", "bus": "scsi0.0", "scsi-id": tc.want, "lun": float64(0), "serial": "ext"}
+			if got := f.sent("device_add"); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+				t.Errorf("device_add %v, want %v", got, want)
+			}
+		})
+	}
+	f := &fakeQEMU{answer: func(c call) string { return ok }}
 	m := f.attach(t)
-	if err := m.AttachDisk(ctx(t), Disk{Serial: "ext", Images: []Image{image(t, "qcow2")}}); err != nil {
-		t.Fatal(err)
+	for _, target := range []int{-1, maxHotplugDisks} {
+		err := m.attachAt(ctx(t), target, Disk{Serial: "y", Images: []Image{image(t, "qcow2")}})
+		if want := fmt.Sprintf("target %d, and the controller addresses 0 to 255", target); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("attachAt(%d) = %v, want %q", target, err, want)
+		}
 	}
-	if got := f.sent("device_add")[0]["scsi-id"]; got != float64(0) {
-		t.Errorf("target %v, want 0", got)
+	if err := m.AttachDisk(ctx(t), Disk{Serial: "bad serial"}); err == nil {
+		t.Error("a disk validate refuses was attached")
 	}
-	err := m.attachAt(ctx(t), -1, Disk{Serial: "y", Images: []Image{image(t, "qcow2")}})
-	if err == nil || !strings.Contains(err.Error(), "target -1, and the controller addresses 0 to 255") {
-		t.Errorf("attachAt(-1) = %v", err)
+	if got := f.commands(); len(got) != 0 {
+		t.Errorf("a refused attach asked QEMU %v", got)
 	}
 }
 

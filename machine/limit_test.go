@@ -137,7 +137,9 @@ func TestALimitHoldsWhenItsCountersMove(t *testing.T) {
 }
 
 func TestALimitIsNamedForItsFile(t *testing.T) {
-	for l, want := range map[Limit]string{CPUMax: "cpu.max", MemoryOOMKill: "memory.max oom_kill", IOWrites: "io.max wiops", Limit(0): "limit(0)"} {
+	for l, want := range map[Limit]string{CPUMax: "cpu.max", MemoryOOMKill: "memory.max oom_kill", IOWrites: "io.max wiops",
+		DiskReadBytes: "disk limit read bytes", DiskWriteBytes: "disk limit write bytes", DiskReads: "disk limit reads",
+		DiskWrites: "disk limit writes", Limit(0): "limit(0)"} {
 		if got := l.String(); got != want {
 			t.Errorf("%d is %q, not %q", int(l), got, want)
 		}
