@@ -24,11 +24,13 @@ import (
 // machine is not asked for it.
 func TestSaveAndRestoreKeepTheMachineBesideTheState(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "vm.state")
-	// The migration's end, as QEMU sends it before its answer to migrate or migrate-incoming.
+	// The migration's pause for the seal and its end, as QEMU sends each before its answer to
+	// migrate, migrate-continue or migrate-incoming.
+	paused := `{"event": "MIGRATION", "data": {"status": "pre-switchover"}, "timestamp": {"seconds": 1, "microseconds": 1}}` + "\n" + ok
 	completed := `{"event": "MIGRATION", "data": {"status": "completed"}, "timestamp": {"seconds": 1, "microseconds": 2}}` + "\n" + ok
 
-	saving := newMonitor(t, slices.Concat([]string{ok, `{"return": []}`, `{"return": []}`, `{"return": []}`, ok, ok, `{"return": {"fdset-id": 1}}`, completed},
-		readRecord, []string{ok, `{"return": {"status": "completed", "downtime": 12, "total-time": 345, "ram": {"transferred": 104857600}}}`, `{"return": {"status": "postmigrate"}}`, ok})...)
+	saving := newMonitor(t, slices.Concat([]string{ok, `{"return": []}`, `{"return": []}`, `{"return": []}`, ok, ok, `{"return": {"fdset-id": 1}}`, paused},
+		readRecord, []string{completed, ok, `{"return": {"status": "completed", "downtime": 12, "total-time": 345, "ram": {"transferred": 104857600}}}`, `{"return": {"status": "postmigrate"}}`, ok})...)
 	if err := save(saveFlags{qmp: saving.socket, to: state, channels: 4, timeout: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestSaveAndRestoreKeepTheMachineBesideTheState(t *testing.T) {
 		}
 	}
 	want := slices.Concat([]string{"qmp_capabilities", "query-hotpluggable-cpus", "qom-list", "query-migrate-capabilities", "migrate-set-capabilities", "migrate-set-parameters", "add-fd", "migrate"},
-		readRecordAsked, []string{"remove-fd", "query-migrate", "query-status", "quit"})
+		readRecordAsked, []string{"migrate-continue", "remove-fd", "query-migrate", "query-status", "quit"})
 	if !slices.Equal(asked, want) {
 		t.Errorf("save asked %v, want %v", asked, want)
 	}

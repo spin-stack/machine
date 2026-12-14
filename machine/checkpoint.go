@@ -514,8 +514,14 @@ func (m *QEMU) finished(ctx context.Context) error {
 // stop ends the progress before the guest is told stopped, so that p is told one phase at a time.
 func (m *QEMU) switchover(ctx context.Context, at *qmp.Expected[migrationNews], seal func(context.Context) error, stop func(), p func(Phase)) (time.Time, error) {
 	st, err := m.saving(ctx, at)
-	if err != nil || st == completed {
-		return time.Now(), err
+	if err != nil {
+		return time.Time{}, err
+	}
+	// pause-before-switchover stops every save there, so a completion first is a QEMU that skipped
+	// the pause: its state is whole and no seal made the disks match it (#1008). completed stays
+	// among the states waited for so that such a save fails now and not at its context's end.
+	if st == completed {
+		return time.Time{}, errors.New("the migration completed without stopping at pre-switchover, so the seal never ran")
 	}
 	stop()
 	sealing := time.Now()
