@@ -81,9 +81,15 @@ func TestEachCVEIsJudgedByTheVersionAndWhatTheKernelCompiled(t *testing.T) {
 		{"one compiled file of several is enough", "7.3.3", rec("A", append(bt, "include/net/ip.h"), mainline("6.1", "7.4")), applies, "7.4"},
 		{"a record that names no file applies", "7.3.3", rec("A", nil, mainline("6.1", "7.4")), applies, "7.4"},
 		{"a record with only git ranges says nothing of a tarball", "7.3.3", rec("A", ipv4, gitOnly), fixed, ""},
+		{"a candidate has the bugs its series' merge window brought", "7.4-rc4", rec("A", ipv4, mainline("7.4", "7.5", "7.4.3")), applies, "7.4.3"},
+		{"a candidate is not taken for having its series' fix", "7.4-rc4", rec("A", ipv4, mainline("6.1", "7.4", "7.3.5")), applies, "7.4"},
+		{"a candidate is before a bug a later series brought", "7.4-rc4", rec("A", ipv4, mainline("7.5", "7.6")), fixed, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v, _ := parseVersion(tc.version)
+			v, err := ParseKernelVersion(tc.version)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got := classify([]record{tc.r}, v, built)[0]
 			if got.verdict != tc.verdict {
 				t.Errorf("verdict %d, want %d", got.verdict, tc.verdict)
