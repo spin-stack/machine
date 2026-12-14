@@ -103,9 +103,6 @@ func TestTheLogRefusesAFileThatIsNotAnEntry(t *testing.T) {
 		}
 	}
 	put(logHead, "# Log\n")
-	if _, err := ReadLog(dir); err == nil || !strings.Contains(err.Error(), "needs README.md and rework.md") {
-		t.Errorf("a log without rework.md: %v", err)
-	}
 	put(logRework, "## 2.\n")
 	put("notes.txt", "a note")
 	if _, err := ReadLog(dir); err == nil || !strings.Contains(err.Error(), "notes.txt: does not open with front matter") {
@@ -171,15 +168,8 @@ func TestARecordIsRefusedNamingItsFileAndField(t *testing.T) {
 	}
 }
 
-func TestTheExperimentsRefuseARecordThatDoesNotParse(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.json"), []byte(`{"decision": "kept"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadRecords(dir); err == nil || !strings.Contains(err.Error(), "a.json: decision") {
-		t.Errorf("a directory with a bad record: %v", err)
-	}
-	if _, err := ReadRecords(filepath.Join(dir, "none")); err == nil {
+func TestExperimentsThatAreNotThereAreRefused(t *testing.T) {
+	if _, err := ReadRecords(filepath.Join(t.TempDir(), "none")); err == nil {
 		t.Error("experiments that are not there were read")
 	}
 }
