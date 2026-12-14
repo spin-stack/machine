@@ -265,7 +265,7 @@ func (c *Client) call(ctx context.Context, name string, args any) (json.RawMessa
 		return nil, fmt.Errorf("%s: %w", name, c.closed())
 	default:
 	}
-	id := lastID.Add(1)
+	id := lastID.Add(1) // mutate-exempt: any step numbers a process's commands apart, each once
 	got := make(chan answer, 1)
 	c.pending[id] = got
 	c.mu.Unlock()
