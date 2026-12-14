@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -247,8 +246,7 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 	if ok, said := sealed(src); !ok {
 		t.Fatalf("shirudo is not ok and sealed at the first login:\n%s", said)
 	}
-	verifier := filepath.Join(out, build.ShirudoBinary)
-	attests(ctx, t, src, verifier, booted)
+	attests(t, src, booted)
 	// A workspace is checkpointed once its boot has finished, never during it (#578), and so is
 	// this one, as restore-first's is. On a shirudo whose initrd marked its init complete, that is
 	// after shirudo-handover.service has checked the handover.
@@ -292,18 +290,19 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 	if ok, said := sealed(dst); !ok {
 		t.Fatalf("shirudo in the resumed guest is not ok and sealed:\n%s", said)
 	}
-	attests(ctx, t, dst, verifier, booted)
+	attests(t, dst, booted)
 	if strings.Contains(dst.said(), "Linux version") {
 		t.Errorf("the resumed machine's console shows a kernel booting:\n%s", tail([]byte(dst.said()), 2000))
 	}
 }
 
-// attests is the evidence of w's shirudo over a fresh nonce, held by the release's verifier
-// (guest/shirudo, the one spin's control plane runs) to the PCRs the firmware of booted measures as
-// machine.Spec.PCRs computes them without booting it (#1045): PCR 4, the kernel, in the quote, and
-// PCR 9, the command line and the initrd, as it stood when shirudo's init bound its register in the
-// initrd. Each pin is refused a bit off, so evidence that holds is held to both.
-func attests(ctx context.Context, t *testing.T, w *rollbackGuest, verifier string, booted machine.Spec) {
+// attests is the evidence of w's shirudo over a fresh nonce, held by the release's verifier to the
+// PCRs the firmware of booted measures as machine.Spec.PCRs computes them without booting it (#1045):
+// PCR 4, the kernel, in the quote, and PCR 9, the command line and the initrd, as it stood when
+// shirudo's init bound its register in the initrd. Each pin is refused a bit off, so evidence that
+// holds is held to both. The verifier is the runtime image's shirudo, run in the guest: verify locks
+// its memory, which spin's control plane unit may (LimitMEMLOCK=infinity) and the lane's user may not.
+func attests(t *testing.T, w *rollbackGuest, booted machine.Spec) {
 	t.Helper()
 	pcrs := booted.PCRs(machine.PCRBank{Name: "sha256", Hash: crypto.SHA256})
 	if len(pcrs[4]) == 0 || len(pcrs[9]) == 0 {
@@ -312,29 +311,26 @@ func attests(ctx context.Context, t *testing.T, w *rollbackGuest, verifier strin
 	nonce := make([]byte, 32)
 	_, _ = rand.Read(nonce) // crypto/rand's Read fails never, and panics where it would
 	w.sh(t, fmt.Sprintf("%s attest --nonce=%x -o /run/evidence.json", guestShirudo, nonce))
-	evidence := filepath.Join(t.TempDir(), "evidence.json")
-	must(t, os.WriteFile(evidence, []byte(w.sh(t, "cat /run/evidence.json")), 0o600))
 	verify := func(pins ...string) (string, error) {
-		args := append([]string{"attest", "verify", "--evidence=" + evidence, "--nonce=" + fmt.Sprintf("%x", nonce),
-			"--allow-runtime-events", "--require-initrd", "--strict-anchor", "--json"}, pins...)
-		said, err := exec.CommandContext(ctx, verifier, args...).CombinedOutput() // #nosec G204 -- the release's verifier
-		return string(said), err
+		return run(w.ssh, fmt.Sprintf("%s attest verify --evidence=/run/evidence.json --nonce=%x --allow-runtime-events --require-initrd --strict-anchor --json %s",
+			guestShirudo, nonce, strings.Join(pins, " ")))
 	}
-	off := func(v []byte) string {
+	off := func(v []byte) []byte {
 		v = slices.Clone(v)
 		v[0] ^= 1
-		return fmt.Sprintf("%x", v)
+		return v
 	}
-	kernel, rest := fmt.Sprintf("--expect-pcr=4=%x", pcrs[4]), fmt.Sprintf("--expect-bind-pcr=9=%x", pcrs[9])
-	if said, err := verify(kernel, rest); err != nil {
+	kernel := func(v []byte) string { return fmt.Sprintf("--expect-pcr=4=%x", v) }
+	rest := func(v []byte) string { return fmt.Sprintf("--expect-bind-pcr=9=%x", v) }
+	if said, err := verify(kernel(pcrs[4]), rest(pcrs[9])); err != nil {
 		t.Fatalf("the evidence does not hold to the PCRs the machine computes for its boot: %v\n%s", err, said)
 	}
 	for what, pins := range map[string][]string{
-		"a kernel":                    {"--expect-pcr=4=" + off(pcrs[4]), rest},
-		"a command line or an initrd": {kernel, "--expect-bind-pcr=9=" + off(pcrs[9])},
+		"a kernel":                    {kernel(off(pcrs[4])), rest(pcrs[9])},
+		"a command line or an initrd": {kernel(pcrs[4]), rest(off(pcrs[9]))},
 	} {
 		said, err := verify(pins...)
-		if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		if exit := (*xssh.ExitError)(nil); !errors.As(err, &exit) || exit.ExitStatus() != 1 {
 			t.Errorf("the verifier did not refuse the evidence of %s other than the one booted (%v):\n%s", what, err, said)
 		}
 	}
