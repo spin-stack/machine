@@ -476,7 +476,9 @@ func (m *QEMU) releaseImages(ctx context.Context, serial string) (bool, error) {
 			if !ok || name == diskNode(serial, j) {
 				continue
 			}
-			if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
+			// Past the caller's cancel: its node is gone, and a set left now is one no release
+			// can find again. One command, which QEMU answers at once.
+			if _, err := qmp.Do(context.WithoutCancel(ctx), m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
 				return found, fmt.Errorf("letting go of disk %q's descriptor set %d: %w", serial, set, err)
 			}
 		}
