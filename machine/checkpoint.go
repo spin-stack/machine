@@ -569,8 +569,8 @@ func (m *QEMU) setCapabilities(ctx context.Context, caps map[migrationCapability
 // QEMU's migration thread, after the command has returned. QEMU frees the set when it closes the
 // last descriptor it took from it.
 //
-// A migration that failed is undone, when undo is not nil, and its set removed by unwind, whose
-// bound is its own: ctx may be what ended it.
+// A migration that failed is undone, when undo is not nil and QEMU did not refuse it, and its set
+// removed by unwind, whose bound is its own: ctx may be what ended it.
 //
 // f is reopened for access, because QEMU takes from a set only a descriptor whose access mode
 // is the one it opens the file with - write-only to save, read-only to load ("Failed to find file
@@ -599,7 +599,11 @@ func (m *QEMU) migrate(ctx context.Context, command qmp.Command[migrateArgs, qmp
 		return errors.Join(err, answered(ctx, m.forgetStates))
 	}
 	_, err = qmp.Do(ctx, m.c, command, migrateArgs{URI: "file:" + set.Path()})
-	if err == nil {
+	if refused := new(qmp.Error); errors.As(err, &refused) {
+		// A migrate QEMU refused started nothing to undo, and the migration QEMU may have is
+		// another's, a second checkpoint's, which an undo would cancel under it (#1117).
+		undo = nil
+	} else if err == nil {
 		err = done()
 	}
 	if err != nil {
