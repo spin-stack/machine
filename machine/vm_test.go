@@ -1663,6 +1663,7 @@ func TestADetachAskedAgainLetsGoOfWhatTheFirstLeft(t *testing.T) {
 		{"its top's nodes gone too", "root",
 			`[{"node-name": "d-ext-1", "file": "json:{}"}, {"node-name": "d-ext-1-f", "file": "/dev/fdset/4"}, {"node-name": "d-other-0-f", "file": "/dev/fdset/5"}]`,
 			[]string{"d-ext-1", "d-ext-1-f"}, []map[string]any{{"fdset-id": 4.0}}},
+		{"nothing of it left", "root", `[{"node-name": "d-other-0-f", "file": "/dev/fdset/5"}]`, nil, nil},
 		{"a place's disk", "ext", `[{"node-name": "d-ext-0", "file": "json:{}"}, {"node-name": "d-ext-0-f", "file": "/dev/fdset/3"}]`, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1692,5 +1693,60 @@ func TestADetachAskedAgainLetsGoOfWhatTheFirstLeft(t *testing.T) {
 				t.Errorf("removed %v, want %v", got, tc.sets)
 			}
 		})
+	}
+}
+
+// A release that stops partway, a node QEMU would not delete once, leaves each node it did not
+// reach with its set, and a detach asked again lets every one of them go: no set is left that no
+// node names.
+func TestAReleaseThatStopsPartwayLeavesNoSetBehind(t *testing.T) {
+	nodes := map[string]int{"d-ext-0": 0, "d-ext-0-f": 1, "d-ext-1": 0, "d-ext-1-f": 2}
+	sets := map[float64]bool{1: true, 2: true}
+	refusedOnce := false
+	f := &fakeQEMU{}
+	f.answer = func(c call) string {
+		switch c.Command {
+		case "qom-list":
+			if _, ok := nodes["d-ext-0"]; ok && !refusedOnce {
+				return ret(`[{"name": "hd0", "type": "child<scsi-hd>"}]`)
+			}
+			return ret(`[]`)
+		case "qom-get":
+			return ret(`"ext"`)
+		case "query-block":
+			return ret(`[]`)
+		case "device_del":
+			return deleted("hd0") + "\n" + ok
+		case "query-named-block-nodes":
+			var l []string
+			for n, set := range nodes {
+				file := "json:{}"
+				if set > 0 {
+					file = fmt.Sprintf("/dev/fdset/%d", set)
+				}
+				l = append(l, fmt.Sprintf(`{"node-name": %q, "file": %q}`, n, file))
+			}
+			return ret("[" + strings.Join(l, ",") + "]")
+		case "blockdev-del":
+			n := c.Args["node-name"].(string)
+			if n == "d-ext-1" && !refusedOnce {
+				refusedOnce = true
+				return refused("busy")
+			}
+			delete(nodes, n)
+		case "remove-fd":
+			delete(sets, c.Args["fdset-id"].(float64))
+		}
+		return ok
+	}
+	m := f.attach(t)
+	if err := m.DetachDisk(ctx(t), "ext"); err == nil {
+		t.Fatal("a detach whose node QEMU refused succeeded")
+	}
+	if err := m.DetachDisk(ctx(t), "ext"); err != nil {
+		t.Fatalf("asked again: %v", err)
+	}
+	if len(nodes) != 0 || len(sets) != 0 {
+		t.Errorf("left nodes %v and sets %v", nodes, sets)
 	}
 }
