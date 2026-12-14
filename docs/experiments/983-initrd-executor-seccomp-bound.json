@@ -1,0 +1,20 @@
+{
+  "decision": "rejected",
+  "section": "image",
+  "order": 400,
+  "date": "2026-12-14",
+  "change": "A bound, never carried: the shirudo initrd's systemd-udevd and systemd-journald without the seccomp and kernel-protection settings their executors apply (SystemCallFilter=, SystemCallArchitectures=, RestrictAddressFamilies=, MemoryDenyWriteExecute= and the rest), to size what building those filters once (#686) could give back before shirudo's init (#983)",
+  "result": "the first login −21.6 [−28.1, −16.1], p50/p95 919/942 to 898/925, and sshd accepting −21.6 [−27.4, −17.7] (lab 49204314299). The ledger's initrd tasks before the login read 264-268 ms against 290-293, and the udevd executor, ~19 ms of CPU of its 33 before exec with libseccomp building ~27 filters (lab 49199324381), is gone from them (lab 49204323569, 3 boots a side). Sandboxing stays on: the carry path is #686, a systemd patch that builds a unit's filters once and applies the same filters. Prior art: #637 and the log of 2026-11-23 (root journald's and logind's SystemCallFilter=@system-service 3.7-4.0 ms each), libseccomp#153 and #390 (seccomp_precompute)",
+  "shape": "spin",
+  "source": "shirudo 2ec3d6b1 against 6fcf3ff0 (both with the initrd trim), 60 a side interleaved, labs 49204314299, 49204323569",
+  "issues": [
+    983,
+    686,
+    637
+  ],
+  "runs": [
+    49204314299,
+    49204323569,
+    49199324381
+  ]
+}
