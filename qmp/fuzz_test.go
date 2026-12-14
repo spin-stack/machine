@@ -5,7 +5,11 @@ package qmp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -19,13 +23,16 @@ import (
 
 // scripted is a QEMU that says its lines in turns: chunk 0 at once, and chunk i once the client
 // has written its i-th line. Turns make each run of the fuzz target the same run: lines that
-// all came at once would race the calls they answer.
+// all came at once would race the calls they answer. An id n in a chunk is the id of the client's
+// n-th line, as a client numbering from 1 would have sent it, so a seed answers the call it means
+// though the client numbers from where its process is.
 type scripted struct {
 	mu      sync.Mutex
 	turn    *sync.Cond
 	chunks  [][]byte
 	said    int // chunks said
 	writes  int
+	ids     []uint64 // each line's id, in the order written
 	reading *bytes.Reader
 	closed  bool
 }
@@ -50,7 +57,7 @@ func (s *scripted) Read(p []byte) (int, error) {
 			return 0, io.EOF
 		}
 		if s.said <= s.writes {
-			s.reading = bytes.NewReader(append(s.chunks[s.said], '\n'))
+			s.reading = bytes.NewReader(append(s.numbered(s.chunks[s.said]), '\n'))
 			s.said++
 			continue
 		}
@@ -58,12 +65,29 @@ func (s *scripted) Read(p []byte) (int, error) {
 	}
 }
 
-func (s *scripted) WriteLine(_ context.Context, _ []byte, _ File) error {
+// scriptedID is an id in a chunk.
+var scriptedID = regexp.MustCompile(`"id": ?([0-9]+)`)
+
+// numbered is chunk with each id n the client's n-th line had.
+func (s *scripted) numbered(chunk []byte) []byte {
+	return scriptedID.ReplaceAllFunc(chunk, func(m []byte) []byte {
+		n, err := strconv.Atoi(string(scriptedID.FindSubmatch(m)[1]))
+		if err != nil || n < 1 || n > len(s.ids) {
+			return m
+		}
+		return fmt.Appendf(nil, `"id": %d`, s.ids[n-1])
+	})
+}
+
+func (s *scripted) WriteLine(_ context.Context, line []byte, _ File) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return io.ErrClosedPipe
 	}
+	var r struct{ ID uint64 }
+	_ = json.Unmarshal(line, &r)
+	s.ids = append(s.ids, r.ID)
 	s.writes++
 	s.turn.Broadcast()
 	return nil

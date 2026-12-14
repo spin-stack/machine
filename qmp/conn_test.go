@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -277,8 +279,10 @@ func TestACallThatFindsQEMUGoneIsClosed(t *testing.T) {
 	go func() {
 		in := bufio.NewReader(qemu)
 		_, _ = qemu.Write([]byte(greeting + "\n"))
-		if _, err := in.ReadBytes('\n'); err == nil {
-			_, _ = qemu.Write([]byte(`{"return": {}, "id": 1}` + "\n"))
+		if line, err := in.ReadBytes('\n'); err == nil {
+			var s sent
+			_ = json.Unmarshal(line, &s)
+			_, _ = fmt.Fprintf(qemu, `{"return": {}, "id": %d}`+"\n", s.ID)
 		}
 	}()
 	c, err := New(bounded(t), l, Observer{})

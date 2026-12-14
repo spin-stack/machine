@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/spin-stack/machine/internal/qmpdef"
@@ -56,7 +58,6 @@ type Client struct {
 	turn chan struct{}
 
 	mu      sync.Mutex
-	next    uint64
 	pending map[uint64]chan answer // each removed by its call when it returns: a late answer is dropped
 	// heldFor is the command, by id, that sent a descriptor QEMU may not have taken yet. It holds
 	// turn until QEMU answers it, and the reader lets turn go then; 0 is none.
@@ -68,6 +69,17 @@ type Client struct {
 	done chan struct{} // closed when the reader ends
 	err  error         // why it ended, set before done is closed
 }
+
+// lastID is the id of the last command any connection of this process sent. QEMU answers a command
+// its client left behind on the next connection to the monitor (QEMU 10.2.1, #1100), so ids are
+// numbered across connections, never one used twice by a process, and from a random point, so
+// that a process does not number from 1 as the one before it did. Below 2^52, an id QEMU and any
+// JSON reader keep exact.
+var lastID = func() *atomic.Uint64 {
+	var id atomic.Uint64
+	id.Store(rand.Uint64N(1 << 52))
+	return &id
+}()
 
 // answer is what the reader hands a call: what QEMU returned, or its refusal.
 type answer struct {
@@ -253,8 +265,7 @@ func (c *Client) call(ctx context.Context, name string, args any) (json.RawMessa
 		return nil, fmt.Errorf("%s: %w", name, c.closed())
 	default:
 	}
-	c.next++
-	id := c.next
+	id := lastID.Add(1)
 	got := make(chan answer, 1)
 	c.pending[id] = got
 	c.mu.Unlock()
