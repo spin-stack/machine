@@ -274,10 +274,6 @@ kind and place no issue is titled with yet is opened as one, citing the run.`,
 // fileReport opens an issue for r unless one has its title: its kind and innermost place, so a
 // weekly run that finds it again does not open it again.
 func fileReport(c *cobra.Command, r patched.Report, run string) error {
-	title := "sanitize: " + r.Title()
-	if url, err := issueTitled(c.Context(), title); err != nil || url != "" {
-		return err
-	}
 	where := "upstream's code: no frame is in a file qemu/patches touches"
 	if r.Patch != "" {
 		where = r.Patch
@@ -285,12 +281,8 @@ func fileReport(c *cobra.Command, r patched.Report, run string) error {
 	body := "sanitize.yml's sanitized QEMU reported this (" + run + ", #653).\n\n" +
 		"- report: " + r.Kind + "\n- stopped in: " + where + "\n- log: " + filepath.Base(r.Log) + " in the run's artifact\n\n" +
 		"A report in a carried patch is fixed in the patch; one in upstream's code is reported upstream and recorded here."
-	url, err := gh(c.Context(), "issue", "create", "-R", github().Repo, "--title", title, "--body", body)
-	if err != nil {
-		return fmt.Errorf("opening %q: %w", title, err)
-	}
-	say(c, "%s: %s", title, url)
-	return nil
+	_, err := openIssue(c, "sanitize: "+r.Title(), func() (string, error) { return body, nil })
+	return err
 }
 
 // sanitizerLogs empties the directory a sanitized QEMU writes its logs to, beside its tree.

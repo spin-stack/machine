@@ -222,7 +222,7 @@ once a release is measured.`,
 					say(c, "%s: no goal number regressed", r.Release)
 					continue
 				}
-				url, err := openRegression(c.Context(), c, r, worse, run)
+				url, err := openRegression(c, r, worse, run)
 				if err != nil {
 					return couldNot(err)
 				}
@@ -239,15 +239,17 @@ once a release is measured.`,
 
 // openRegression opens the issue for r, which regressed in worse, and answers its URL: the one
 // already open or closed, when there is one.
-func openRegression(ctx context.Context, c *cobra.Command, r lab.Record, worse []string, run string) (string, error) {
-	repo, title := github().Repo, regressionTitle(r.Release, r.Against.Release)
-	if url, err := issueTitled(ctx, title); err != nil || url != "" {
-		if url != "" {
-			say(c, "%s: %s", title, url)
-		}
-		return url, err
-	}
-	commits, err := gh(ctx, "api", "repos/"+repo+"/compare/"+r.Against.Release+"..."+r.Release,
+func openRegression(c *cobra.Command, r lab.Record, worse []string, run string) (string, error) {
+	repo := github().Repo
+	return openIssue(c, regressionTitle(r.Release, r.Against.Release), func() (string, error) {
+		return regressionBody(c, repo, r, worse, run)
+	})
+}
+
+// regressionBody is the body of r's regression issue: what regressed, how to answer it, and the
+// commits between the two releases.
+func regressionBody(c *cobra.Command, repo string, r lab.Record, worse []string, run string) (string, error) {
+	commits, err := gh(c.Context(), "api", "repos/"+repo+"/compare/"+r.Against.Release+"..."+r.Release,
 		"--jq", `.commits[] | "- " + .sha[0:12] + " " + (.commit.message | split("\n")[0])`)
 	if err != nil {
 		return "", fmt.Errorf("listing the commits from %s to %s: %w", r.Against.Release, r.Release, err)
@@ -265,18 +267,14 @@ func openRegression(ctx context.Context, c *cobra.Command, r lab.Record, worse [
 		"A measurement again, if the flag may be noise: `gh workflow run report.yml -R " + repo + " -f versions=" + r.Release + "`.\n\n" +
 		"## What it was measured with\n\n" + r.Table() + "\n" +
 		"## The commits from " + r.Against.Release + " to " + r.Release + "\n\n" + commits + "\n"
-	url, err := gh(ctx, "issue", "create", "-R", repo, "--title", title, "--body", body)
-	if err != nil {
-		return "", fmt.Errorf("opening %q: %w", title, err)
-	}
-	say(c, "%s: %s", title, url)
-	return url, nil
+	return body, nil
 }
 
-// issueTitled is the URL of the issue titled title, open or closed, or "" when there is none: an
-// issue a verb opens once is looked for by its title before it is opened again.
-func issueTitled(ctx context.Context, title string) (string, error) {
-	raw, err := gh(ctx, "issue", "list", "-R", github().Repo, "--state", "all", "--limit", "200", "--json", "title,url")
+// openIssue opens the issue titled title, its body made by body, unless one of that title is
+// there, open or closed: an issue a verb opens is looked for by its title before it is opened
+// again. It answers the issue's URL, and says it.
+func openIssue(c *cobra.Command, title string, body func() (string, error)) (string, error) {
+	raw, err := gh(c.Context(), "issue", "list", "-R", github().Repo, "--state", "all", "--limit", "200", "--json", "title,url")
 	if err != nil {
 		return "", fmt.Errorf("looking for %q among the issues: %w", title, err)
 	}
@@ -284,12 +282,20 @@ func issueTitled(ctx context.Context, title string) (string, error) {
 	if err := json.Unmarshal([]byte(raw), &issues); err != nil {
 		return "", fmt.Errorf("reading the issues: %w", err)
 	}
-	for _, i := range issues {
-		if i.Title == title {
-			return i.URL, nil
+	url := ""
+	if i := slices.IndexFunc(issues, func(i struct{ Title, URL string }) bool { return i.Title == title }); i >= 0 {
+		url = issues[i].URL
+	} else {
+		b, err := body()
+		if err != nil {
+			return "", err
+		}
+		if url, err = gh(c.Context(), "issue", "create", "-R", github().Repo, "--title", title, "--body", b); err != nil {
+			return "", fmt.Errorf("opening %q: %w", title, err)
 		}
 	}
-	return "", nil
+	say(c, "%s: %s", title, url)
+	return url, nil
 }
 
 // failedTitle is the issue failed opens for release's check: one each pair, which failed looks for
@@ -324,11 +330,10 @@ when a step failed.`,
 					continue
 				}
 				failed++
-				url, err := openFailed(c.Context(), args[0], check, run)
+				url, err := openFailed(c, args[0], check, run)
 				if err != nil {
 					return couldNot(err)
 				}
-				say(c, "%s: %s", failedTitle(args[0], check), url)
 				if err := summary(failedTitle(args[0], check) + ": " + url + "\n"); err != nil {
 					return couldNot(err)
 				}
@@ -346,11 +351,8 @@ when a step failed.`,
 
 // openFailed opens the issue for release's failed check and answers its URL: the one already open
 // or closed, when there is one.
-func openFailed(ctx context.Context, release, check, run string) (string, error) {
-	repo, title := github().Repo, failedTitle(release, check)
-	if url, err := issueTitled(ctx, title); err != nil || url != "" {
-		return url, err
-	}
+func openFailed(c *cobra.Command, release, check, run string) (string, error) {
+	repo := github().Repo
 	where := "on the bench fleet"
 	if run != "" {
 		where += " (" + run + ")"
@@ -361,9 +363,5 @@ func openFailed(ctx context.Context, release, check, run string) (string, error)
 		"```\ngh workflow run withdraw.yml -R " + repo + " -f tag=" + release + " -f reason=\"...\" -f issue=THIS\n```\n\n" +
 		"If the bench was, close this saying why, and check the release again: " +
 		"`spin-machine-dev lab dispatch " + check + " --tree 'release=--from release:" + release + "'`.\n"
-	url, err := gh(ctx, "issue", "create", "-R", repo, "--title", title, "--body", body)
-	if err != nil {
-		return "", fmt.Errorf("opening %q: %w", title, err)
-	}
-	return url, nil
+	return openIssue(c, failedTitle(release, check), func() (string, error) { return body, nil })
 }

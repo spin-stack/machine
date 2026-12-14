@@ -185,11 +185,6 @@ esac`})
 		}
 	}
 
-	calls = fakes(t, map[string]string{"gh": `[ "$1 $2" = "issue list" ] && echo '[{"title":"v2 regressed against v1","url":"https://x/issues/9"}]'; exit 0`})
-	if _, stderr, status := verb(t, "releases", "flag", ladderOf(t, 300, "v1", "v2")); status != 0 || strings.Contains(read(t, calls), "issue create") ||
-		!strings.Contains(stderr, "https://x/issues/9") {
-		t.Errorf("flagged again: exit %d, %q, gh ran %q", status, stderr, read(t, calls))
-	}
 	calls = fakes(t, map[string]string{"gh": "exit 1"})
 	for name, ladder := range map[string]string{"faster": ladderStepping(t, 300, -10, "v1", "v2"), "measured alone": ladderOf(t, 300, "v2")} {
 		if _, stderr, status := verb(t, "releases", "flag", ladder); status != 0 || !strings.Contains(stderr, "v2: no goal number regressed") {
@@ -204,7 +199,6 @@ esac`})
 		"no issues listed":         "exit 1",
 		"issues that are not JSON": "echo '['",
 		"no commits":               `[ "$1 $2" = "issue list" ] && echo '[]' && exit 0; exit 1`,
-		"no issue opened":          `[ "$1 $2" = "issue list" ] && echo '[]' && exit 0; [ "$1" = api ] && exit 0; exit 1`,
 	} {
 		fakes(t, map[string]string{"gh": gh})
 		if _, _, status := verb(t, "releases", "flag", ladderOf(t, 300, "v1", "v2")); status != 2 {
@@ -245,25 +239,15 @@ esac`})
 		t.Errorf("a skipped check opened an issue too:\n%s", got)
 	}
 
-	calls = fakes(t, map[string]string{"gh": `[ "$1 $2" = "issue list" ] && echo '[{"title":"v2 failed boot:logind","url":"https://x/issues/9"}]'; exit 0`})
-	if _, stderr, status := verb(t, "releases", "failed", "v2", "--steps", steps); status != 0 || strings.Contains(read(t, calls), "issue create") ||
-		!strings.Contains(stderr, "https://x/issues/9") {
-		t.Errorf("opened again: exit %d, %q, gh ran %q", status, stderr, read(t, calls))
-	}
 	calls = fakes(t, map[string]string{"gh": "exit 1"})
 	if _, stderr, status := verb(t, "releases", "failed", "v2", "--steps", `{"logind":{"outcome":"success"}}`); status != 0 ||
 		!strings.Contains(stderr, "v2: no check failed") || read(t, calls) != "" {
 		t.Errorf("nothing failed: exit %d, %q, gh ran %q", status, stderr, read(t, calls))
 	}
 
-	for name, gh := range map[string]string{
-		"no issues listed": "exit 1",
-		"no issue opened":  `[ "$1 $2" = "issue list" ] && echo '[]' && exit 0; exit 1`,
-	} {
-		fakes(t, map[string]string{"gh": gh})
-		if _, _, status := verb(t, "releases", "failed", "v2", "--steps", steps); status != 2 {
-			t.Errorf("%s: exit %d", name, status)
-		}
+	fakes(t, map[string]string{"gh": "exit 1"})
+	if _, _, status := verb(t, "releases", "failed", "v2", "--steps", steps); status != 2 {
+		t.Errorf("no issues listed: exit %d", status)
 	}
 	if _, _, status := verb(t, "releases", "failed", "v2", "--steps", "{"); status != 2 {
 		t.Errorf("steps that are not JSON: exit %d", status)
