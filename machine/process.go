@@ -131,9 +131,9 @@ func (e Exit) String() string {
 }
 
 const (
-	// greetingWait bounds Start's handshake, which is over when QEMU's main loop answers
-	// qmp_capabilities: once the machine is made, or never, for a QEMU that refused it and
-	// exited, which ends the handshake at once.
+	// greetingWait bounds Start's handshake and Dial's, which are over when QEMU's main loop
+	// answers qmp_capabilities: once the machine is made, or never, for a QEMU that refused it
+	// and exited, which ends Start's at once.
 	greetingWait = 30 * time.Second
 	// answerWait bounds each command Stop sends. A QEMU loading a state answers none, and Stop
 	// kills it after this long.

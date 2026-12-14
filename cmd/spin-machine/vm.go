@@ -194,18 +194,14 @@ func bootWith(ctx context.Context, m machine.VM, d diskFlags, release string) er
 	return m.Boot(ctx, disks...)
 }
 
-// handshakeTimeout bounds QEMU's greeting and qmp_capabilities. boot binds --qmp before QEMU
-// runs, so a client that connects early waits here for QEMU's start, a few hundred milliseconds.
-const handshakeTimeout = 30 * time.Second
-
 // dial connects to a machine's QMP socket, waiting for boot to have bound it: a command run right
 // after boot otherwise races boot's own start.
 func dial(socket string, wait time.Duration) (*machine.QEMU, error) {
 	deadline := time.Now().Add(wait)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
-		m, err := machine.Dial(ctx, socket, qmp.Observer{})
-		cancel()
+		// Dial bounds the handshake: boot binds --qmp before QEMU runs, so a client that
+		// connects early waits in it for QEMU's start, a few hundred milliseconds.
+		m, err := machine.Dial(context.Background(), socket, qmp.Observer{})
 		if err == nil || time.Now().After(deadline) || !(errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
 			return m, err
 		}
