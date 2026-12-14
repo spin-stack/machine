@@ -78,7 +78,7 @@ func (s Spec) cmdline() Cmdline {
 			c.Extra = append(passtGuest(i), c.Extra...)
 		}
 	}
-	if s.TPM.State != "" {
+	if s.TPM.on() {
 		c.Extra = append([]string{"systemd.tpm2_measured_os=1"}, c.Extra...)
 	}
 	return c
