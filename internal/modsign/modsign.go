@@ -66,6 +66,9 @@ type signerInfo struct {
 
 type contentInfo struct {
 	ContentType asn1.ObjectIdentifier
+	// Content is a signature's embedded content, which a module's never has: the kernel refuses
+	// one that is not detached (verify_pkcs7_signature).
+	Content asn1.RawValue `asn1:"optional,explicit,tag:0"`
 }
 
 type signedData struct {
@@ -158,7 +161,14 @@ func Verify(module []byte, cert *x509.Certificate) error {
 	// The kernel hashes the module with the digest the signer names, verifies with the key
 	// algorithm it names (pkcs7_parser.c), and takes a module's signature only over data
 	// (pkcs7_verify.c, VERIFYING_MODULE_SIGNATURE), whatever the signature's bytes are.
+	// It refuses a SignedData or SignerInfo version other than 1, which name a signer by issuer
+	// and serial, unless both are 3 (pkcs7_note_signeddata_version, pkcs7_note_signerinfo_version),
+	// and a signature that carries its content.
 	switch {
+	case m.Content.Version != 1 || si.Version != 1:
+		return fmt.Errorf("its signature is of version %d with a signer of version %d, not 1 and 1", m.Content.Version, si.Version)
+	case len(m.Content.ContentInfo.Content.FullBytes) > 0:
+		return errors.New("its signature carries its content, and the kernel takes only a detached one")
 	case !m.Content.ContentInfo.ContentType.Equal(oidData):
 		return errors.New("its signature is not over data")
 	case !si.DigestAlgorithm.Algorithm.Equal(oidSHA256):
