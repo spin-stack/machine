@@ -407,7 +407,7 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 	}
 	i := slices.IndexFunc(hot, func(h hotDisk) bool { return h.Serial == serial })
 	if i < 0 {
-		return fmt.Errorf("no disk %q was attached to this machine while it ran", serial)
+		return m.releaseLeft(ctx, serial)
 	}
 	id := hotDiskID(hot[i].Target)
 	if err := m.unplug(ctx, id); err != nil {
@@ -416,7 +416,28 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 	// Its limit went with its device. The hold names the device by its target, which the next
 	// disk attached takes, and the probe would read that disk's counters as this one's.
 	m.held.set(serial, "", DiskLimit{})
-	return m.releaseImages(ctx, serial)
+	_, err = m.releaseImages(ctx, serial)
+	return err
+}
+
+// releaseLeft lets go of what a detach whose device QEMU let go, and whose caller gave up before
+// its nodes went, left of the disk with this serial: its images held open, and spin's runner
+// asking the detach again. A place's disk has the same node names and is refused: it was never
+// attached while the machine ran.
+func (m *QEMU) releaseLeft(ctx context.Context, serial string) error {
+	gone := fmt.Errorf("no disk %q was attached to this machine while it ran", serial)
+	slots, err := m.slots(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(slots, func(s slot) bool { return s.serial == serial }) {
+		return gone
+	}
+	released, err := m.releaseImages(ctx, serial)
+	if err == nil && !released {
+		return gone
+	}
+	return err
 }
 
 // releaseImages deletes a disk's image nodes, the top first since a node cannot go while
@@ -426,32 +447,39 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 // their opaque, which is the image's path and says nothing of which disk it is now. QEMU keeps
 // a set until it is removed, and so keeps the image open: a detached disk whose sets stayed
 // would still be readable, or writable, by the machine it left (spin-stack/spin#1367's review).
-func (m *QEMU) releaseImages(ctx context.Context, serial string) error {
+// It says whether it found any.
+func (m *QEMU) releaseImages(ctx context.Context, serial string) (bool, error) {
 	nodes, err := qmp.Do(ctx, m.c, qmp.QueryNamedBlockNodes, qmp.QueryNamedBlockNodesArgs{Flat: true})
 	if err != nil {
-		return fmt.Errorf("listing disk %q's nodes: %w", serial, err)
+		return false, fmt.Errorf("listing disk %q's nodes: %w", serial, err)
 	}
+	// Each node is looked for by itself, not the chain walked until one is missing: a release
+	// that stopped partway left a chain with a node gone from its top or its middle. A disk has
+	// no more images than QEMU lists nodes.
 	var sets []int
-	for j := 0; ; j++ {
-		k := slices.IndexFunc(nodes, func(n qmp.BlockNodeInfo) bool { return n.NodeName == diskNode(serial, j)+"-f" })
-		if k < 0 {
-			break
-		}
-		if set, ok := qmp.FDSetOf(nodes[k].File); ok {
-			sets = append(sets, set)
-		}
-		for _, n := range []string{diskNode(serial, j), diskNode(serial, j) + "-f"} {
-			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: n}); err != nil {
-				return fmt.Errorf("deleting disk %q's node %s: %w", serial, n, err)
+	found := false
+	for j := range nodes {
+		for _, name := range []string{diskNode(serial, j), diskNode(serial, j) + "-f"} {
+			k := slices.IndexFunc(nodes, func(n qmp.BlockNodeInfo) bool { return n.NodeName == name })
+			if k < 0 {
+				continue
+			}
+			found = true
+			// The set is a file node's: a raw format node may name the same file.
+			if set, ok := qmp.FDSetOf(nodes[k].File); ok && name != diskNode(serial, j) {
+				sets = append(sets, set)
+			}
+			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: name}); err != nil {
+				return found, fmt.Errorf("deleting disk %q's node %s: %w", serial, name, err)
 			}
 		}
 	}
 	for _, set := range sets {
 		if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
-			return fmt.Errorf("letting go of disk %q's descriptor set %d: %w", serial, set, err)
+			return found, fmt.Errorf("letting go of disk %q's descriptor set %d: %w", serial, set, err)
 		}
 	}
-	return nil
+	return found, nil
 }
 
 // DiskLimit is how fast one disk may go, each field a ceiling a second and 0 for none: the zero
