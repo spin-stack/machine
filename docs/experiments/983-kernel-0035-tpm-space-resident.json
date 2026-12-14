@@ -6,7 +6,7 @@
   "number": "cold",
   "phase": "the TPM's commands on the shirudo machine's first login, in kworkers' tpm_dev_async_work: 75 commands before the login, 63-84 ms, of which 71 ContextLoads and 77 ContextSaves at 0.2 ms each, 33-39 ms (main's machine with shirudo 2e72d2ce, ledger with workqueue tracepoints and a kprobe on tpm_transmit, lab 49200118705, 3 boots). Ceiling ~35-40 ms of the first login's 909 p50",
   "decided_by": "ssh-first, main's kernel of parts run 49194782070 against the same with 0035, main's spin-machine, shirudo 2e72d2ce, 20 a side interleaved (40 if the interval reaches 0); restore-first no worse; check:shirudo and check:tpm pass; the ledger with the kprobe shows the ContextLoads and ContextSaves gone between one process's commands. Prior art: the TCG's resource manager design (A Practical Guide to TPM 2.0, ch. 18) names saving everything after each command as the simplest of its strategies; the in-kernel RM (2017, Sakkinen, Bottomley) took it; nothing found measured it or kept contexts loaded (searched: LKML, linux-integrity, tpm2-abrmd)",
-  "state": "built on branch p1/tpm-space-resident; adversarial review before the run",
+  "state": "built on branch p1/tpm-space-resident after three passes of an adversarial review (#983)",
   "issues": [
     983
   ]
