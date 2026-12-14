@@ -1225,6 +1225,20 @@ func TestDetachDisk(t *testing.T) {
 	if !reflect.DeepEqual(sets, []float64{1, 4}) {
 		t.Errorf("removed descriptor sets %v, want 1 and 4", sets)
 	}
+	// Each set goes right after its file node: before, QEMU would close it under a node that
+	// still reads the image; after the rest, a release that stopped partway would lose it.
+	var order []string
+	for _, c := range f.recorded() {
+		switch c.Command {
+		case "blockdev-del":
+			order = append(order, c.Args["node-name"].(string))
+		case "remove-fd":
+			order = append(order, fmt.Sprintf("set %v", c.Args["fdset-id"]))
+		}
+	}
+	if want := []string{"d-ext-0", "d-ext-0-f", "set 1", "d-ext-1", "d-ext-1-f", "set 4"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("released in the order %v, want %v", order, want)
+	}
 	if err := m.DetachDisk(ctx(t), "nothing"); err == nil {
 		t.Error("detaching a disk the machine does not have succeeded")
 	}
