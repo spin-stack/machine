@@ -676,6 +676,11 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 			if errors.Is(err, ErrNoAnswer) != tc.noAnswer {
 				t.Errorf("Checkpoint = %v, saying QEMU did not answer: %t, want %t", err, !tc.noAnswer, tc.noAnswer)
 			}
+			// The caller's context was cancelled, never past a deadline: one in the error is the
+			// unwind's own bound, which is ErrNoAnswer and not the caller's deadline.
+			if errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("Checkpoint = %v, a deadline the caller's context never had", err)
+			}
 			cmds := f.commands()
 			if i := slices.Index(cmds, "migrate_cancel"); i < 0 || !slices.Equal(cmds[i:], tc.unwound) {
 				t.Errorf("commands after the seal %v, want %v", cmds, tc.unwound)
@@ -1067,6 +1072,10 @@ func TestAFailedLoadFailsTheResume(t *testing.T) {
 	}
 	if slices.Contains(f.commands(), "query-migrate") {
 		t.Error("asked why of a QEMU that exits on a failed load")
+	}
+	// A load has no undo: migrate_cancel cancels only an outgoing migration.
+	if cmds := f.commands(); slices.Contains(cmds, "migrate_cancel") || cmds[len(cmds)-1] != "remove-fd" {
+		t.Errorf("commands %v, want the set removed and no cancel", cmds)
 	}
 }
 
@@ -1508,19 +1517,20 @@ func TestResumeFailsWhereTheDisksCannotBeTaken(t *testing.T) {
 
 // QEMU's refusal to let go of the state's descriptor set is the migration's error when the
 // migration itself was accepted and ran, and comes after it when it was refused or failed: the
-// first failure is said first. The set goes only once the migration is over, whatever became of it: a multifd
-// channel opens the file from the set after the command has returned.
+// first failure is said first, and the set's is said too. The set goes only once the migration is
+// over, whatever became of it: a multifd channel opens the file from the set after the command has
+// returned.
 func TestMigrateSaysTheFirstFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		migrate, removed string
 		done             error
-		want             string
+		want, then       string
 	}{
-		{"the set kept", ok, refused("busy"), nil, "remove-fd: GenericError: busy"},
-		{"the migration refused", refused("no"), refused("busy"), nil, "migrate: GenericError: no"},
-		{"the migration failed", ok, refused("busy"), errors.New("No space left on device"), "No space left on device"},
-		{"both accepted", ok, ok, nil, ""},
+		{"the set kept", ok, refused("busy"), nil, "remove-fd: GenericError: busy", ""},
+		{"the migration refused", refused("no"), refused("busy"), nil, "migrate: GenericError: no", "remove-fd: GenericError: busy"},
+		{"the migration failed", ok, refused("busy"), errors.New("No space left on device"), "No space left on device", "remove-fd: GenericError: busy"},
+		{"both accepted", ok, ok, nil, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeQEMU{answer: func(c call) string {
@@ -1544,6 +1554,9 @@ func TestMigrateSaysTheFirstFailure(t *testing.T) {
 			}, nil)
 			if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 				t.Errorf("migrate = %v, want %q", err, tc.want)
+			}
+			if tc.then != "" && (err == nil || strings.Index(err.Error(), tc.then) <= strings.Index(err.Error(), tc.want)) {
+				t.Errorf("migrate = %v, want %q after %q", err, tc.then, tc.want)
 			}
 			if waited == (tc.migrate != ok) {
 				t.Errorf("waited for the migration: %t, when QEMU answered %s", waited, tc.migrate)
