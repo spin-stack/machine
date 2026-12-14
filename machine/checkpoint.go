@@ -645,9 +645,10 @@ func (m *QEMU) removeSet(ctx context.Context, set int) error {
 
 // ErrNoAnswer is a QEMU whose monitor did not answer, within answerWait or the caller's deadline if
 // that is later, what a checkpoint or a resume asked of it to let go of a descriptor or to undo a
-// migration that failed (answered): its main loop is held at least that long, the guest may be
+// migration that failed (answered), or what an attach asked to hand it an image or to undo the
+// attach: its main loop is held at least that long, the guest may be
 // paused with no one to continue it, and the caller stops the machine, as Process.Stop does one
-// that does not answer in the same time. Checkpoint and Resume can return it.
+// that does not answer in the same time. Checkpoint, Resume, AttachDisk and Boot can return it.
 var ErrNoAnswer = errors.New("QEMU did not answer")
 
 // answered asks command of QEMU on a context of its own, which ends answerWait from now, as
@@ -663,6 +664,20 @@ func answered(ctx context.Context, command func(context.Context) error) error {
 	}
 	asked, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
 	defer cancel()
+	return outlive(ctx, asked, cancel, command)
+}
+
+// heard asks command of QEMU on ctx, and past its end for answerWait more, as answered does, but
+// with no bound of its own while ctx lasts: for a command whose answer names what QEMU made, an
+// add-fd's set, which a caller that gave up before the answer could never let go of.
+func heard(ctx context.Context, command func(context.Context) error) error {
+	asked, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	return outlive(ctx, asked, cancel, command)
+}
+
+// outlive runs command on asked, which cancel ends answerWait after ctx does.
+func outlive(ctx, asked context.Context, cancel func(), command func(context.Context) error) error {
 	// Started stopped: it runs answerWait after the caller's context ends, if it ends first. A
 	// cancel after the ask is over cancels nothing.
 	after := time.AfterFunc(time.Hour, cancel)
