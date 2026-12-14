@@ -605,9 +605,72 @@ func TestACheckpointThatFailsIsCancelled(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Checkpoint = %v, want %q", err, tc.want)
 			}
+			if cmds := f.commands(); !slices.Equal(cmds[len(cmds)-2:], []string{"migrate_cancel", "remove-fd"}) {
+				t.Errorf("last commands %v, want migrate_cancel and then remove-fd", cmds[len(cmds)-2:])
+			}
+		})
+	}
+}
+
+// A checkpoint whose context ends at its seal, as spin's does when its time runs out, still
+// cancels its migration and lets go of the state's descriptor set, on a bound of their own: a QEMU
+// that answers is not left holding the state's file, and one that does not answer has Checkpoint
+// return within answerWait saying so, for its caller to stop it (#1011).
+func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers bool
+		unwound []string
+	}{
+		{"QEMU answers", true, []string{"migrate_cancel", "remove-fd"}},
+		{"QEMU stops answering", false, []string{"migrate_cancel"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			silent := make(chan struct{})
+			f := &fakeQEMU{answer: migrations(func(c call) string {
+				if r, ok := recordAnswers(c); ok {
+					return r
+				}
+				switch c.Command {
+				case "query-hotpluggable-cpus", "qom-list":
+					return ret(`[]`)
+				case "add-fd":
+					return ret(`{"fdset-id": 3}`)
+				case "migrate_cancel":
+					if !tc.answers {
+						<-silent
+					}
+				}
+				return ok
+			}, "active", "pre-switchover")}
+			m := f.attach(t)
+			t.Cleanup(func() { close(silent) })
+			c, cancel := context.WithCancel(ctx(t))
+			seal := func(ctx context.Context) error {
+				cancel()
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			returned := make(chan error, 1)
+			go func() {
+				_, _, err := m.Checkpoint(c, image(t, "raw").File, SaveOptions{}, seal)
+				returned <- err
+			}()
+			var err error
+			select {
+			case err = <-returned:
+			case <-time.After(5 * answerWait):
+				t.Fatalf("Checkpoint had not returned %s after its context ended, QEMU not answering", 5*answerWait)
+			}
+			if err == nil {
+				t.Fatal("Checkpoint = <nil>, want the seal's end")
+			}
+			if errors.Is(err, ErrNoAnswer) == tc.answers {
+				t.Errorf("Checkpoint = %v, saying QEMU did not answer: %t, want %t", err, !tc.answers, !tc.answers)
+			}
 			cmds := f.commands()
-			if cmds[len(cmds)-1] != "migrate_cancel" {
-				t.Errorf("last command %s, want migrate_cancel", cmds[len(cmds)-1])
+			if i := slices.Index(cmds, "migrate_cancel"); i < 0 || !slices.Equal(cmds[i:], tc.unwound) {
+				t.Errorf("commands after the seal %v, want %v", cmds, tc.unwound)
 			}
 		})
 	}
@@ -1436,8 +1499,8 @@ func TestResumeFailsWhereTheDisksCannotBeTaken(t *testing.T) {
 }
 
 // QEMU's refusal to let go of the state's descriptor set is the migration's error when the
-// migration itself was accepted and ran, and not when it was refused or failed: the first failure
-// is what is said. The set goes only once the migration is over, whatever became of it: a multifd
+// migration itself was accepted and ran, and comes after it when it was refused or failed: the
+// first failure is said first. The set goes only once the migration is over, whatever became of it: a multifd
 // channel opens the file from the set after the command has returned.
 func TestMigrateSaysTheFirstFailure(t *testing.T) {
 	for _, tc := range []struct {
@@ -1470,7 +1533,7 @@ func TestMigrateSaysTheFirstFailure(t *testing.T) {
 					t.Error("the set was removed before the migration was over")
 				}
 				return tc.done
-			})
+			}, nil)
 			if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 				t.Errorf("migrate = %v, want %q", err, tc.want)
 			}
