@@ -214,3 +214,17 @@ func TestADetachedDiskIsNoLongerHeld(t *testing.T) {
 		t.Errorf("after ext's detach, heldSample = %v, limits %+v, counters %+v", err, s.diskMax, s.diskStat)
 	}
 }
+
+// A disk's device is its place's or its hot target's, the id its DiskUsage carries.
+func TestADisksDeviceIsFoundByItsSerial(t *testing.T) {
+	f := &fakeQEMU{answer: limitAnswers(`"bps_rd": 0`, "")}
+	m := f.attach(t)
+	for serial, want := range map[string]string{"root": "disk0", "home": "disk1", "ext": "hd2"} {
+		if got, err := m.DiskDevice(ctx(t), serial); err != nil || got != want {
+			t.Errorf("DiskDevice(%s) = %q, %v, want %q", serial, got, err, want)
+		}
+	}
+	if _, err := m.DiskDevice(ctx(t), "nope"); err == nil || !strings.Contains(err.Error(), `the machine has no disk "nope"`) {
+		t.Errorf("DiskDevice(nope) = %v, want no such disk", err)
+	}
+}

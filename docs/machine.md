@@ -370,8 +370,8 @@ loops in the guest brought guest CPU stalls each second and no host ones. One lo
 hogs on the vCPU's core, brought host CPU stalls each second. The guest's CPU total did not move
 then. A load rarely stalls one resource alone: two readers of the disk on that one vCPU brought
 guest IO stalls, and guest CPU and host CPU stalls with them. Who causes a host stall is in every machine's `Usage`: QEMU's cgroup's `cpu.stat`,
-`memory.stat` (dirty and writeback pages), `io.stat`, each disk's counters (`DiskUsage`), and the
-balloon's count of the guest's OOM kills and allocation stalls. Its `Stalled` fields are the
+`memory.stat` (dirty and writeback pages), `io.stat`, each disk's counters (`DiskUsage`, whose
+`Device` for a disk's serial is `DiskDevice`), and the balloon's count of the guest's OOM kills and allocation stalls. Its `Stalled` fields are the
 cgroup's PSI totals. A host's IO is someone else's IO only when the disks are on a disk. A disk
 on tmpfs is memory to the host (#394).
 
