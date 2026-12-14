@@ -54,10 +54,11 @@ func TestEachCallGetsTheAnswerToItsOwnCommand(t *testing.T) {
 }
 
 // A call that gave up leaves its command to run, and the answer QEMU sends for it later is not
-// taken for the answer to the call after it.
+// taken for the answer to the call after it. Cancelling ends the wait though the ctx has no
+// deadline.
 func TestALateAnswerIsNotTheNextCallsAnswer(t *testing.T) {
 	c, m := start(t, Observer{})
-	abandon, cancel := context.WithCancel(bounded(t))
+	abandon, cancel := context.WithCancel(context.Background())
 	first := do(abandon, c, echo, echoArgs{N: 1})
 	s1, _ := m.next()
 	cancel()
@@ -70,25 +71,6 @@ func TestALateAnswerIsNotTheNextCallsAnswer(t *testing.T) {
 	_ = m.answer(s2, `{"n": 2}`)
 	if r := await(t, second); r.err != nil || r.r.N != 2 {
 		t.Errorf("the call after an abandoned one = %+v, %v; want its own answer, 2", r.r, r.err)
-	}
-}
-
-// Cancelling a call's ctx ends its wait for an answer that never comes, though the ctx has no
-// deadline, and the next call is answered.
-func TestCancellingACallEndsItsWait(t *testing.T) {
-	c, m := start(t, Observer{})
-	ctx, cancel := context.WithCancel(context.Background())
-	waiting := do(ctx, c, nothing, None{})
-	_, _ = m.next()
-	cancel()
-	if r := await(t, waiting); !errors.Is(r.err, context.Canceled) {
-		t.Errorf("a cancelled call = %v, want context.Canceled", r.err)
-	}
-	next := do(bounded(t), c, nothing, None{})
-	s, _ := m.next()
-	_ = m.answer(s, "{}")
-	if r := await(t, next); r.err != nil {
-		t.Errorf("the call after a cancelled one: %v", r.err)
 	}
 }
 
@@ -405,7 +387,8 @@ func TestACallWaitingForTheWireEndsWithItsCtx(t *testing.T) {
 	}
 }
 
-// Close ends every call in flight, and every call after it, with ErrClosed.
+// Close returns once the reader has stopped, so nothing the caller handed the client runs after,
+// and ends every call in flight, and every call after it, with ErrClosed.
 func TestCloseEndsEveryCall(t *testing.T) {
 	c, m := start(t, Observer{})
 	ctx := bounded(t)
@@ -414,10 +397,14 @@ func TestCloseEndsEveryCall(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Errorf("Close: %v", err)
 	}
+	select {
+	case <-c.Done():
+	default:
+		t.Error("Close returned while the reader still ran")
+	}
 	if r := await(t, waiting); !errors.Is(r.err, ErrClosed) {
 		t.Errorf("a call in flight at Close = %v, want ErrClosed", r.err)
 	}
-	ended(t, c)
 	if !errors.Is(c.Err(), ErrClosed) {
 		t.Errorf("Err after Close = %v, want ErrClosed", c.Err())
 	}
@@ -429,19 +416,6 @@ func TestCloseEndsEveryCall(t *testing.T) {
 	}
 	if err := c.Close(); err != nil {
 		t.Errorf("a second Close: %v", err)
-	}
-}
-
-// Close returns once the reader has stopped, so nothing the caller handed the client runs after.
-func TestCloseReturnsOnceTheReaderStops(t *testing.T) {
-	c, _ := start(t, Observer{})
-	if err := c.Close(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-c.Done():
-	default:
-		t.Error("Close returned while the reader still ran")
 	}
 }
 
@@ -469,18 +443,25 @@ func TestTheEndReachesACallWaitingForTheWire(t *testing.T) {
 	}
 }
 
-// Err is nil while the connection is up, and QEMU closing it is io.EOF, which a call in flight is
-// told beside ErrClosed.
+// Err is nil while the connection is up, and QEMU closing it is io.EOF, which a call and a wait in
+// flight are told beside ErrClosed; a wait armed after the end is ErrClosed too.
 func TestQEMUClosingTheConnectionIsEOF(t *testing.T) {
 	c, m := start(t, Observer{})
 	if err := c.Err(); err != nil {
 		t.Errorf("Err while connected = %v", err)
 	}
+	x := Expect(c, gone, nil)
 	waiting := do(bounded(t), c, nothing, None{})
 	_, _ = m.next()
 	_ = m.out.Close()
 	if r := await(t, waiting); !errors.Is(r.err, ErrClosed) || !errors.Is(r.err, io.EOF) {
 		t.Errorf("a call in flight when QEMU went = %v, want ErrClosed and io.EOF", r.err)
+	}
+	if _, err := x.Wait(bounded(t)); !errors.Is(err, ErrClosed) || !errors.Is(err, io.EOF) {
+		t.Errorf("a wait when QEMU went = %v, want ErrClosed beside io.EOF", err)
+	}
+	if _, err := Expect(c, gone, nil).Wait(bounded(t)); !errors.Is(err, ErrClosed) {
+		t.Errorf("a wait armed after the end = %v, want ErrClosed", err)
 	}
 	ended(t, c)
 	if !errors.Is(c.Err(), io.EOF) {
