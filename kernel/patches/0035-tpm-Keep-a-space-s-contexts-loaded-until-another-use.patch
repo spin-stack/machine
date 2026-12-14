@@ -33,14 +33,23 @@ A save that fails used to fail the space's own command. When it now
 happens in another user's command, the contexts are flushed there and
 the space's next command fails with the error instead.
 
-A resident space may still name a context the TPM has since flushed,
-such as a session used without continueSession, which the save after
-the command used to find gone. A command that returns a handle into a
-full table therefore unloads the space first, which forgets those
-contexts. An object handle the TPM gives out again replaces the stale
-entry that names it, and so does a session whose index the TPM gives
-out again: HMAC and policy sessions share the indices, and the TPM
-reuses one only once the session it named is gone.
+A command can take a context out of the TPM itself: FlushContext, and
+any command whose authorization area holds a session without
+continueSession, which the TPM lets go of once the command succeeds.
+The save after the command used to find such a context gone and
+forget it. A resident space is not saved, so the command notes those
+contexts before it is sent and the space forgets them when the TPM
+answers success. Kept, they were flushed a second time at the space's
+release, and the TPM refused each with TPM_RC_HANDLE, an error on the
+console of every boot whose init used such a session.
+
+A resident space may still name a context the TPM let go of
+otherwise. A command that returns a handle into a full table
+therefore unloads the space first, which forgets those contexts. An
+object handle the TPM gives out again replaces the stale entry that
+names it, and so does a session whose index the TPM gives out again:
+HMAC and policy sessions share the indices, and the TPM reuses one
+only once the session it named is gone.
 
 Local patch for this machine. Not upstream.
 
@@ -49,9 +58,9 @@ Assisted-by: LLM
  drivers/char/tpm/tpm-dev-common.c |   2 +-
  drivers/char/tpm/tpm-interface.c  |   3 +
  drivers/char/tpm/tpm.h            |   2 +
- drivers/char/tpm/tpm2-space.c     | 228 ++++++++++++++++++++++++------
- include/linux/tpm.h               |   8 ++
- 5 files changed, 201 insertions(+), 42 deletions(-)
+ drivers/char/tpm/tpm2-space.c     | 312 ++++++++++++++++++++++++++----
+ include/linux/tpm.h               |  10 +
+ 5 files changed, 287 insertions(+), 42 deletions(-)
 
 diff --git a/drivers/char/tpm/tpm-dev-common.c b/drivers/char/tpm/tpm-dev-common.c
 index 6700423..90abc59 100644
@@ -94,7 +103,7 @@ index d19c8e0..0553818 100644
  		       size_t cmdsiz);
  int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space, void *buf,
 diff --git a/drivers/char/tpm/tpm2-space.c b/drivers/char/tpm/tpm2-space.c
-index 5b0f233..aa2a99e 100644
+index 5b0f233..f03a123 100644
 --- a/drivers/char/tpm/tpm2-space.c
 +++ b/drivers/char/tpm/tpm2-space.c
 @@ -15,6 +15,8 @@
@@ -230,7 +239,93 @@ index 5b0f233..aa2a99e 100644
  static bool tpm2_map_to_phandle(struct tpm_space *space, void *handle)
  {
  	u32 vhandle = be32_to_cpup((__be32 *)handle);
-@@ -295,27 +404,44 @@ int tpm2_prepare_space(struct tpm_chip *chip, struct tpm_space *space, u8 *cmd,
+@@ -247,6 +356,85 @@ static int tpm2_map_command(struct tpm_chip *chip, u32 cc, u8 *cmd)
+ 	return 0;
+ }
+ 
++/*
++ * Note the contexts the TPM lets go of if the command succeeds: the one
++ * FlushContext names, and each session of the authorization area without
++ * continueSession. After the command, tpm2_save_space() found them gone. A
++ * resident space is not saved, so it forgets them itself, or its release
++ * flushes them a second time.
++ */
++static void tpm2_note_gone(struct tpm_chip *chip, u32 cc, const u8 *cmd,
++			   size_t len)
++{
++	const struct tpm_header *header = (const void *)cmd;
++	unsigned int nr_handles;
++	size_t off, end;
++	u32 handle;
++	u8 attrs;
++	int n = 0;
++	int i;
++
++	memset(chip->last_gone, 0, sizeof(chip->last_gone));
++
++	if (cc == TPM2_CC_FLUSH_CONTEXT) {
++		chip->last_gone[0] = get_unaligned_be32(&cmd[TPM_HEADER_SIZE]);
++		return;
++	}
++
++	if (be16_to_cpu(header->tag) != TPM2_ST_SESSIONS)
++		return;
++
++	i = tpm2_find_cc(chip, cc);
++	nr_handles = (chip->cc_attrs_tbl[i] >> TPM2_CC_ATTR_CHANDLES) &
++		     GENMASK(2, 0);
++	off = TPM_HEADER_SIZE + 4 * nr_handles;
++	if (len < off + 4 || get_unaligned_be32(&cmd[off]) > len - off - 4)
++		return;
++	end = off + 4 + get_unaligned_be32(&cmd[off]);
++	off += 4;
++
++	/* each a TPMS_AUTH_COMMAND: handle, nonce, attributes and hmac */
++	while (n < ARRAY_SIZE(chip->last_gone) && off + 6 <= end) {
++		handle = get_unaligned_be32(&cmd[off]);
++		off += 6 + get_unaligned_be16(&cmd[off + 4]);
++		if (off + 3 > end)
++			return;
++		attrs = cmd[off];
++		off += 3 + get_unaligned_be16(&cmd[off + 1]);
++		if (off > end)
++			return;
++
++		switch (handle & 0xFF000000) {
++		case TPM2_HT_HMAC_SESSION:
++		case TPM2_HT_POLICY_SESSION:
++			if (!(attrs & TPM2_SA_CONTINUE_SESSION))
++				chip->last_gone[n++] = handle;
++			break;
++		}
++	}
++}
++
++/* Forget what the resident space's command took out of the TPM. */
++static void tpm2_forget_gone(struct tpm_chip *chip)
++{
++	struct tpm_space *space = &chip->work_space;
++	u32 handle;
++	int i;
++	int j;
++
++	for (i = 0; i < ARRAY_SIZE(chip->last_gone); i++) {
++		handle = chip->last_gone[i];
++		if (!handle)
++			break;
++		for (j = 0; j < ARRAY_SIZE(space->context_tbl); j++)
++			if (space->context_tbl[j] == handle)
++				space->context_tbl[j] = 0;
++		for (j = 0; j < ARRAY_SIZE(space->session_tbl); j++)
++			if (space->session_tbl[j] == handle)
++				space->session_tbl[j] = 0;
++	}
++}
++
+ static int tpm_find_and_validate_cc(struct tpm_chip *chip,
+ 				    struct tpm_space *space,
+ 				    const void *cmd, size_t len)
+@@ -295,27 +483,46 @@ int tpm2_prepare_space(struct tpm_chip *chip, struct tpm_space *space, u8 *cmd,
  	if (cc < 0)
  		return cc;
  
@@ -286,11 +381,13 @@ index 5b0f233..aa2a99e 100644
  		return rc;
 -	}
  
++	tpm2_note_gone(chip, cc, cmd, cmdsiz);
++
 +	chip->space_busy = true;
  	chip->last_cc = cc;
  	return 0;
  }
-@@ -325,6 +451,19 @@ static bool tpm2_add_session(struct tpm_chip *chip, u32 handle)
+@@ -325,6 +532,19 @@ static bool tpm2_add_session(struct tpm_chip *chip, u32 handle)
  	struct tpm_space *space = &chip->work_space;
  	int i;
  
@@ -310,7 +407,7 @@ index 5b0f233..aa2a99e 100644
  	for (i = 0; i < ARRAY_SIZE(space->session_tbl); i++)
  		if (space->session_tbl[i] == 0)
  			break;
-@@ -340,6 +479,14 @@ static u32 tpm2_map_to_vhandle(struct tpm_space *space, u32 phandle, bool alloc)
+@@ -340,6 +560,14 @@ static u32 tpm2_map_to_vhandle(struct tpm_space *space, u32 phandle, bool alloc)
  {
  	int i;
  
@@ -325,9 +422,13 @@ index 5b0f233..aa2a99e 100644
  	for (i = 0; i < ARRAY_SIZE(space->context_tbl); i++) {
  		if (alloc) {
  			if (!space->context_tbl[i]) {
-@@ -526,38 +673,37 @@ int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space,
+@@ -525,39 +753,41 @@ int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space,
+ 	if (!space)
  		return 0;
  
++	if (be32_to_cpu(header->return_code) == TPM2_RC_SUCCESS)
++		tpm2_forget_gone(chip);
++
  	rc = tpm2_map_response_header(chip, chip->last_cc, buf, *bufsiz);
 +	if (!rc)
 +		rc = tpm2_map_response_body(chip, chip->last_cc, buf, *bufsiz);
@@ -389,7 +490,7 @@ index 5b0f233..aa2a99e 100644
  
  /*
 diff --git a/include/linux/tpm.h b/include/linux/tpm.h
-index 0db277a..ca96991 100644
+index 0db277a..d37bdf4 100644
 --- a/include/linux/tpm.h
 +++ b/include/linux/tpm.h
 @@ -79,6 +79,8 @@ struct tpm_space {
@@ -401,7 +502,7 @@ index 0db277a..ca96991 100644
  };
  
  struct tpm_bios_log {
-@@ -153,6 +155,12 @@ struct tpm_chip {
+@@ -153,6 +155,14 @@ struct tpm_chip {
  #endif /* CONFIG_ACPI */
  
  	struct tpm_space work_space;
@@ -411,6 +512,8 @@ index 0db277a..ca96991 100644
 +	bool space_busy;
 +	/* work_space holds contexts of a space released unreachable */
 +	bool space_orphan;
++	/* contexts the TPM lets go of if the resident space's command succeeds */
++	u32 last_gone[3];
  	u32 last_cc;
  	u32 nr_commands;
  	u32 *cc_attrs_tbl;
