@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/elftest"
 	"github.com/spin-stack/machine/internal/release"
 )
@@ -106,7 +107,7 @@ func TestATreeIsItsBaseLinkedAndSaysWhereEachPartCameFrom(t *testing.T) {
 			t.Errorf("%s came from %q, want %q", name, got, base)
 		}
 	}
-	sum, _ := fileSHA256(filepath.Join(base, "kernel/bzImage"))
+	sum, _ := build.FileSHA256(filepath.Join(base, "kernel/bzImage"))
 	if tr.Manifest.Parts["kernel"].SHA256 != sum || tr.Manifest.Parts["qemu"].SHA256 == "" || tr.Manifest.Parts["spin-machine"].SHA256 == "" {
 		t.Errorf("the one-file parts' sums: %+v", tr.Manifest.Parts)
 	}
@@ -184,7 +185,7 @@ func TestAPartPutIntoATreeIsACopyAndTheBaseIsUntouched(t *testing.T) {
 	if tr.Manifest.Parts["kernel"].Source != newKernel+", a bzImage entered through its decompressor" || tr.Manifest.Parts["qemu"].Source != newQEMU || tr.Manifest.Parts["firmware"].Source != newQEMU {
 		t.Errorf("the manifest's sources: %+v", tr.Manifest.Parts)
 	}
-	sum, _ := fileSHA256(newKernel)
+	sum, _ := build.FileSHA256(newKernel)
 	if tr.Manifest.Parts["kernel"].SHA256 != sum {
 		t.Error("the kernel's sum is not the one put in")
 	}
@@ -464,7 +465,7 @@ func TestAVmlinuxThatRandomizesItselfIsBootedThroughPVH(t *testing.T) {
 		if fileExists(filepath.Join(tr.Dir, "kernel/bzImage")) {
 			t.Errorf("%s: the release's bzImage was left beside the kernel put in", what)
 		}
-		sum, _ := fileSHA256(given)
+		sum, _ := build.FileSHA256(given)
 		if p := tr.Manifest.Parts["kernel"]; p.Source != source+", a vmlinux entered through PVH" || p.SHA256 != sum {
 			t.Errorf("%s: the manifest's kernel: %+v", what, p)
 		}
@@ -656,9 +657,6 @@ func TestReplaceRefusesWhatItCannotRead(t *testing.T) {
 	}
 	if fi, _ := os.Stat(filepath.Join(d, "deep/er/to")); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", fi.Mode())
-	}
-	if _, err := fileSHA256(filepath.Join(d, "missing")); err == nil {
-		t.Error("summed a file that is not there")
 	}
 	if err := run("true"); err != nil {
 		t.Errorf("run(true) = %v", err)

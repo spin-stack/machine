@@ -12,8 +12,6 @@
 package lab
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +24,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -147,7 +146,7 @@ func (t *Tree) check() error {
 		if p.SHA256 == "" {
 			continue
 		}
-		sum, err := fileSHA256(file)
+		sum, err := build.FileSHA256(file)
 		if err != nil {
 			return err
 		}
@@ -161,7 +160,7 @@ func (t *Tree) check() error {
 	if _, err := os.Stat(t.ShirudoRoot()); err != nil {
 		return fmt.Errorf("tree %s's manifest says it has a shirudo machine, and it has no root for one: %w", t.Manifest.Name, err)
 	}
-	sum, err := fileSHA256(t.ShirudoInitrd())
+	sum, err := build.FileSHA256(t.ShirudoInitrd())
 	if err != nil {
 		return fmt.Errorf("tree %s's manifest says it has a shirudo machine: %w", t.Manifest.Name, err)
 	}
@@ -358,7 +357,7 @@ func MakeTree(dir string, spec TreeSpec, src Sources) (*Tree, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tree %s: %w", spec.Name, err)
 		}
-		if p.SHA256, err = fileSHA256(file); err != nil {
+		if p.SHA256, err = build.FileSHA256(file); err != nil {
 			return nil, err
 		}
 		m.Parts[name] = p
@@ -443,19 +442,6 @@ func replace(from, to string, mode os.FileMode) error {
 		return fmt.Errorf("writing %s: %w", to, err)
 	}
 	return nil
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("opening %s: %w", path, err)
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("reading %s: %w", path, err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Edited is the tree laid out again at dir with its edits made in its root filesystem, for what

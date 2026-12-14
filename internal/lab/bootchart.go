@@ -84,7 +84,7 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 		return Edit{}, fmt.Errorf("building systemd-bootchart at %s: %w: %s", e.Version, err, b)
 	}
 	bin := bootchartBinary(dir)
-	sum, err := fileSHA256(bin)
+	sum, err := build.FileSHA256(bin)
 	if err != nil {
 		return Edit{}, fmt.Errorf("the systemd-bootchart build at %s wrote no binary: %w", e.Version, err)
 	}
