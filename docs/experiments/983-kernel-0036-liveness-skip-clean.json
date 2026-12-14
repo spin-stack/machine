@@ -1,15 +1,25 @@
 {
-  "decision": "open",
-  "order": 90,
-  "change": "Kernel 0036: the verifier's stack argument dataflow (compute_subprog_args() in kernel/bpf/liveness.c) transfers only an insn whose input changed since it was last transferred, and half_spis_to_slots() visits set bits; the same passes and the same fixed point (#983)",
-  "number": "cold",
-  "phase": "shirudo's init, 271-276 ms of the shirudo machine's first login on main (ledger, 3 boots, lab 49209706738), of which the two BPF loads are ~100 ms of CPU. The perf sampler of a profiling build put 311 of the loads' 637 kernel samples in bpf_compute_subprog_arg_access(), its fixed-point joins and half_spis_to_slots() (lab 49209706738), so the ceiling is ~50 ms. Prior art: the analysis is Eduard Zingerman's and Alexei Starovoitov's static stack liveness (mainline, 2026), which bounds its calls at 10,000; nothing in mainline or bpf-next to 2026-12-12 changes its iteration (searched: torvalds/linux and kernel-patches/bpf logs of kernel/bpf/liveness.c, LKML). A worklist in another order could change the result, since the join is not associative (fp-8 with fp-16 then none differs from fp-8 with fp-16 and none), so the patch keeps the round-robin order and skips only work that changes nothing: a join's input stays absorbed by any later join, checked over 20,000,000 random chains in user space",
-  "decided_by": "`ssh-first`, main's kernel against the same with 0036, 40 a side, `restore-first` beside it, `check:shirudo` passing; a lab-only kernel that runs both iterations on every subprog and compares the fixed points and the pass counts",
-  "state": "open",
+  "decision": "carried",
+  "order": 40,
+  "change": "Kernel 0036: the verifier's stack argument dataflow (compute_subprog_args() in kernel/bpf/liveness.c) transfers only an insn whose input changed since it was last transferred, and half_spis_to_slots() visits set bits: the same passes and the same fixed point. shirudo's init loads 60 LSM programs, and half of the loads' kernel samples were this dataflow (#983)",
+  "where": "kernel/patches",
+  "result": "the shirudo machine's first login −25.5 [−33.3, −20.2], p50/p95 861/879 to 835/862, sshd accepting −27.6 [−34.1, −18.6], against main's kernel of parts run 49206829612 (parts run 49212183765), 40 a side (lab 49212997765); restored cold login −24.7 [−37.9, −19.3] evicted and −28.3 [−35.5, −22.5] cached, the restored login −1.8 [−9.9, +4.7] and −2.2 [−14.0, +9.4] (lab 49214002742). The ledger: shirudo's init 268-275 ms to 241-250, its CPU 158-161 to 132-135 (lab 49214002831, 3 a side). A lab-only kernel that runs the skipping iteration and then the full one on every subprog (parts run 49212320618) found the same fixed point and pass count in all 300 subprog runs of 2 boots (lab 49213425033). `check:shirudo` passed (labs 49213444359, and 49215538144 on parts run 49214632539, the patch as carried after review). Before it: shirudo's init, 271-276 ms of the shirudo machine's first login on main (ledger, 3 boots, lab 49209706738), of which the two BPF loads are ~100 ms of CPU. The perf sampler of a profiling build put 311 of the loads' 637 kernel samples in bpf_compute_subprog_arg_access(), its fixed-point joins and half_spis_to_slots() (lab 49209706738), so the ceiling is ~50 ms. Prior art: the analysis is Eduard Zingerman's and Alexei Starovoitov's static stack liveness (mainline, 2026), which bounds its calls at 10,000; nothing in mainline or bpf-next to 2026-12-12 changes its iteration (searched: torvalds/linux and kernel-patches/bpf logs of kernel/bpf/liveness.c, LKML). A worklist in another order could change the result, since the join is not associative (fp-8 with fp-16 then none differs from fp-8 with fp-16 and none), so the patch keeps the round-robin order and skips only work that changes nothing: a join's input stays absorbed by any later join, checked over 20,000,000 random chains in user space",
+  "evidence": "measured, 40 a side",
+  "source": "labs 49212997765, 49214002742, 49214002831, 49213425033, 49213444359, 49215538144",
   "issues": [
     983
   ],
   "runs": [
-    49209706738
+    49206829612,
+    49209706738,
+    49212183765,
+    49212320618,
+    49212997765,
+    49213425033,
+    49213444359,
+    49214002742,
+    49214002831,
+    49214632539,
+    49215538144
   ]
 }
