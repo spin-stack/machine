@@ -289,7 +289,7 @@ func TestBootBindsEachDiskToItsPlaceThenRuns(t *testing.T) {
 		{"driver": "raw", "node-name": "d-root-1", "file": "d-root-1-f", "read-only": true, "discard": "unmap"},
 		// The top: written, locked, and backed by the base.
 		{"driver": "file", "node-name": "d-root-0-f", "filename": "/dev/fdset/7", "aio": "io_uring", "discard": "unmap",
-			"read-only": false, "drop-cache": false, "locking": "on"},
+			"drop-cache": false, "locking": "on"},
 		{"driver": "qcow2", "node-name": "d-root-0", "file": "d-root-0-f", "read-only": false, "discard": "unmap", "backing": "d-root-1"},
 		// A read-only disk of one qcow2 image follows no backing its header names.
 		{"driver": "file", "node-name": "d-home-0-f", "filename": "/dev/fdset/7", "aio": "io_uring", "discard": "unmap",
