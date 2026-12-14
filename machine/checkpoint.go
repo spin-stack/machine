@@ -146,7 +146,17 @@ func userfaultfd(state *os.File, saved Saved) *os.File {
 func (m *QEMU) lendUserfaultfd(ctx context.Context, dev *os.File) error {
 	set := userfaultfdSet
 	if _, err := qmp.Do(ctx, m.c, qmp.AddFD, qmp.AddFDArgs{File: dev, Set: &set, Opaque: userfaultfdDevice}); err != nil {
-		return fmt.Errorf("handing QEMU the userfaultfd device: %w", err)
+		err = fmt.Errorf("handing QEMU the userfaultfd device: %w", err)
+		// An add-fd that gave up once its line went out may yet make the set (#1068). Its id is
+		// fixed, so it is removed by id, and a refusal of that is a set QEMU never made.
+		refused := new(qmp.Error)
+		if errors.As(err, &refused) {
+			return err
+		}
+		if taken := answered(ctx, m.takeUserfaultfd); taken != nil && !errors.As(taken, &refused) {
+			err = errors.Join(err, taken)
+		}
+		return err
 	}
 	return nil
 }
@@ -629,22 +639,28 @@ func (m *QEMU) removeSet(ctx context.Context, set int) error {
 	return err
 }
 
-// ErrNoAnswer is a QEMU whose monitor did not answer what a migration that failed asked of it
-// afterwards within answerWait: its main loop is held at least that long, the guest may be paused
-// with no one to continue it, and the caller stops the machine, as Process.Stop does one that does
-// not answer in the same time.
+// ErrNoAnswer is a QEMU whose monitor did not answer, within answerWait or the caller's deadline if
+// that is later, what a checkpoint or a resume asked of it to let go of a descriptor or to undo a
+// migration that failed (answered): its main loop is held at least that long, the guest may be
+// paused with no one to continue it, and the caller stops the machine, as Process.Stop does one
+// that does not answer in the same time. Checkpoint and Resume can return it.
 var ErrNoAnswer = errors.New("QEMU did not answer")
 
-// answered asks command of QEMU within answerWait of a context of its own, as Process.Stop bounds
-// each command: what lets go of a descriptor, or undoes a migration, is asked whether or not the
-// caller's context has ended, which may be what ended the migration, and on which QEMU would be
-// sent nothing, keeping the descriptor for its life (#1011, #1068).
+// answered asks command of QEMU on a context of its own, which ends answerWait from now, as
+// Process.Stop bounds each command, or at the caller's deadline when that is later and the caller's
+// context has not ended: what lets go of a descriptor, or undoes a migration, is asked whether or
+// not the caller's context has ended, which may be what ended the migration, and on which QEMU
+// would be sent nothing, keeping the descriptor for its life (#1011, #1068).
 func answered(ctx context.Context, command func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerWait)
+	until := time.Now().Add(answerWait)
+	if d, ok := ctx.Deadline(); ok && ctx.Err() == nil && d.After(until) {
+		until = d
+	}
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
 	defer cancel()
 	err := command(ctx)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w within %s: %v", ErrNoAnswer, answerWait, err)
+		return fmt.Errorf("%w by %s: %v", ErrNoAnswer, until.Format(time.RFC3339Nano), err)
 	}
 	return err
 }
