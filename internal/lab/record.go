@@ -425,11 +425,22 @@ func tables(records []Record, kept string) []table {
 	return []table{goal, diags, where}
 }
 
-// Regressions are r's goal numbers that regressed against the release measured with it, each
-// with its Δ: a Δp50 whose 95% interval is wholly above 0, slower beyond noise
-// (docs/releasing.md, "Withdrawing a release"). None when r was measured alone.
+// ColdP95Budget is the most the cold boot to the first login's p95 may read, in ms: v20261214.01's
+// 976 (report run 49194820609) and 150 for the bench's drift between runs, where one release's p95
+// read up to 141.5 ms apart in the two runs that measured it (20 pairs of records, v20261130.01 to
+// v20261213.03). It moves down only in a commit that names the release and run of a lower p95, and
+// up only in one that records the cost as accepted in docs/log (docs/releasing.md, "What counts as
+// a regression").
+const ColdP95Budget = 1126.0
+
+// Regressions are r's goal numbers that regressed, each with why: a Δp50 against the release
+// measured with it whose 95% interval is wholly above 0, slower beyond noise, or a cold first
+// login whose p95 is over ColdP95Budget (docs/releasing.md, "Withdrawing a release").
 func (r Record) Regressions() []string {
 	var worse []string
+	if c, ok := r.Numbers["cold"]; ok && c.P95 > ColdP95Budget {
+		worse = append(worse, fmt.Sprintf("cold boot to first login p95 %.1f ms, over its budget of %.0f", c.P95, ColdP95Budget))
+	}
 	for _, n := range numbers {
 		if r.Against == nil || n.kind != goalNumber {
 			continue

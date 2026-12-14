@@ -196,16 +196,18 @@ func releasesFlag() *cobra.Command {
 	var run string
 	c := &cobra.Command{
 		Use:   "flag LADDER_JSON...",
-		Short: "Open an issue for each ladder's newest release whose goal number regressed against the release before it",
+		Short: "Open an issue for each ladder's newest release whose goal number regressed, and fail",
 		Long: `Read each ladder.json as releases record does, and when its newest release's Δp50 of either goal
 number against the release measured with it has its 95% interval wholly above 0 - slower, beyond
-noise - open an issue saying so: the Δs, the run, and the commits between the two releases that
-could explain it. One issue a pair: one already open or closed is not opened again. It withdraws
-nothing: about 1 in 40 flags a number is noise, an accepted cost is not a
-regression, and a person decides (docs/releasing.md, "Withdrawing a release"). report.yml runs it
-once a release is measured.`,
+noise - or its cold first login's p95 is over lab.ColdP95Budget, open an issue saying so: what
+regressed, the run, and the commits between the two releases that could explain it. One issue a
+pair: one already open or closed is not opened again. It exits non-zero when a release regressed,
+so report.yml's job fails. It withdraws nothing: about 1 in 40 flags a number is noise, an
+accepted cost is not a regression, and a person decides (docs/releasing.md, "Withdrawing a
+release"). report.yml runs it once a release is measured.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
+			var regressed []string
 			for _, path := range args {
 				l, err := lab.ReadLadder(path)
 				if err != nil {
@@ -228,6 +230,10 @@ once a release is measured.`,
 				if err := summary(r.Release + " regressed: " + url + "\n"); err != nil {
 					return couldNot(err)
 				}
+				regressed = append(regressed, r.Release+" ("+url+")")
+			}
+			if len(regressed) > 0 {
+				return exitError{code: 1, err: fmt.Errorf("regressed: %s", strings.Join(regressed, ", "))}
 			}
 			return nil
 		},
@@ -240,6 +246,12 @@ once a release is measured.`,
 // already open or closed, when there is one.
 func openRegression(c *cobra.Command, r lab.Record, worse []string, run string) (string, error) {
 	repo := github().Repo
+	if r.Against == nil {
+		// Measured alone, it can regress only against its budget, and no commits lie between.
+		return openIssue(c, regressionTitle(r.Release, "its budget"), func() (string, error) {
+			return r.Release + "'s " + strings.Join(worse, "; ") + ", measured alone.\n\n" + r.Table(), nil
+		})
+	}
 	return openIssue(c, regressionTitle(r.Release, r.Against.Release), func() (string, error) {
 		return regressionBody(c, repo, r, worse, run)
 	})
@@ -258,7 +270,7 @@ func regressionBody(c *cobra.Command, repo string, r lab.Record, worse []string,
 		where += " (" + run + ")"
 	}
 	body := r.Release + "'s " + strings.Join(worse, "; ") + " against " + r.Against.Release + ", " + where + ". " +
-		"Each interval is wholly above 0: slower, beyond noise. That is a regression by docs/releasing.md, " +
+		"Each Δ's interval is wholly above 0, slower beyond noise, or the p95 is over its budget. That is a regression by docs/releasing.md, " +
 		"\"Withdrawing a release\".\n\n" +
 		"At 20 boots a side about 1 in 40 such flags of a number is noise, and a cost the log (docs/log) records as accepted " +
 		"(a correctness change) is no regression. Decide which, and either close this saying why, or withdraw the release:\n\n" +

@@ -162,7 +162,8 @@ func TestReleasesWithdrawRefusesWhatItCannotDo(t *testing.T) {
 }
 
 // A release whose goal number regressed beyond noise is an issue, with its Δ, its run and the
-// commits that could explain it, once; one that did not, or measured alone, is none.
+// commits that could explain it, once, and the verb fails; one over the cold budget measured alone
+// is one too; one that did not, or measured alone under the budget, is none.
 func TestReleasesFlagOpensAnIssueForARegression(t *testing.T) {
 	checkout(t)
 	calls := fakes(t, map[string]string{"gh": `case "$1 $2" in
@@ -170,7 +171,7 @@ func TestReleasesFlagOpensAnIssueForARegression(t *testing.T) {
 "api repos/spin-stack/machine/compare/v1...v2") echo "- 0123456789ab image: a slower unit";;
 "issue create") echo https://x/issues/9;;
 esac`})
-	if _, stderr, status := verb(t, "releases", "flag", ladderOf(t, 300, "v1", "v2"), "--run", "https://x/runs/5"); status != 0 ||
+	if _, stderr, status := verb(t, "releases", "flag", ladderOf(t, 300, "v1", "v2"), "--run", "https://x/runs/5"); status != 1 ||
 		!strings.Contains(stderr, "v2 regressed against v1: https://x/issues/9") {
 		t.Fatalf("exit %d: %s", status, stderr)
 	}
@@ -183,6 +184,14 @@ esac`})
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in what gh ran:\n%s", want, got)
 		}
+	}
+
+	calls = fakes(t, map[string]string{"gh": `[ "$1 $2" = "issue list" ] && echo '[]' && exit 0; [ "$1 $2" = "issue create" ] && echo https://x/issues/10`})
+	if _, stderr, status := verb(t, "releases", "flag", ladderOf(t, 2000, "v2")); status != 1 ||
+		!strings.Contains(stderr, "v2 regressed against its budget: https://x/issues/10") ||
+		!strings.Contains(read(t, calls), "v2's cold boot to first login p95 2002.0 ms, over its budget of 1126, measured alone.") ||
+		!strings.Contains(read(t, calls), "c8id.4xlarge") {
+		t.Errorf("over the budget, measured alone: exit %d, %q, gh ran %q", status, stderr, read(t, calls))
 	}
 
 	calls = fakes(t, map[string]string{"gh": "exit 1"})

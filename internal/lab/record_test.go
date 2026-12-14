@@ -328,3 +328,16 @@ func TestARegressionIsAGoalNumberSlowerBeyondNoise(t *testing.T) {
 		t.Errorf("a release measured alone regressed: %q", got)
 	}
 }
+
+// A cold first login whose p95 is over the budget regressed, measured alone or beside a release
+// it did not regress against; one at the budget did not.
+func TestARegressionIsAColdP95OverItsBudget(t *testing.T) {
+	r := Record{Release: "v1", Numbers: map[string]Number{"cold": {P50: 900, P95: ColdP95Budget}}}
+	if got := r.Regressions(); got != nil {
+		t.Errorf("a p95 at the budget regressed: %q", got)
+	}
+	r.Numbers["cold"] = Number{P50: 900, P95: ColdP95Budget + 0.1}
+	if got := r.Regressions(); len(got) != 1 || !strings.Contains(got[0], "over its budget") {
+		t.Errorf("Regressions = %q", got)
+	}
+}

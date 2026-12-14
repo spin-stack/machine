@@ -188,7 +188,12 @@ withdrawn one stays a release that a host may already run and hold checkpoints o
 
 **What counts as a regression.** Either goal number, the cold boot to the first login or the
 restore to the first login, against the release before it in the same run (report.yml), with a
-Δp50 whose 95% interval is wholly above 0: slower, beyond noise. A failed functional check counts
+Δp50 whose 95% interval is wholly above 0: slower, beyond noise. So does a cold first login whose
+p95 is over its budget, `lab.ColdP95Budget`: a drift of a few ms a release stays within noise each
+time, and the budget is where it stops. The budget is the last carried p95 plus the bench's largest
+drift between two runs of one release, 141.5 ms. It moves down only in a commit that names the
+release and run that measured a lower p95, and up only in the commit that records a cost as
+accepted in docs/log. A failed functional check counts
 too: `boot:logind` or `boot:workspace` in release.yml's `pause` job, or compat. Compat runs before a
 release is built, and `boot:shirudo` before it is published, so a release that fails either is
 never published. A cost that the log (docs/log) records
@@ -199,7 +204,8 @@ noise. Detection flags, and a person decides.
 **Detection.** Once a release is measured, report.yml runs `spin-machine-dev releases flag` over
 its ladder. When the rule trips, it opens an issue named `RELEASE regressed against BEFORE`. The
 issue holds the Δs, the run, and the commits from the one release to the other, which are where
-the cause is. It opens one issue for each pair, and withdraws nothing. A failed functional check in
+the cause is. It opens one issue for each pair and withdraws nothing, and it exits 1, so the
+report job fails. A failed functional check in
 release.yml's `pause` job opens an issue named `RELEASE failed boot:CHECK`, with the run, once for
 each release and check (`spin-machine-dev releases failed`).
 
