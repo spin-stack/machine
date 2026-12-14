@@ -4,11 +4,9 @@ package lab
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -209,28 +207,13 @@ func (l *Ladder) bounds(rel string) map[string]Delta {
 func tenth(v float64) float64 { return math.Round(v*10) / 10 }
 
 // WriteRecord writes r as JSON at path.
-func WriteRecord(path string, r Record) error {
-	b, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	return nil
-}
+func WriteRecord(path string, r Record) error { return writeJSON(path, r) }
 
 // ReadRecord reads a record's JSON.
 func ReadRecord(path string) (Record, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return Record{}, fmt.Errorf("reading %s: %w", path, err)
-	}
 	var r Record
-	if err := json.Unmarshal(b, &r); err != nil {
-		return Record{}, fmt.Errorf("reading %s: %w", path, err)
-	}
-	return r, nil
+	err := readJSON(path, &r)
+	return r, err
 }
 
 // ReadRecords reads every record in dir, oldest release first: a CalVer tag sorts as its date.

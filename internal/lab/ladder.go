@@ -5,10 +5,8 @@ package lab
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 )
@@ -216,26 +214,13 @@ func (l *Ladder) reps() int {
 }
 
 // Write writes the ladder as JSON at path.
-func (l *Ladder) Write(path string) error {
-	b, err := json.MarshalIndent(l, "", "  ")
-	if err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
-	}
-	return nil
-}
+func (l *Ladder) Write(path string) error { return writeJSON(path, l) }
 
 // ReadLadder reads a ladder.json.
 func ReadLadder(path string) (*Ladder, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", path, err)
-	}
 	var l Ladder
-	if err := json.Unmarshal(b, &l); err != nil {
-		return nil, fmt.Errorf("reading %s: %w", path, err)
+	if err := readJSON(path, &l); err != nil {
+		return nil, err
 	}
 	return &l, nil
 }
