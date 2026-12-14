@@ -79,7 +79,7 @@ done
 T=/sys/kernel/tracing
 mountpoint -q $T || mount -t tracefs tracefs $T
 I=$T/instances/shirudo
-S=$(command -v shirudo)
+S=/run/shirudo/runtime/usr/bin/shirudo; test -x $S || S=$(command -v shirudo)
 echo "shirudo $S"
 rmdir $I 2>/dev/null
 mkdir $I || exit 1
