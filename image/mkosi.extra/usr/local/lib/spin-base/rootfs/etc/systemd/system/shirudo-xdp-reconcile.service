@@ -1,8 +1,9 @@
 # docs/image.md, "shirudo's reconcile"
 [Unit]
 Description=shirudo: attach XDP and tcx upatches to new network devices
-After=shirudo.service
+After=shirudo.service shirudo-handover.service
 ConditionPathExists=/run/shirudo/bpffs/lsm_link
+ConditionPathExists=!/run/shirudo/eventlog.pending
 StartLimitIntervalSec=0
 
 [Service]

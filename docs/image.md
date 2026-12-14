@@ -1020,6 +1020,12 @@ systemd merges a start that arrives while a pass runs into that pass, which read
 before the new one existed. And while both ends of a veth are still in the initial namespace, a
 pass takes the end with the lower ifindex, which is the peer Docker then moves into the container.
 In both cases the container's packets leave as an agent's until the next pass. That fails closed.
+A reconcile refuses while the initrd's eventlog record is pending, and the first NIC's coldplug starts
+one before the handover has adopted it, often before the handover's job is queued, since the
+machine reaches `spin-machine-login.target` before `multi-user.target` pulls the handover in, so
+`After=` orders nothing. The image's unit therefore skips while the record is pending, and the
+handover starts a pass once it has adopted it (#1005, lab 49250497894). The image's unit is the one
+that runs, and its settings are shirudo's but for `ExecStart`.
 `boot:shirudo` measures the time from `docker run` to the entry program on the veth.
 
 ### Timers
