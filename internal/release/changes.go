@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/spin-stack/go-tools/versions"
+
+	"github.com/spin-stack/machine/internal/build"
 )
 
 // Changes is what HEAD of the repository at repo changed against from, the release before it, in
@@ -153,7 +155,7 @@ func writeKernelConfig(w io.Writer, g git, from, to string) error {
 	for _, opt := range sortedKeys(old, cur) {
 		o, n := cmp.Or(old[opt], "n"), cmp.Or(cur[opt], "n")
 		if o != n {
-			lines = append(lines, fmt.Sprintf("- `CONFIG_%s` %s → %s", opt, o, n))
+			lines = append(lines, fmt.Sprintf("- `%s` %s → %s", opt, o, n))
 		}
 	}
 	section(w, "Kernel configuration", lines)
@@ -314,8 +316,8 @@ func (g git) versions(ref string) (map[string]versions.Entry, error) {
 	return out, nil
 }
 
-// kernelConfig is the kernel configuration the tree builds at ref, option by option without its
-// CONFIG_ prefix: its value, or "n" for one written as not set.
+// kernelConfig is the kernel configuration the tree builds at ref (build.KernelOptions), none where
+// the tree has no config yet.
 func (g git) kernelConfig(ref string) (map[string]string, error) {
 	names, err := g.run("ls-tree", "--name-only", ref, "kernel/")
 	if err != nil {
@@ -327,27 +329,14 @@ func (g git) kernelConfig(ref string) (map[string]string, error) {
 			file = n
 		}
 	}
-	out := map[string]string{}
 	if file == "" {
-		return out, nil
+		return map[string]string{}, nil
 	}
 	body, err := g.run("show", ref+":"+file)
 	if err != nil {
 		return nil, err
 	}
-	for line := range strings.Lines(body) {
-		line = strings.TrimSpace(line)
-		if opt, ok := strings.CutPrefix(line, "# CONFIG_"); ok {
-			if o, ok := strings.CutSuffix(opt, " is not set"); ok {
-				out[o] = "n"
-			}
-		} else if opt, ok := strings.CutPrefix(line, "CONFIG_"); ok {
-			if k, v, ok := strings.Cut(opt, "="); ok {
-				out[k] = v
-			}
-		}
-	}
-	return out, nil
+	return build.KernelOptions(body), nil
 }
 
 func sortedKeys[V any](maps ...map[string]V) []string {

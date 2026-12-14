@@ -359,15 +359,25 @@ func TraceableConfig(release, traceable string) error {
 	return nil
 }
 
-// kernelConfig is the options a kernel .config sets, each to its value, and to n where it says
-// one is not set.
+// kernelConfig is the options the kernel .config at path sets (KernelOptions); one that sets none is
+// not a config.
 func kernelConfig(path string) (map[string]string, error) {
 	b, err := os.ReadFile(path) //nolint:gosec // the config a kernel this build made was compiled with
 	if err != nil {
 		return nil, fmt.Errorf("reading the kernel config %s: %w", path, err)
 	}
+	options := KernelOptions(string(b))
+	if len(options) == 0 {
+		return nil, fmt.Errorf("the kernel config %s sets no option", path)
+	}
+	return options, nil
+}
+
+// KernelOptions is the options a kernel .config sets, by their full names (CONFIG_X), each to its
+// value, and to n where it says the option is not set.
+func KernelOptions(config string) map[string]string {
 	options := map[string]string{}
-	for line := range strings.Lines(string(b)) {
+	for line := range strings.Lines(config) {
 		line = strings.TrimSpace(line)
 		if k, ok := strings.CutSuffix(strings.TrimPrefix(line, "# "), " is not set"); ok && strings.HasPrefix(k, "CONFIG_") {
 			options[k] = "n"
@@ -375,8 +385,5 @@ func kernelConfig(path string) (map[string]string, error) {
 			options[k] = v
 		}
 	}
-	if len(options) == 0 {
-		return nil, fmt.Errorf("the kernel config %s sets no option", path)
-	}
-	return options, nil
+	return options
 }
