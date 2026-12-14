@@ -550,7 +550,7 @@ func (m *QEMU) DiskLimit(ctx context.Context, serial string) (DiskLimit, error) 
 // diskBackend is the id of the device the disk with this serial is in, and the device's backend
 // as query-block lists it.
 func (m *QEMU) diskBackend(ctx context.Context, serial string) (string, qmp.BlockInfo, error) {
-	id, err := m.diskDevice(ctx, serial)
+	id, err := m.DiskDevice(ctx, serial)
 	if err != nil {
 		return "", qmp.BlockInfo{}, err
 	}
@@ -566,9 +566,9 @@ func (m *QEMU) diskBackend(ctx context.Context, serial string) (string, qmp.Bloc
 	return "", qmp.BlockInfo{}, fmt.Errorf("finding disk %q's backend: QEMU lists no disk in device %s", serial, id)
 }
 
-// diskDevice is the id of the device the disk with this serial is in: its place's, or the one it
-// was attached as while the machine ran.
-func (m *QEMU) diskDevice(ctx context.Context, serial string) (string, error) {
+// DiskDevice is the id of the device the disk with this serial is in: its place's, or the one it
+// was attached as while the machine ran. It is the Device of that disk's DiskUsage.
+func (m *QEMU) DiskDevice(ctx context.Context, serial string) (string, error) {
 	slots, err := m.slots(ctx)
 	if err != nil {
 		return "", err
