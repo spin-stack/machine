@@ -506,7 +506,8 @@ RUN <<EOT
     # each guest's RAM.
     #
     # That is why the modules (above) are only what a workspace may load and does not boot with:
-    # wireguard, fuse, squashfs and erofs, and the crypto library wireguard brings.
+    # wireguard, fuse and squashfs, and the crypto library wireguard brings. erofs is built in: the
+    # shirudo machine's initrd is an EROFS image, read before any module could load (#1067).
 
     echo "Virtio configuration:"
     grep "CONFIG_VIRTIO" .config | grep -v "^#" || echo "No VIRTIO options enabled!"
@@ -558,7 +559,7 @@ RUN <<EOT
     release=$(make -s kernelrelease)
     dir=/build/modules/lib/modules/$release
     rm -f "$dir/build" "$dir/source"
-    for m in fs/fuse/fuse.ko drivers/net/wireguard/wireguard.ko fs/squashfs/squashfs.ko fs/erofs/erofs.ko; do
+    for m in fs/fuse/fuse.ko drivers/net/wireguard/wireguard.ko fs/squashfs/squashfs.ko; do
         [ -s "$dir/kernel/$m" ] || { echo "ERROR: no $m in $dir"; exit 1; }
     done
     [ -s "$dir/modules.dep" ] && [ -s "$dir/modules.alias" ] && [ -s "$dir/modules.devname" ] || {

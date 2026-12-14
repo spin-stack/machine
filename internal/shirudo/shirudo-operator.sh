@@ -311,6 +311,26 @@ dracutbasedir=$base shirudo-gen-initrd --kver "$(uname -r)" --no-kernel \
 	-- --no-hostonly --no-hostonly-cmdline --zstd --modules shirudo --add spin-trim \
 	--include "$include" /
 shirudo-gen-initrd --check "$work/initrd.img"
+# Where the kernel reads EROFS before any module loads, the initrd's /usr is an EROFS image of the
+# same files, mounted by a static /init before it executes the initrd's systemd
+# (shirudo/erofs-init.c). The kernel unpacks an archive of the rest, the image and that /init,
+# uncompressed, and the initrd's systemd reads /usr's pages as it touches them, where a cpio's
+# ~50 MB are decompressed before PID 1 (#1067). The image is compressed as the cpio is, zstd at
+# dracut's -15, in the 64 KiB clusters of dracut's squash-erofs.
+erofs_init=$release/shirudo-operator/libexec/spin/erofs-init
+if [ -x "$erofs_init" ] && grep -qw erofs /proc/filesystems; then
+	tree=$TMPDIR/initrd-tree
+	mkdir "$tree"
+	zstd -dc "$work/initrd.img" | (cd "$tree" && cpio -id --quiet)
+	[ "$(readlink "$tree/init")" = usr/lib/systemd/systemd ] || { echo "the initrd's /init is not systemd: $(readlink "$tree/init")"; exit 1; }
+	mkfs.erofs -d0 -zzstd,level=15 -C65536 -Efragments -x-1 -T0 -U00000000-0000-0000-0000-000000000000 \
+		"$tree/usr.erofs" "$tree/usr" >/dev/null
+	rm -rf "$tree/usr" "$tree/init"
+	mkdir "$tree/usr"
+	cp "$erofs_init" "$tree/init"
+	(cd "$tree" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc -R 0:0 --reproducible --quiet) >"$work/initrd.img"
+	echo "the initrd's /usr as an EROFS image: $(stat -c %s "$tree/usr.erofs") bytes, the archive $(stat -c %s "$work/initrd.img")"
+fi
 
 cd /
 rm -rf "$TMPDIR" "$work/tmp"

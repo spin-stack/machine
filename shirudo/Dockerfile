@@ -158,14 +158,14 @@ RUN set -e; \
 # whose dracut module brings libcurl, GnuTLS and Kerberos into the initrd for nothing it runs (#851);
 # cryptsetup's veritysetup for the images, binutils' readelf and LLVM's llvm-strip for
 # shirudo-gen-runtime, as the control plane's image has them (spin-stack/ami#259), zstd and cpio,
-# python3 for kernel-obs's rodata generator. From the same snapshot as the build, as a flat apt
+# erofs-utils for the initrd as an EROFS image (#1067), python3 for kernel-obs's rodata generator. From the same snapshot as the build, as a flat apt
 # repository: resolved against a bare Ubuntu, so a package the guest's image already has is in it
 # too, and apt in the guest keeps the image's own (shirudo/operator-install). The names asked for
 # are `wanted`, which the install reads; the packages' versions, the SBOM's.
 FROM ubuntu AS operator-debs
 ENV LC_ALL=C
 WORKDIR /debs
-RUN echo dracut-core zstd cpio cryptsetup-bin binutils llvm python3 > wanted && \
+RUN echo dracut-core zstd cpio erofs-utils cryptsetup-bin binutils llvm python3 > wanted && \
     apt-get install -y --download-only --no-install-recommends $(cat wanted) && \
     mv /var/cache/apt/archives/*.deb . && \
     for d in *.deb; do \
@@ -210,6 +210,11 @@ RUN set -e; o=/out/shirudo-operator; l=$o/libexec/shirudo/llvm; \
       sed 's|@bindir@|/usr/bin|g' "$o/share/shirudo/systemd/$u.in" >"/out/shirudo/units/$u"; \
     done; \
     ! grep -n '@[a-z_]*@' /out/shirudo/units/*
+# The initrd's /init when its /usr is an EROFS image (shirudo/erofs-init.c, #1067): static, since
+# it runs before /usr, and every library, is mounted.
+COPY shirudo/erofs-init.c /spin/
+RUN mkdir -p /out/shirudo-operator/libexec/spin && \
+    gcc -static -Os -s -Wall -Wextra -Werror -o /out/shirudo-operator/libexec/spin/erofs-init /spin/erofs-init.c
 COPY --from=operator-debs /debs /out/shirudo-operator/debs
 COPY --from=operator-debs /out/sbom /out/sbom
 # The licences of what the operator half carries beyond the debs, whose own are inside them: what
