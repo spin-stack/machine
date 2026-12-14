@@ -1,0 +1,21 @@
+{
+  "decision": "rejected",
+  "section": "kernel",
+  "order": 402,
+  "date": "2026-12-14",
+  "change": "Kernel 0037 (archive/exp/983-kernel-0037-loop-fsync): loop_configure() writes back the backing file only for a device in direct I/O mode; shirudo's read-only loop devices under dm-verity no longer wait for an ext4 journal commit when they are set up (#983)",
+  "result": "the first login −5.9 [−14.0, +0.7], sshd accepting −0.9 [−10.6, +3.2], within noise, #1071 (lab 49214065423, 60 a side). Measured against: shirudo's init, 271-276 ms of the first login (lab 49209706738). With a stack on every switch, its three loop configures waited 8.9 ms in jbd2_log_wait_commit() under ext4_sync_file(), since ext4 gives an inode read in the running transaction that transaction's tid (lab 49211803881), so the ceiling is ~9 ms, under the 40-a-side interval; 60 a side. Prior art: the fsync came with loop's direct I/O support (\"We might switch to direct I/O mode\"); LOOP_SET_DIRECT_IO writes back on its own before it switches, and mainline to 2026-10-27 has no change to it (torvalds/linux log of drivers/block/loop.c)",
+  "shape": "spin",
+  "source": "main's kernel of parts run 49206829612 against the same with 0037 of parts run 49212940449, 60 a side interleaved, lab 49214065423",
+  "issues": [
+    983,
+    1071
+  ],
+  "runs": [
+    49206829612,
+    49209706738,
+    49211803881,
+    49212940449,
+    49214065423
+  ]
+}
