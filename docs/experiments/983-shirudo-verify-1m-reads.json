@@ -1,0 +1,16 @@
+{
+  "decision": "open",
+  "order": 91,
+  "change": "shirudo's init verifies each dm-verity image (the runtime image twice, the config image once) by reading the whole mapping with O_DIRECT in 1 MiB reads instead of 64 KiB ones: the same bytes read through dm-verity once each (#983)",
+  "number": "cold",
+  "phase": "shirudo's init, 271-276 ms of the first login (ledger, lab 49209706738). With a stack on every switch, shirudo waited 20.8 ms in 272 direct reads of the runtime image while the boot keys were enrolled and 16.7 ms in 256 while the runtime was mounted again, 1.0 ms in 16 of the config image (lab 49211803881), so the ceiling is ~38 ms less dm-verity's hashing, which a kworker does either way (~18 ms on the vCPU, lab 49209706738). Prior art: veritysetup verify and systemd-dissect read a mapping through the hash device in user space, not through dm-verity; dm-verity's own check_at_most_once skips a block's second verification, which would weaken the full read, so it is not used",
+  "decided_by": "`ssh-first`, shirudo at the pin against the same with the reads at 1 MiB, 40 a side, `restore-first` beside it, `check:shirudo` passing, a ledger of 3 a side for the reads' waits",
+  "state": "open",
+  "issues": [
+    983
+  ],
+  "runs": [
+    49209706738,
+    49211803881
+  ]
+}
