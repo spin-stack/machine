@@ -156,9 +156,11 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   leaves is cleaned at the switch, and the root's own coldplug replays its subsystems after it
   (docs/image.md, "udev"), so a device node in the root is as the plain machine leaves it:
   `/dev/ptmx` keeps the group root, mode 666 either way, where the initrd's coldplug gave it `tty`.
-- Not what those modules install that nothing in the initrd runs: `journalctl`, and the udev
-  helpers of the device classes that coldplug never replays (`ata_id`, `scsi_id`, `cdrom_id`,
-  `fido_id`, `dmi_memory_id`, `mtd_probe`, `v4l_id`). dracut omits modules, not files, so a module
+- Not what those modules install that nothing in the initrd runs: `journalctl`, the udev helpers of
+  the device classes that coldplug never replays (`ata_id`, `scsi_id`, `cdrom_id`, `fido_id`,
+  `dmi_memory_id`, `mtd_probe`, `v4l_id`), and the libraries systemd loads with `dlopen()` only to
+  compress or seal a journal (gcrypt, gpg-error, lzma, lz4, zstd, xxhash) unless a file in the
+  initrd links one; the initrd's journald, whose journal is in `/run`, writes it uncompressed. dracut omits modules, not files, so a module
   of the operator's runs after every other and removes them. The kernel unpacks the initrd on the
   one vCPU before PID 1, 81-83 ms of a kworker (lab 49199212616), so its size is on the first
   login's path: without them PID 1 starts ~8 ms sooner (lab 49201368383) and the first login reads
