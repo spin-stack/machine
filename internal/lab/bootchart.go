@@ -16,7 +16,6 @@ import (
 
 	"github.com/spin-stack/go-tools/versions"
 	"github.com/spin-stack/go-tools/versions/upstream"
-	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/internal/cpio"
 	xssh "golang.org/x/crypto/ssh"
 )
@@ -45,12 +44,13 @@ Cmdline=no
 ControlGroup=yes
 `
 
-// bootchartEdit is systemd-bootchart, built from spin-stack/systemd-bootchart at the commit this
-// checkout's versions.yaml pins, in the overlay as PID 1: /sbin/init is pointed at it, and it
-// forks its sampler and execs systemd, so the tree boots with its own command line and no init= of
-// its own. The commit's tarball is fetched into the tree at dir and checked against its pin there,
-// and compiled in a container (bootchart.Dockerfile), which checks it again; the edit checks the
-// binary it installs is the one that build wrote.
+// bootchartEdit is systemd-bootchart, spin-stack/systemd-bootchart's static amd64 binary of the
+// release this checkout's versions.yaml pins, in the overlay as PID 1: /sbin/init is pointed at it,
+// and it forks its sampler and execs systemd, so the tree boots with its own command line and no
+// init= of its own. The binary is downloaded into the tree at dir and kept only when it is the
+// pin, which the edit checks again as it installs it. The release's own workflow checked those
+// bytes before it published them: the configuration at /etc/systemd/bootchart.conf,
+// /usr/lib/systemd/systemd as the init it execs, and --control-group, which bootchartConf uses.
 //
 // That is the plain machine. On the shirudo machine the sampler is the initrd's /init instead
 // (chartInitrd), and the root's /sbin/init stays systemd. Pointed at the sampler, it would start a
@@ -66,28 +66,20 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 	if err != nil {
 		return Edit{}, err
 	}
-	source := filepath.Join(dir, bootchartName, "source")
-	if _, err := upstream.PinnedFile(context.Background(), e, source); err != nil {
-		return Edit{}, err
-	}
-	args, err := build.Args(pins, strings.Fields("ubuntu systemd-bootchart")...)
+	raw, err := upstream.Pinned(context.Background(), e, 64<<20) // mutate-exempt: a ceiling against a runaway download, far above the release's 1 MiB binary
 	if err != nil {
 		return Edit{}, err
-	}
-	cmd := exec.Command("docker", slices.Concat([]string{"buildx", "build", "--progress=plain", "--platform", "linux/amd64",
-		"--file", filepath.Join(checkout, "internal", "lab", "bootchart.Dockerfile")}, args,
-		[]string{"--output", "type=local,dest=" + filepath.Join(dir, bootchartName), source})...)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		return Edit{}, fmt.Errorf("building systemd-bootchart at %s: %w: %s", e.Version, err, b)
 	}
 	bin := bootchartBinary(dir)
-	sum, err := build.FileSHA256(bin)
-	if err != nil {
-		return Edit{}, fmt.Errorf("the systemd-bootchart build at %s wrote no binary: %w", e.Version, err)
+	if err := os.MkdirAll(filepath.Dir(bin), 0o750); err != nil {
+		return Edit{}, fmt.Errorf("keeping systemd-bootchart %s: %w", e.Version, err)
+	}
+	if err := os.WriteFile(bin, raw, 0o600); err != nil {
+		return Edit{}, fmt.Errorf("keeping systemd-bootchart %s: %w", e.Version, err)
 	}
 	return Edit{
 		Files: map[string]string{"/etc/systemd/bootchart.conf": bootchartConf},
-		Setup: `echo "` + sum + `  ` + bin + `" | sha256sum -c --quiet
+		Setup: `echo "` + e.Pin + `  ` + bin + `" | sha256sum -c --quiet
 install -m 0755 ` + bin + ` "$MNT/usr/lib/systemd/systemd-bootchart"
 test "$(basename "$(readlink "$MNT/usr/sbin/init")")" = systemd || { echo "the overlay's /sbin/init is not systemd, so a chart of it would not be of this machine" >&2; exit 1; }
 test -e "$MNT/etc/systemd/system/shirudo.service" || ln -sfn /usr/lib/systemd/systemd-bootchart "$MNT/usr/sbin/init"
@@ -96,7 +88,7 @@ test -e "$MNT/etc/systemd/system/shirudo.service" || ln -sfn /usr/lib/systemd/sy
 }
 
 // bootchartBinary is where the bootchart edit of the tree at dir keeps the systemd-bootchart it
-// built.
+// downloaded.
 func bootchartBinary(dir string) string {
 	return filepath.Join(dir, bootchartName, "systemd-bootchart")
 }
@@ -107,7 +99,7 @@ func charted(t *Tree) bool {
 }
 
 // chartInitrd makes the sampler the first process of the shirudo machine's boot: the
-// systemd-bootchart at binary, which the tree's bootchart edit built, as the initrd at initrd's
+// systemd-bootchart at binary, which the tree's bootchart edit downloaded, as the initrd at initrd's
 // /init, with its configuration. They are an archive of their own after the operator's, which is
 // left as the operator made it: the kernel unpacks an initramfs's archives in order, a file in a
 // later one replacing the earlier's, and skips the zeros that align an uncompressed one to four

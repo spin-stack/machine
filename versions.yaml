@@ -393,20 +393,24 @@
 
 - name: systemd-bootchart
   kind: download
-  source: https://github.com/spin-stack/systemd-bootchart/archive/{version}.tar.gz
-  version: 5c358a2c9ded32ed82c98bc60598a291648d8bbd
-  pin: 863c5c83f3f1b7dd6595614d72cc42b1f5b748350834a96079d283d7d6dee0b6
-  track: commit https://github.com/spin-stack/systemd-bootchart.git main
+  source: https://github.com/spin-stack/systemd-bootchart/releases/download/v{version}/systemd-bootchart-linux-amd64
+  version: '20261214.01'
+  pin: 1e8dd1b6ee3797e1d816ab0744d69830d4acd7210d6ae0d95d60b99db709f67e
+  track: github-release https://github.com/spin-stack/systemd-bootchart
   note: >-
-    internal/lab's bootchart edit: spin-stack's fork of systemd-bootchart, compiled by
-    internal/lab/bootchart.Dockerfile into a lab overlay and never into the base image. The fork
+    internal/lab's bootchart edit: spin-stack's fork of systemd-bootchart, the static amd64 binary
+    its release publishes, installed into a lab overlay and never into the base image. The fork
     names a process by what it became, labels it with its cgroup v2 unit, and keeps every process
     that ran; Ubuntu's 235 did none of it on this machine (spin-stack/machine#521). The tree that
-    carries it boots with it as PID 1, which samples the boot and execs systemd. Pinned to a commit
-    of the fork's main: `spin-machine-dev bump systemd-bootchart <commit>` moves it. After
-    the bump: `spin-machine-dev lab dispatch bootchart --tree 'release=--from release --edit
-    bootchart' --reps 1` draws a chart that reaches the first login, with no process named by a
-    file descriptor and each labelled with its unit (docs/measuring.md, "Boot charts").
+    carries it boots with it as PID 1, which samples the boot and execs systemd. The release's
+    workflow builds it with the paths the edit relies on and checks them before it publishes:
+    /etc/systemd/bootchart.conf, /usr/lib/systemd/systemd as the init, and --control-group. The
+    pin can be checked against SHA256SUMS beside the binary. `spin-machine-dev bump
+    systemd-bootchart` moves it to the newest release, once a tag v<version> pushed to the fork's
+    main has published one. After the bump: `spin-machine-dev lab dispatch bootchart --tree
+    'release=--from release --edit bootchart' --reps 1` draws a chart that reaches the first
+    login, with no process named by a file descriptor and each labelled with its unit
+    (docs/measuring.md, "Boot charts").
 
 - name: mkosi
   kind: download
