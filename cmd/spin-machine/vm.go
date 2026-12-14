@@ -345,7 +345,7 @@ func (o *restoreFlags) register(fs *flag.FlagSet) {
 // on a line of its own.
 //
 // The machine's own record is --target when given, as spin hands Resume its host's, read once:
-// asked of the machine here, its 8 round trips are on the restore's clock (machine.QEMU.Resume).
+// asked of the machine here, Target's 7 round trips are on the restore's clock (QEMU.Resume).
 func restore(o restoreFlags) error {
 	if o.qmp == "" || o.from == "" {
 		return errors.New("restore: --qmp and --from are required")
