@@ -1,7 +1,7 @@
 # qboot, with WRITE_POINTER
 
 qboot at `8ca302e86d685fa05b16e2b208888243da319941` stops in its ACPI loader when
-q35 supplies the WRITE_POINTER command needed by vmgenid. `write-pointer.patch`
+q35 supplies the WRITE_POINTER command needed by vmgenid. `0001-write-pointer.patch`
 adds that command and fw_cfg DMA writes. The pointer payload is little-endian, and
 the DMA descriptor is big-endian. The patch applies a destination offset with
 SELECT+SKIP before WRITE. Invalid pointer widths, missing or unallocated sources,
@@ -19,7 +19,7 @@ The patches are GPL-2.0, like upstream. See COPYING and the repository NOTICE.
 qboot makes 0xc0000-0x100000 ram with seven one-byte configuration writes, one per PAM
 register, and QEMU's q35 host bridge rebuilds the guest's memory map for each write that
 touches one (`mch_update_pam`): every address space's flat view and KVM's memory slots.
-`pam.patch` sets q35's registers, which start 4-aligned at 0x90, with a long, a word and a
+`0002-pam.patch` sets q35's registers, which start 4-aligned at 0x90, with a long, a word and a
 byte. The values are immediates: once PAM0 is ram, 0xf0000-0x100000 reads zeroes until
 `setup_hw` has shadowed the BIOS, so a table in `.rodata` would be read back as zeroes.
 i440fx keeps the loop. This machine is q35 and nothing here boots the other.
@@ -29,7 +29,7 @@ i440fx keeps the loop. This machine is q35 and nothing here boots the other.
 Stock qboot never touches the MTRRs, so the guest boots with them disabled ("MTRRs disabled by
 BIOS"). Linux then maps uncached-minus every range it is asked to map write-back but does not
 know as RAM. A virtio-pmem region read at 8.3 MB/s, against 1.1 GB/s under SeaBIOS, which
-programs them (lab runs 36818224412 and 36818721809, 2026-10-01). `mtrr.patch` does what SeaBIOS
+programs them (lab runs 36818224412 and 36818721809, 2026-10-01). `0003-mtrr.patch` does what SeaBIOS
 does, on the boot CPU only, because Linux gives its own MTRR state to the CPUs it starts. It
 enables the MTRRs, write-back by default, and makes the 32-bit PCI hole, from the top of low RAM
 to 4 GiB, uncacheable in naturally aligned power-of-two ranges. Fixed-range MTRRs stay off. If the hole does not fit the
@@ -42,13 +42,13 @@ writes an INTx line into its `PCI_INTERRUPT_LINE`, and numbers bridges. It does 
 Linux does. Nothing on this machine reads what the walk leaves: Linux routes interrupts from
 ACPI's `_PRT`, every device it drives uses MSI-X, and bus 0 carries no bridge. The walk was 173
 configuration-space exits, 5.0 ms on nested KVM against 2.2 on bare metal (boot:firmware-stages,
-lab runs 44535161371 and 44535156851, 2026-11-19). `no-pci-walk.patch` keeps the chipset check,
+lab runs 44535161371 and 44535156851, 2026-11-19). `0004-no-pci-walk.patch` keeps the chipset check,
 MMCONFIG and the BIOS32 entry, and drops the walk.
 
 ## Measured boot
 
 A machine with a TPM (`machine.Spec.TPM`) is handed the events of its boot in the fw_cfg file
-`opt/org.spin-stack/tpm-events`, and `tpm.patch` makes qboot measure them before it enters the
+`opt/org.spin-stack/tpm-events`, and `0005-tpm.patch` makes qboot measure them before it enters the
 kernel (#742). It requests locality 0 of the tpm-crb, sends `TPM2_Startup(SU_CLEAR)`, reads the
 active PCR banks (`TPM2_GetCapability`, `TPM_CAP_PCRS`), extends each event into all of them with
 `TPM2_PCR_Extend`, and writes a TCG2 crypto-agile log (a `Spec ID Event03` naming the banks, then
@@ -89,12 +89,12 @@ cold (lab 45851405387), −0.1 [−0.8, +0.8] restored (lab 45851411671).
 ## What holds each patch
 
 The build greps each patch's code out of the tree it compiled, so a patch that applied to nothing
-fails there. What it does is held where it shows: `write-pointer.patch` by `task boot:firmware`
-(vmgenid published and the guest reseeded after a restore), `mtrr.patch` by `task boot:patches`
-(the guest's `/proc/mtrr` has the PCI hole uncachable), and `tpm.patch` by `task boot:tpm`
+fails there. What it does is held where it shows: `0001-write-pointer.patch` by `task boot:firmware`
+(vmgenid published and the guest reseeded after a restore), `0003-mtrr.patch` by `task boot:patches`
+(the guest's `/proc/mtrr` has the PCI hole uncachable), and `0005-tpm.patch` by `task boot:tpm`
 (the guest's log has the events the machine named, and every bank of every PCR in it holds what
-the log replays to), both of which compat runs. `pam.patch` and
-`no-pci-walk.patch` only save time. Taken back alone, cold read +3.9 [−3.4, +8.0] and +5.2
+the log replays to), both of which compat runs. `0002-pam.patch` and
+`0004-no-pci-walk.patch` only save time. Taken back alone, cold read +3.9 [−3.4, +8.0] and +5.2
 [−1.7, +9.2] ms, 40 boots a side (lab 44993790452): inside the noise, kept because the upper
 bounds are over +5 ms (docs/measuring.md, rule 5).
 
@@ -103,7 +103,7 @@ bounds are over +5 ms (docs/measuring.md, rule 5).
 `spin-machine-dev build qemu` builds it, in the `qboot` stage of `qemu/Dockerfile`, and it lands beside
 the SeaBIOS blobs as `_output/qemu/qboot.bin`, where a release, `spin-machine-dev fetch qemu` and CI all
 find it. The stage clones the pinned commit, verifies the SHA-256 of the tar `git archive`
-writes for it, applies `write-pointer.patch`, `pam.patch`, `mtrr.patch`, `no-pci-walk.patch` and `tpm.patch` with no fuzz, and compiles with upstream's
+writes for it, applies every `*.patch` here in the order of its number with no fuzz, the set a release ships and its SBOM names, and compiles with upstream's
 meson.build flags plus `-Os`. It asserts on what came out: 65536 bytes, the ROM window it is
 linked for, and each patch's code in the tree that was compiled.
 

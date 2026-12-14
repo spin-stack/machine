@@ -547,8 +547,8 @@ RUN for b in /opt/qemu/bin/qemu-system-x86_64 /opt/qemu/bin/qemu-img \
 # runner, 20 boots interleaved (2026-09-29): 121.9 -> 114.8 ms p50 to a diagnostic init, and
 # report's whole matrix boots on it. Stock qboot cannot run this machine: its ACPI linker
 # loader stops on WRITE_POINTER, which vmgenid needs, and the guest halts with nothing on the
-# console. qboot/write-pointer.patch adds the command, qboot/pam.patch cuts the memory map
-# rebuilds its PAM setup costs QEMU, qboot/tpm.patch measures the boot into a TPM; qboot/README.md
+# console. qboot/0001-write-pointer.patch adds the command, qboot/0002-pam.patch cuts the memory map
+# rebuilds its PAM setup costs QEMU, qboot/0005-tpm.patch measures the boot into a TPM; qboot/README.md
 # says what each does.
 #
 # Built here and not by a Dockerfile of its own, because it ships beside the SeaBIOS blobs it
@@ -596,17 +596,15 @@ RUN git clone --quiet --branch "${QBOOT_VERSION}" https://github.com/bonzini/qbo
     git -C upstream archive "${QBOOT_COMMIT}" > upstream.tar && \
     echo "${QBOOT_ARCHIVE_SHA256}  upstream.tar" | sha256sum -c -
 
-COPY qemu/qboot/write-pointer.patch qemu/qboot/pam.patch qemu/qboot/mtrr.patch qemu/qboot/no-pci-walk.patch qemu/qboot/tpm.patch /build/
+# Every patch in the directory, in the order of its number: what a release ships and the SBOM names
+# as compiled is this one glob (internal/patched.Parts, #1063).
+COPY qemu/qboot/*.patch /build/qboot-patches/
 
 # Upstream's meson.build flags, with -Os fixed rather than taken from a build type.
 RUN set -eux; \
     mkdir -p src out; \
     tar -xf upstream.tar -C src; \
-    patch -p1 --fuzz=0 -d src < write-pointer.patch; \
-    patch -p1 --fuzz=0 -d src < pam.patch; \
-    patch -p1 --fuzz=0 -d src < mtrr.patch; \
-    patch -p1 --fuzz=0 -d src < no-pci-walk.patch; \
-    patch -p1 --fuzz=0 -d src < tpm.patch; \
+    for p in /build/qboot-patches/*.patch; do patch -p1 --fuzz=0 -d src < "$p"; done; \
     cd src; \
     for f in *.c *.S; do \
         gcc -Os -m32 -march=i386 -mregparm=3 -fno-stack-protector \
