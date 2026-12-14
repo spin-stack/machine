@@ -171,20 +171,52 @@ func start(t *testing.T, o Observer) (*Client, *monitor) {
 	m := newMonitor()
 	greeted := make(chan error, 1)
 	go func() { greeted <- m.greet() }()
-	c, err := New(bounded(t), m, o)
-	if err != nil {
-		t.Fatal(err)
+	// New closes the client on a failed handshake, and Close waits for the reader: a reader stuck
+	// would hold New past its ctx.
+	type made struct {
+		c   *Client
+		err error
+	}
+	got := make(chan made, 1)
+	go func() {
+		c, err := New(bounded(t), m, o)
+		got <- made{c, err}
+	}()
+	var c *Client
+	select {
+	case r := <-got:
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		c = r.c
+	case <-time.After(7 * time.Second):
+		t.Fatal("New never returned: the client's reader is stuck")
 	}
 	if err := <-greeted; err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Close() })
+	// Close waits for the reader, so a reader stuck past the test fails it here rather than
+	// hanging the binary.
+	t.Cleanup(func() {
+		closed := make(chan struct{})
+		go func() {
+			_ = c.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Error("Close never returned: the client's reader is stuck")
+		}
+	})
 	return c, m
 }
 
-// bounded is a context the test ends, and that ends on its own if the test hangs.
+// bounded is a context the test ends, and that ends on its own if the test hangs: within mutate's
+// allowance for a test (10 s past four times what it took), so a reader left waiting for a turn
+// it never gets fails the test rather than being stopped as inconclusive.
 func bounded(t *testing.T) context.Context {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 	return ctx
 }

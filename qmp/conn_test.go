@@ -145,6 +145,8 @@ func TestUnixWritesALongLineWhole(t *testing.T) {
 	go func() {
 		// Not reading yet, so the first sendmsg takes only what the socket holds.
 		time.Sleep(100 * time.Millisecond)
+		// A line whose rest never comes fails the test within its bound, rather than hanging it.
+		_ = qemu.SetReadDeadline(time.Now().Add(5 * time.Second))
 		var all []byte
 		buf, oob := make([]byte, 1<<16), make([]byte, syscall.CmsgSpace(4))
 		for len(all) < len(line) {
