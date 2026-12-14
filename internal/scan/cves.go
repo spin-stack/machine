@@ -220,6 +220,18 @@ func (r rng) contains(v KernelVersion) bool {
 	}
 }
 
+// affects is whether an affected entry says v has the bug. A release candidate is read twice:
+// before its series' first release, so a fix released in it is not taken for one the candidate
+// has, and at that release, so a bug its merge window brought is not taken for one it lacks
+// (#1094). Either reading that has the bug is the answer: a count with holes in it reads as a
+// better kernel than the one there is.
+func (a affected) affects(v KernelVersion) bool {
+	if a.status(v) == "affected" {
+		return true
+	}
+	return v.candidate() && a.status(v[:2]) == "affected"
+}
+
 // status is what an affected entry says of v: its default, unless one of its ranges names v.
 func (a affected) status(v KernelVersion) string {
 	status := a.DefaultStatus
@@ -274,7 +286,7 @@ func classify(records []record, v KernelVersion, sources map[string]bool) []cve 
 		for _, a := range r.Containers.CNA.Affected {
 			files = append(files, a.ProgramFiles...)
 			fixes = append(fixes, a.fixes()...)
-			if a.status(v) == "affected" {
+			if a.affects(v) {
 				f.verdict = applies
 			}
 		}
@@ -312,8 +324,11 @@ func firstFixAfter(v KernelVersion, fixes []KernelVersion) KernelVersion {
 	return later
 }
 
+// candidate is whether v is a release candidate, which ParseKernelVersion writes as x.y.-1.
+func (v KernelVersion) candidate() bool { return len(v) == 3 && v[2] < 0 }
+
 func (v KernelVersion) String() string {
-	if len(v) == 3 && v[2] < 0 {
+	if v.candidate() {
 		return fmt.Sprintf("%d.%d-rc", v[0], v[1])
 	}
 	parts := make([]string, len(v))
