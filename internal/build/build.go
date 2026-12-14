@@ -104,9 +104,10 @@ var Parts = []Part{
 	{Name: "openssh", Paths: []string{"image/openssh"}, Pins: strings.Fields("ubuntu openssh-source"),
 		make: makeDebs, check: verifyDebs("openssh")},
 	// The image is made with the e2fsprogs above and installs the systemd and OpenSSH above, the
-	// kernel's modules, and the pressure probe's guest half, compiled from this tree.
+	// kernel's modules, the pressure probe's guest half, compiled from this tree, and shirudo's
+	// reconcile units from shirudo's tree at its pin (docs/image.md, "shirudo's reconcile").
 	{Name: "image", Needs: []string{"kernel", "e2fsprogs", "systemd", "openssh"}, Paths: []string{"image", "cmd/spin-machine-pressure", "internal/pressure", "go.mod", "go.sum"},
-		Pins: strings.Fields("ubuntu mkosi task git-lfs buildkit docker-ce docker-ce-cli docker-ce-rootless-extras containerd-io docker-buildx-plugin docker-compose-plugin"), make: makeImage, check: verifyImage},
+		Pins: strings.Fields("ubuntu shirudo mkosi task git-lfs buildkit docker-ce docker-ce-cli docker-ce-rootless-extras containerd-io docker-buildx-plugin docker-compose-plugin"), make: makeImage, check: verifyImage},
 }
 
 // Names is every part's name, in Parts' order.
@@ -323,7 +324,7 @@ func partArgs(o Options, p Part) ([]string, error) {
 		args = append(args, "--build-arg", "KERNEL_SERIES="+series, "--build-arg", "KERNEL_ARCH="+Arch, "--build-arg", "KERNEL_LOCKDOWN="+lockdown)
 	case "systemd":
 		args = append(args, "--build-arg", "SYSTEMD_EXPERIMENT="+o.SystemdExperiment)
-	case "shirudo":
+	case "shirudo", "image":
 		e, err := o.Pins.Get("shirudo")
 		if err != nil {
 			return nil, err
