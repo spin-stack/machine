@@ -10,8 +10,9 @@
 // drops or deprecates a member fails there, not in a VM weeks later.
 //
 // The package reads no clock and opens nothing. The caller's context bounds each call, and the
-// caller hands over the connection, which is how spin's storage agent, which may hold no socket
-// or clock of its own, speaks QMP over a transport it injects.
+// caller hands over the connection: spin's storage agent, which may hold no socket or clock of its
+// own, is to speak QMP through this package over a transport it injects (spin-stack/spin#1506; it
+// has a client of its own today, #1062).
 package qmp
 
 import (

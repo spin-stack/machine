@@ -27,8 +27,10 @@ type Event struct {
 // Observer is what a caller sees of a client's traffic. Both hooks are optional.
 type Observer struct {
 	// Command wraps every Do. It returns the context the call runs under, and a func that is
-	// told the call's error, nil for an answer, when the call returns. spin's runner starts a span
-	// and sets its per-command bound here: the client has no clock of its own.
+	// told the call's error, nil for an answer, when the call returns. A caller times the call,
+	// starts a span or sets a per-command bound here, as the machine's pressure watch times each
+	// command: the client has no clock of its own. spin's runner does those in a client of its own
+	// today (#1062).
 	Command func(ctx context.Context, name string) (context.Context, func(error))
 	// Event is called with each event, in the order QEMU sent them, on the client's reader. It
 	// must not block, and must not use the client: the reader is what would answer it.

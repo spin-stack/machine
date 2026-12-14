@@ -16,8 +16,8 @@ import (
 )
 
 // Conn is what a Client speaks over: the bytes QEMU writes, and lines to QEMU, each with at most
-// one descriptor beside it. Unix is the one over a monitor's socket. spin's storage agent brings
-// its own, which opens what it passes by path, because it may hold no socket of its own.
+// one descriptor beside it. Unix is the one over a monitor's socket. spin's storage agent is to
+// bring its own, which opens what it passes by path, because it may hold no socket of its own.
 type Conn interface {
 	io.Reader
 	// WriteLine writes line, which ends in a newline, with f's descriptor beside it when f is not
