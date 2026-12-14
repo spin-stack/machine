@@ -43,6 +43,10 @@ type Cmdline struct {
 	// machine has no opinion about. Each element is one or more parameters as the
 	// kernel reads them; a "--" among them is refused, because everything after one
 	// is init's and not the kernel's. So is a parameter Lockdown decides.
+	//
+	// A root=, rootfstype=, console=, init= or rdinit= here is the caller's to give, and the
+	// kernel keeps the last root= and init= it reads and adds a console for each console=:
+	// the lab boots every tree with init= in --append, and Init, when set, comes after it.
 	Extra []string
 
 	// Lockdown is what the guest's kernel enforces of lockdown and of the keyrings a signed BPF
@@ -326,7 +330,7 @@ func (c Cmdline) String() string {
 	return strings.Join(parts, " ")
 }
 
-// maxCmdline is COMMAND_LINE_SIZE on x86 (arch/x86/include/uapi/asm/setup.h), counting
+// maxCmdline is COMMAND_LINE_SIZE on x86 (arch/x86/include/asm/setup.h), counting
 // the terminating NUL. The kernel copies the command line into a buffer of that size
 // and truncates the rest without a word, and what is last here is init: a long line
 // boots a guest whose PID 1 is not the one asked for.
@@ -338,9 +342,19 @@ const maxCmdline = 2048
 // follows across spaces and is taken off where it opens a parameter or a value, so a quote is
 // refused wherever the caller writes, and validate splits where the kernel does. Read otherwise,
 // a quoted "--" or keyring parameter passed the checks below, and an open quote hid init= (#1002).
+//
+// The kernel copies the line as a C string (setup_arch, strscpy), so it ends at the first NUL, and
+// what comes after one, the lockdown and keyring parameters among it, is never read. A NUL is
+// refused in every field the caller writes rather than left to exec, which refuses one in argv
+// today (#1040).
 func (c Cmdline) validate() error {
 	if _, ok := lockdowns[c.Lockdown]; !ok {
 		return fmt.Errorf("lockdown %d is none of this machine's", int(c.Lockdown))
+	}
+	for _, v := range append([]string{c.Console, c.Init, c.Root}, c.Extra...) {
+		if strings.ContainsRune(v, 0) {
+			return fmt.Errorf("%q holds a NUL, where the kernel stops reading its command line", v)
+		}
 	}
 	for _, f := range []struct{ name, value string }{
 		{"console", c.Console}, {"init", c.Init}, {"root", c.Root},
