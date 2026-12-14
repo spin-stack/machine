@@ -607,6 +607,13 @@ scratch, where a target writes a disk (pressure's io.max). Exits with the target
 			if err != nil {
 				return couldNot(err)
 			}
+			// The bench's AppArmor refuses passt its user namespace, as compat.yml's runners'
+			// does, and boot:shirudo boots a NIC on passt.
+			apparmor := exec.CommandContext(c.Context(), "task", "boot:passt-apparmor", "TREE="+out)
+			apparmor.Dir, apparmor.Stdout, apparmor.Stderr = root, c.OutOrStdout(), c.ErrOrStderr()
+			if err := apparmor.Run(); err != nil {
+				return exitError{code: 1, err: fmt.Errorf("passt's AppArmor profile for tree %s: %w", ts[0].Name(), err)}
+			}
 			cmd := exec.CommandContext(c.Context(), "task", "boot:"+args[0], "OUTPUT_DIR="+out, "SCRATCH="+scratch)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = root, c.OutOrStdout(), c.ErrOrStderr()
 			cmd.Env = append(os.Environ(), "SPIN_MACHINE_OUTPUT="+out)
