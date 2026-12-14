@@ -71,14 +71,13 @@ func setRelease(ctx context.Context, c *cobra.Command, tag string, want func(onG
 			return fmt.Errorf("editing release %s: %w", tag, err)
 		}
 	}
-	latest, err := gh(ctx, "release", "list", "-R", repo, "--exclude-drafts", "--exclude-pre-releases", "--limit", "1",
-		"--json", "tagName", "-q", ".[0].tagName")
-	if err != nil {
-		return fmt.Errorf("finding the newest release not withdrawn: %w", err)
-	}
-	if latest == "" {
+	latest, err := github().LatestRelease()
+	if errors.Is(err, lab.ErrNoRelease) {
 		say(c, "no release is left that is not withdrawn: GitHub has no latest release")
 		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("finding the newest release not withdrawn: %w", err)
 	}
 	if _, err := gh(ctx, "release", "edit", latest, "-R", repo, "--latest"); err != nil {
 		return fmt.Errorf("making %s the latest release: %w", latest, err)
