@@ -5,10 +5,10 @@ package lab
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -162,30 +162,6 @@ func TestTaskSchedsReadsEachThreadAndTheVCPUsPreemptions(t *testing.T) {
 	}
 }
 
-// startAs runs a copy of sleep under name, a child of this process, as spin-machine boot starts
-// QEMU, and returns it running.
-func startAs(t *testing.T, name string) *exec.Cmd {
-	t.Helper()
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("no sleep to stand in for QEMU")
-	}
-	b, err := os.ReadFile(sleep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, b, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(path, "30")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	return cmd
-}
-
 // The watch finds the QEMU its boot started and keeps each of its threads at the last sample taken,
 // a thread that exits before the watch ends included; the boot's own threads are spin-machine's.
 func TestTheWatchSeesQEMUsThreadsAndKeepsTheOnesThatExit(t *testing.T) {
@@ -199,6 +175,8 @@ func TestTheWatchSeesQEMUsThreadsAndKeepsTheOnesThatExit(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	time.Sleep(4 * schedEvery)
+	tasks, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", qemu.Process.Pid))
+	time.Sleep(2 * schedEvery)
 	_ = qemu.Process.Kill()
 	_ = qemu.Wait()
 	s := w.end()
@@ -206,8 +184,12 @@ func TestTheWatchSeesQEMUsThreadsAndKeepsTheOnesThatExit(t *testing.T) {
 	if s.qemu != qemu.Process.Pid {
 		t.Fatalf("the watch found QEMU at %d, want %d", s.qemu, qemu.Process.Pid)
 	}
-	if s.threads != 1 || s.byName["qemu-system-x86"] != s.waited {
-		t.Errorf("QEMU's one thread, exited before the watch ended, was not kept: %d threads, by name %v", s.threads, s.byName)
+	var byName time.Duration
+	for _, d := range s.byName {
+		byName += d
+	}
+	if len(tasks) == 0 || s.threads < len(tasks) || s.byName["qemu-system-x86"] == 0 || byName != s.waited {
+		t.Errorf("QEMU's %d threads, exited before the watch ended, were not kept: %d threads, by name %v", len(tasks), s.threads, s.byName)
 	}
 	if s.ran <= 0 {
 		t.Errorf("QEMU's thread shows no time on a CPU: exec alone takes some")
