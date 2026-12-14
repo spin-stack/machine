@@ -269,9 +269,11 @@ EOF
 # initrd units, udev, journald and the phase measurement. --no-hostonly alone takes every module
 # whose check passes in this guest, dracut's shell hooks, fsck and the virtiofs, NVDIMM and resume
 # ones among them, and udevd waited ~70 ms for dracut-cmdline's (docs/shirudo.md, "The initrd").
-# What those modules install that nothing in the initrd runs goes again: journalctl, and the udev
-# helpers of the device classes the coldplug above never replays, ~3 MB the kernel unpacks on the one
-# vCPU before PID 1 (docs/shirudo.md, "The initrd"). dracut omits modules, not files, so a module of
+# What those modules install that nothing in the initrd runs goes again: journalctl, the udev helpers
+# of the device classes the coldplug above never replays, and the libraries systemd loads only to
+# compress or seal a journal unless a file in the initrd links one (binutils' readelf is among the
+# operator's packages), ~6.5 MB the kernel unpacks on the one vCPU before PID 1 (docs/shirudo.md,
+# "The initrd"). dracut omits modules, not files, so a module of
 # this script's runs after every other; shirudo-gen-initrd takes modules from the base its
 # dracutbasedir names, this one beside the system's.
 base=$work/dracut
@@ -287,10 +289,17 @@ cat >"$base/modules.d/99spin-trim/module-setup.sh" <<'EOF'
 check() { return 255; }
 depends() { return 0; }
 install() {
-	local f
+	local f lib needed
 	for f in usr/bin/journalctl usr/lib/udev/ata_id usr/lib/udev/scsi_id usr/lib/udev/cdrom_id \
 		usr/lib/udev/fido_id usr/lib/udev/dmi_memory_id usr/lib/udev/mtd_probe usr/lib/udev/v4l_id; do
 		rm -f "$initdir/$f"
+	done
+	needed=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
+		sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
+	[ -n "$needed" ] || return 1
+	for lib in libgcrypt.so.20 libgpg-error.so.0 liblzma.so.5 liblz4.so.1 libzstd.so.1 \
+		libxxhash.so.0; do
+		grep -qxF "$lib" <<<"$needed" || rm -f "$initdir"/usr/lib/x86_64-linux-gnu/"$lib"*
 	done
 }
 EOF
