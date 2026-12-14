@@ -333,6 +333,11 @@ func (c Cmdline) String() string {
 const maxCmdline = 2048
 
 // validate refuses a command line the kernel would read as something else.
+//
+// The kernel reads the line with next_arg (lib/cmdline.c), over bytes: a double quote groups what
+// follows across spaces and is taken off where it opens a parameter or a value, so a quote is
+// refused wherever the caller writes, and validate splits where the kernel does. Read otherwise,
+// a quoted "--" or keyring parameter passed the checks below, and an open quote hid init= (#1002).
 func (c Cmdline) validate() error {
 	if _, ok := lockdowns[c.Lockdown]; !ok {
 		return fmt.Errorf("lockdown %d is none of this machine's", int(c.Lockdown))
@@ -340,12 +345,15 @@ func (c Cmdline) validate() error {
 	for _, f := range []struct{ name, value string }{
 		{"console", c.Console}, {"init", c.Init}, {"root", c.Root},
 	} {
-		if strings.ContainsFunc(f.value, isSpace) || strings.Contains(f.value, `"`) {
+		if f.value != "" && !slices.Equal(kernelFields(f.value), []string{f.value}) || strings.Contains(f.value, `"`) {
 			return fmt.Errorf("%s %q: one kernel parameter cannot hold whitespace or a quote", f.name, f.value)
 		}
 	}
 	for _, e := range c.Extra {
-		fields := strings.FieldsFunc(e, isSpace)
+		if strings.Contains(e, `"`) {
+			return fmt.Errorf("extra parameter %q holds a quote, which the kernel reads across spaces and takes off", e)
+		}
+		fields := kernelFields(e)
 		if slices.Contains(fields, "--") {
 			return fmt.Errorf("extra parameter %q holds --, which would hand the rest of the line to init", e)
 		}
@@ -359,14 +367,13 @@ func (c Cmdline) validate() error {
 	return nil
 }
 
-// isSpace is the kernel's isspace for the bytes a command line holds: what next_arg
-// splits on.
-func isSpace(r rune) bool {
-	switch r {
-	case ' ', '\t', '\n', '\v', '\f', '\r':
-		return true
-	}
-	return false
+// kernelFields is s split at least where the kernel splits a line with no quote in it: at its
+// isspace (lib/ctype.c), which is ASCII's six spaces and the byte 0xa0, Latin-1's non-breaking
+// space. UTF-8 puts 0xa0 inside other characters (U+00A0 is 0xc2 0xa0), and the kernel splits
+// there all the same. strings.Fields also splits at Unicode spaces the kernel reads as part of a
+// parameter, which only refuses more.
+func kernelFields(s string) []string {
+	return strings.Fields(strings.ReplaceAll(s, "\xa0", " "))
 }
 
 // Profiling turns a command line into one that measures the boot it performs.
