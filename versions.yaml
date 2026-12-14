@@ -70,10 +70,10 @@
   note: >-
     qemu/Dockerfile's swtpm stage: the TPM a machine asks for (machine.TPM), one swtpm beside each
     QEMU, statically linked with libtpms and json-glib below. After the bump: `spin-machine-dev
-    build qemu`, whose stage refuses a swtpm that is not static or offers no RSA-3072 (shirudo's
-    primaries are RSA-3072), then `spin-machine-dev verify qemu`, which asks the binary again, and
-    `task boot:tpm boot:record`: a checkpoint carries swtpm's state blobs in QEMU's migration
-    stream, and a new swtpm has to load the old one's.
+    build qemu`, whose stage refuses a swtpm that is not static or offers no TPM 2.0, then
+    `spin-machine-dev verify qemu`, which asks the binary again, and `task boot:tpm boot:record`:
+    a checkpoint carries swtpm's state blobs in QEMU's migration stream, and a new swtpm has to
+    load the old one's.
 
 - name: libtpms
   kind: download
@@ -180,7 +180,7 @@
   kind: git
   source: https://github.com/spin-stack/shirudo.git
   version: spinbox
-  pin: 19d56b29a678b1df39e0e210d501e07ee0030c63
+  pin: 2e72d2ce6e4ba0ea33166eb070f7f5fdcfb22b34
   track: branch
   bump: spin-machine-dev bump
   note: >-
