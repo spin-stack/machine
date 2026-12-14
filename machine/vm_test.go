@@ -1607,3 +1607,41 @@ func TestAnUndoThatCannotDeleteANodeKeepsItsSets(t *testing.T) {
 		})
 	}
 }
+
+// An add the caller gave up on before QEMU answered may still be done, a node the undo does not
+// know of over its set: the undo deletes what it knows of and keeps every set, since a set removed
+// from under a node leaves its image open and named nowhere.
+func TestAnUndoAfterAnUnansweredAddKeepsItsSets(t *testing.T) {
+	set := 0
+	f := &fakeQEMU{}
+	f.answer = func(c call) string {
+		switch {
+		case c.Command == "qom-list":
+			return ret(`[]`)
+		case c.Command == "add-fd":
+			if c.Args["fdset-id"] == nil {
+				set++
+			}
+			return ret(fmt.Sprintf(`{"fdset-id": %d, "fd": 20}`, set))
+		case c.Command == "blockdev-add" && c.Args["node-name"] == "d-ext-0-f":
+			time.Sleep(300 * time.Millisecond)
+		}
+		return ok
+	}
+	short, cancel := context.WithTimeout(ctx(t), 100*time.Millisecond)
+	defer cancel()
+	err := f.attach(t).AttachDisk(short, Disk{Serial: "ext", Images: []Image{image(t, "qcow2"), image(t, "qcow2")}})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("AttachDisk = %v, want its deadline", err)
+	}
+	var dels []string
+	for _, d := range f.sent("blockdev-del") {
+		dels = append(dels, d["node-name"].(string))
+	}
+	if want := []string{"d-ext-1", "d-ext-1-f"}; !reflect.DeepEqual(dels, want) {
+		t.Errorf("deleted %v, want %v", dels, want)
+	}
+	if got := f.sent("remove-fd"); got != nil {
+		t.Errorf("removed %v, and the add QEMU may have done holds one", got)
+	}
+}
