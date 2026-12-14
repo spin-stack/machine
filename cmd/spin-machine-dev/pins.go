@@ -160,11 +160,8 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 	branch := cmp.Or(os.Getenv("GITHUB_REF_NAME"), currentBranch(ctx, w.root))
 	onMain := branch == "main"
 	if onMain {
-		// Named for what it proposes, so a set proposed once is not proposed again, closed or
-		// not: a person who closed it said no to it.
 		branch = "refresh/builders-" + strings.Join(tags, "-")
-		if exec.CommandContext(ctx, "git", "-C", w.root, "ls-remote", "--exit-code", "--heads", "origin", branch).Run() == nil { //nolint:gosec // a branch this names
-			say(c, "%s was proposed already", branch)
+		if proposedAlready(c, w.root, branch) {
 			return nil
 		}
 	}
@@ -206,13 +203,9 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 			return err
 		}
 	}
-	url, err := gh(ctx, "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body)
+	url, err := openPR(c, branch, title, body)
 	if err != nil {
-		return couldNot(err)
-	}
-	say(c, "%s", url)
-	if err := summary(url + "\n"); err != nil {
-		return couldNot(err)
+		return err
 	}
 	open, err := gh(ctx, "pr", "list", "--state", "open", "--json", "number,headRefName", "--jq",
 		`.[] | select((.headRefName | startswith("refresh/builders-")) and .headRefName != "`+branch+`") | .number`)

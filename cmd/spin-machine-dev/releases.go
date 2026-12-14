@@ -560,8 +560,7 @@ record changes again after its measurement was proposed under the release's name
 			if branch == "" {
 				branch = proposalBranch(releases)
 			}
-			if exec.CommandContext(c.Context(), "git", "-C", root, "ls-remote", "--exit-code", "--heads", "origin", branch).Run() == nil { //nolint:gosec // a branch this names
-				say(c, "%s was proposed already", branch)
+			if proposedAlready(c, root, branch) {
 				return nil
 			}
 			body := "Measured on the bench fleet by report.yml (spin-machine-dev releases measure), each release interleaved with the one before it.\n\n"
@@ -595,12 +594,8 @@ record changes again after its measurement was proposed under the release's name
 					return err
 				}
 			}
-			url, err := gh(c.Context(), "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body)
-			if err != nil {
-				return couldNot(err)
-			}
-			say(c, "%s", url)
-			return summary(url + "\n")
+			_, err = openPR(c, branch, title, body)
+			return err
 		},
 	}
 	c.Flags().StringVar(&branch, "branch", "", "the branch proposed (default named for the releases recorded)")
