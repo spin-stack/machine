@@ -818,7 +818,7 @@ func TestAMigrationsSetIsLetGoOnTheCallersDeadlineWhenLater(t *testing.T) {
 	var sets fdsets
 	f := &fakeQEMU{answer: func(c call) string {
 		if c.Command == "remove-fd" {
-			time.Sleep(answerWait + answerWait/5)
+			<-time.After(answerWait + answerWait/5) // a main loop held past answerWait
 		}
 		if r, ok := sets.answer(c); ok {
 			return r
@@ -868,14 +868,17 @@ func TestAFastResumeOutOfTimeGivesTheUserfaultfdDeviceBack(t *testing.T) {
 // answers the add-fd that lends it the userfaultfd device, still takes the device back (#1068).
 func TestAFastResumeEndedAroundTheLendGivesTheDeviceBack(t *testing.T) {
 	from := fakeTarget(t)
+	lend := func(c call) bool { return c.Command == "add-fd" && c.Args["fdset-id"] == float64(userfaultfdSet) }
 	for _, tc := range []struct {
 		name     string
 		cancelAt func(call) bool
 		statuses []string
+		refuse   bool // whether QEMU refuses the call cancelAt names, making no set
 	}{
 		{"at postcopy-active", func(c call) bool { return c.Command == "remove-fd" && c.Args["fdset-id"] != float64(userfaultfdSet) },
-			[]string{"setup", "postcopy-active"}},
-		{"in the lend's add-fd", func(c call) bool { return c.Command == "add-fd" && c.Args["fdset-id"] == float64(userfaultfdSet) }, nil},
+			[]string{"setup", "postcopy-active"}, false},
+		{"in the lend's add-fd", lend, nil, false},
+		{"in a lend's add-fd QEMU refuses", lend, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loadingFast(t, true)
@@ -887,6 +890,12 @@ func TestAFastResumeEndedAroundTheLendGivesTheDeviceBack(t *testing.T) {
 			f.answer = migrations(func(cl call) string {
 				if cl.Command == "blockdev-set-active" {
 					bound = sets.left()
+				}
+				if tc.refuse && tc.cancelAt(cl) {
+					cancel()
+					time.Sleep(answerWait / 10) // answered past the call's end
+					close(answered)
+					return refused("no")
 				}
 				r, isSet := sets.answer(cl)
 				if tc.cancelAt(cl) {
@@ -905,6 +914,9 @@ func TestAFastResumeEndedAroundTheLendGivesTheDeviceBack(t *testing.T) {
 				t.Fatal("Resume = <nil>, want its context's end")
 			}
 			<-answered
+			if strings.Contains(err.Error(), "not found") {
+				t.Errorf("Resume = %v: QEMU refusing to remove a set it never made is nothing to remove", err)
+			}
 			if left := sets.left(); !maps.Equal(left, bound) {
 				t.Errorf("QEMU holds sets %v after the resume, want only the disks' %v", left, bound)
 			}
