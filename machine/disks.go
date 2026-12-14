@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/spin-stack/machine/internal/qmpdef"
 	"github.com/spin-stack/machine/qmp"
@@ -208,13 +209,21 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 	var sets []int
 	var nodes []string
 	release := func(ctx context.Context) error {
-		// Without ctx's cancel: an undo left half done is the leak it is there to prevent.
-		ctx = context.WithoutCancel(ctx)
+		// Past the caller's cancel, since an undo left half done is the leak it is there to
+		// prevent, but bounded: a QEMU that answers nothing would hold the caller for ever.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWait)
+		defer cancel()
 		var errs []error
 		for _, n := range slices.Backward(nodes) {
 			if _, err := qmp.Do(ctx, m.c, qmp.BlockdevDel, qmp.BlockdevDelArgs{NodeName: n}); err != nil {
 				errs = append(errs, fmt.Errorf("disk %q: deleting node %s: %w", d.Serial, n, err))
 			}
+		}
+		if len(errs) > 0 {
+			// A node still there holds its image through its own copy of the descriptor, and
+			// the set is what names that image to spin's storage (query-fdsets' opaques) and
+			// keeps the read-only copy a seal reopens it with: it stays while the node does.
+			return errors.Join(errs...)
 		}
 		for _, set := range sets {
 			if _, err := qmp.Do(ctx, m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
@@ -274,6 +283,10 @@ func (m *QEMU) addImages(ctx context.Context, d Disk) (top string, undo func(con
 	}
 	return diskNode(d.Serial, 0), release, nil
 }
+
+// undoWait bounds an undo of addImages: a handful of commands QEMU answers at once, unless a
+// command the caller gave up on is still running ahead of them.
+const undoWait = 5 * time.Second
 
 // addReadOnlyCopy reopens f read-only and adds it to set.
 func (m *QEMU) addReadOnlyCopy(ctx context.Context, set int, f *os.File, opaque string) error {
