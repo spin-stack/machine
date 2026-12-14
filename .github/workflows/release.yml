@@ -432,7 +432,11 @@ jobs:
       - name: Reclaim as spin's runners
         run: task reclaim
 
+      # Each check has an id, so that releases failed below sees it fail, and runs when the bench is
+      # ready even if a check before it failed, so that none hides another (#1064). A step above
+      # that failed skips them all: that is the bench, not the release.
       - name: A checkpoint stops the guest briefly
+        id: checkpoint-pause
         run: spin-machine-dev lab check checkpoint-pause --tree "release=--from release:$VERSION"
 
       # The release's first SSH login has its session, its user manager and its user bus at once
@@ -441,16 +445,19 @@ jobs:
       # v20261122.03's first login failing `systemctl --user` on 10 of 10 bench boots.
       - name: A first login has its session and its user bus
         id: logind
+        if: ${{ !cancelled() && (success() || steps.checkpoint-pause.outcome == 'failure') }}
         run: spin-machine-dev lab check logind --tree "release=--from release:$VERSION"
       # The release's kernel loads the modules the release signed, and refuses one unsigned or signed
       # by another key (boot:modules, #736).
       - name: Only the modules the release signed load
         id: modules
+        if: ${{ !cancelled() && (success() || steps.checkpoint-pause.outcome == 'failure' || steps.logind.outcome == 'failure') }}
         run: spin-machine-dev lab check modules --tree "release=--from release:$VERSION"
       # What a workspace expects of the release's own image, and what docs/image.md says it gives up
       # (boot:workspace). Here and not in compat, for the same reason as the step above.
       - name: A workspace has what it expects
         id: workspace
+        if: ${{ !cancelled() && (success() || steps.checkpoint-pause.outcome == 'failure' || steps.logind.outcome == 'failure' || steps.modules.outcome == 'failure') }}
         run: spin-machine-dev lab check workspace --tree "release=--from release:$VERSION"
 
       # A failed functional check is a regression (docs/releasing.md, "Withdrawing a release"), and
