@@ -1,0 +1,13 @@
+{
+  "decision": "carried",
+  "order": 589,
+  "change": "shirudo's NV writer an ECDSA P-256 primary in the owner hierarchy again, and noDA, in place of upstream's RSA-3072, whose prime search swtpm ran twice a boot (spin-stack/shirudo#58 and spin-stack/shirudo#59, shirudo 2e72d2ce); noDA keeps three unorderly stops from locking the TPM out (spin-stack/spin#3276)",
+  "where": "versions.yaml, shirudo",
+  "result": "the shirudo machine's first login −122.9 [−154.7, −75.0], p50/p95 1047/1133 to 924/954, against shirudo 19d56b29 (lab 49182166534, 20 a side); noDA alone −27.4 [−53.1, +41.5], within noise",
+  "evidence": "measured, 20 a side",
+  "source": "labs 49182166534, 49182895759",
+  "runs": [
+    49182166534,
+    49182895759
+  ]
+}
