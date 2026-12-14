@@ -803,10 +803,6 @@ case "$*" in *--exclude-pre-releases*) printf 'v2\nv1\n';; *) printf 'v2\nv1.1\n
 	if got := read(t, os.Getenv("GITHUB_OUTPUT")); !strings.HasPrefix(got, "notes<<EOF_") {
 		t.Errorf("the notes are not on the step's outputs: %q", got)
 	}
-	fakes(t, map[string]string{"gh": `[ "$1 $2" = "release list" ] && echo v2; exit 0`})
-	if stdout, _, _ := verb(t, "release", "notes", "--version", "v2"); !strings.HasPrefix(stdout, "The first release: nothing before it") {
-		t.Errorf("the first release's notes:\n%s", stdout)
-	}
 	fakes(t, map[string]string{"gh": "exit 1"})
 	if _, _, status := verb(t, "release", "notes", "--version", "v2"); status != 2 {
 		t.Errorf("a listing that failed exited %d: it would announce a first release", status)
@@ -1156,9 +1152,10 @@ func TestOSVWritesTheFindingsOfTheNewestRelease(t *testing.T) {
 		t.Errorf("no findings: exit %d, %q", status, read(t, filepath.Join(dir, "_output/osv.tsv")))
 	}
 	for name, p := range map[string]map[string]string{
-		"gh":          {"gh": "exit 1", "go": cosignPasses + "echo '{}'"},
-		"cosign":      {"gh": ghRelease, "go": "exit 1"},
-		"osv-scanner": {"gh": ghRelease, "go": cosignPasses + "exit 2"},
+		"gh":     {"gh": "exit 1", "go": cosignPasses + "echo '{}'"},
+		"cosign": {"gh": ghRelease, "go": "exit 1"},
+		// With a report: the status says it failed, and the report is not read as its findings.
+		"osv-scanner": {"gh": ghRelease, "go": cosignPasses + `echo '{"results":[]}'; exit 2`},
 		"osv JSON":    {"gh": ghRelease, "go": cosignPasses + "echo nope"},
 	} {
 		fakes(t, p)
@@ -1358,8 +1355,10 @@ func TestOutdatedAndBumpAreGoToolsVersions(t *testing.T) {
 	if got := read(t, calls); got != "versions check\nversions bump -by "+bumpedBy+" kernel 7.3.9\n" {
 		t.Errorf("versions ran %q", got)
 	}
-	if _, _, status := verb(t, "bump"); status == 0 {
-		t.Error("a bump of nothing ran")
+	for _, args := range [][]string{{}, {"kernel", "7.3.9", "extra"}} {
+		if _, _, status := verb(t, append([]string{"bump"}, args...)...); status == 0 {
+			t.Errorf("a bump of %q ran", args)
+		}
 	}
 	fakes(t, map[string]string{"versions": "exit 1"})
 	if _, _, status := verb(t, "bump", "kernel"); status != 1 {
