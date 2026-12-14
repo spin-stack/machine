@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -177,6 +179,11 @@ func TestSyncIssuesFailsWhenItCannotReadOrAct(t *testing.T) {
 		t.Fatal(err)
 	}
 	fails := errors.New("gh failed")
+	// As many issues as the listing asked for may be fewer than the repository has.
+	full, err := json.Marshal(make([]issue, everyIssue))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name     string
 		findings string
@@ -188,6 +195,7 @@ func TestSyncIssuesFailsWhenItCannotReadOrAct(t *testing.T) {
 		{"findings it cannot read", bad, []byte("[]"), nil, nil},
 		{"gh cannot list", good, nil, fails, nil},
 		{"gh lists something that is not issues", good, []byte("not json"), nil, nil},
+		{"gh lists as many issues as were asked for", good, full, nil, nil},
 		{"gh cannot act", good, []byte("[]"), nil, fails},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,5 +209,39 @@ func TestSyncIssuesFailsWhenItCannotReadOrAct(t *testing.T) {
 				t.Error("no error")
 			}
 		})
+	}
+}
+
+// The issue of a package is looked for among every issue the repository has, as GitHub lists them
+// newest first and as many as --limit asks for: a closed one older than the newest thousand is an
+// answer still, not a package with no issue (#1057).
+func TestSyncIssuesReadsEveryIssue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "osv.tsv")
+	if err := os.WriteFile(path, []byte("USN-8927-1\tcurl@8.18.0-1ubuntu2.7\tcurl vulnerabilities\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 1100 issues, newest first, curl's the oldest: closed, and listing the finding.
+	var all []issue
+	for n := 1100; n > 1; n-- {
+		all = append(all, issue{Number: n, Title: fmt.Sprintf("other %d", n), State: "CLOSED"})
+	}
+	all = append(all, issue{Number: 1, Title: "osv: curl", State: "CLOSED", Body: "- [USN-8927-1](https://osv.dev/vulnerability/USN-8927-1)\n"})
+	var calls []string
+	gh := func(args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		if args[1] != "list" {
+			return nil, nil
+		}
+		limit := len(all)
+		if i := slices.Index(args, "--limit"); i >= 0 {
+			limit, _ = strconv.Atoi(args[i+1])
+		}
+		return json.Marshal(all[:min(limit, len(all))])
+	}
+	if err := SyncIssues(rel, path, gh, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("a package whose closed issue listed its finding was acted on: %q", calls)
 	}
 }
