@@ -31,7 +31,8 @@ type Usage struct {
 	IO     IOUsage
 	// Disks are what each disk device did, as QEMU counts it.
 	Disks []DiskUsage
-	// Guest is what the guest's balloon last reported, or nil before its first report.
+	// Guest is what the guest's balloon last reported, or nil before its first report and before
+	// GuestMemory has turned the reports on.
 	Guest *GuestUsage
 }
 
@@ -92,9 +93,9 @@ type blockStats struct {
 	} `json:"stats"`
 }
 
-// Usage reads what the machine has used: QEMU's cgroup, then two questions to QEMU, DiskUsage and
-// the balloon's report (0.45 ms). It refuses a QEMU in its caller's cgroup, whose counters are
-// every machine's.
+// Usage reads what the machine has used: QEMU's cgroup, then DiskUsage and, once GuestMemory has
+// turned the reports on, the balloon's report (0.45 ms both). It refuses a QEMU in its caller's
+// cgroup, whose counters are every machine's.
 // mutate-lane: TestThePressureProbeReportsEachPressure
 func (p *Process) Usage(ctx context.Context) (Usage, error) {
 	if p.cgroup == "" {
@@ -107,18 +108,23 @@ func (p *Process) Usage(ctx context.Context) (Usage, error) {
 	if u.Disks, err = p.DiskUsage(ctx); err != nil {
 		return Usage{}, err
 	}
-	st, err := p.guestStats(ctx)
-	switch {
-	case errors.Is(err, ErrNoGuestStats):
-	case err != nil:
-		return Usage{}, err
-	default:
-		u.Guest = &GuestUsage{OOMKills: st.Stats.OOMKills, AllocStalls: st.Stats.AllocStalls, At: time.Unix(st.Updated, 0)}
-		if st.Stats.OOMKills == unreported {
-			u.Guest.OOMKills = 0
-		}
-		if st.Stats.AllocStalls == unreported {
-			u.Guest.AllocStalls = 0
+	// GuestMemory turns the balloon's reports on, and Usage leaves them as they are: spin reads
+	// every machine's Usage each collection, and turned on here a report would be a wake a second
+	// in every guest (#1037).
+	if p.polling.Load() {
+		st, err := p.guestStats(ctx)
+		switch {
+		case errors.Is(err, ErrNoGuestStats):
+		case err != nil:
+			return Usage{}, err
+		default:
+			u.Guest = &GuestUsage{OOMKills: st.Stats.OOMKills, AllocStalls: st.Stats.AllocStalls, At: time.Unix(st.Updated, 0)}
+			if st.Stats.OOMKills == unreported {
+				u.Guest.OOMKills = 0
+			}
+			if st.Stats.AllocStalls == unreported {
+				u.Guest.AllocStalls = 0
+			}
 		}
 	}
 	u.At = time.Now()

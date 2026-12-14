@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // blockstatsAnswers is the places root and home's counters, from a QEMU that answers x-flat with
@@ -75,5 +76,34 @@ func TestDiskUsageReturnsAnyOtherRefusal(t *testing.T) {
 	want := []map[string]any{{"x-flat": true}, {"x-flat": true}}
 	if got := f.sent("query-blockstats"); !reflect.DeepEqual(got, want) {
 		t.Errorf("query-blockstats was sent %v, want %v", got, want)
+	}
+}
+
+// Usage reads the guest's balloon report once GuestMemory has turned the reports on, and turns on
+// none itself: spin reads every machine's Usage at each collection, and a report turned on there is
+// a wake a second in every guest, idle or not.
+func TestUsageTurnsOnNoReportOfTheGuest(t *testing.T) {
+	disks := blockstatsAnswers("")
+	f := &fakeQEMU{answer: func(c call) string {
+		if c.Command == "qom-get" {
+			return ret(`{"last-update": 1700000000, "stats": {"stat-total-memory": 1073741824, "stat-available-memory": 536870912, "stat-oom-kills": 2, "stat-alloc-stalls": 18446744073709551615}}`)
+		}
+		return disks(c)
+	}}
+	dir, _ := usageCgroup(t)
+	p := &Process{QEMU: f.attach(t), cgroup: dir}
+	u, err := p.Usage(ctx(t))
+	if err != nil || u.Guest != nil || !reflect.DeepEqual(u.Disks, wantDisks) {
+		t.Fatalf("Usage before GuestMemory = %+v, %v, want the disks and no guest", u, err)
+	}
+	if set := f.sent("qom-set"); len(set) != 0 {
+		t.Errorf("Usage turned the guest's reports on: %v", set)
+	}
+	if _, err := p.GuestMemory(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	u, err = p.Usage(ctx(t))
+	if want := (GuestUsage{OOMKills: 2, At: time.Unix(1700000000, 0)}); err != nil || u.Guest == nil || *u.Guest != want {
+		t.Errorf("Usage once GuestMemory turned the reports on = %+v, %v, want the guest's %+v", u.Guest, err, want)
 	}
 }

@@ -489,7 +489,9 @@ func TestUsageRefusesTheCallersCgroup(t *testing.T) {
 	}
 }
 
-func TestCgroupUsageReadsEachCounter(t *testing.T) {
+// usageCgroup is a cgroup's directory holding every file Usage reads, and the files.
+func usageCgroup(t *testing.T) (string, map[string]string) {
+	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
 		"cpu.stat":        "usage_usec 2000000\nuser_usec 1\nthrottled_usec 3000\nnr_throttled 9\nnr_periods\n",
@@ -506,6 +508,11 @@ func TestCgroupUsageReadsEachCounter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return dir, files
+}
+
+func TestCgroupUsageReadsEachCounter(t *testing.T) {
+	dir, files := usageCgroup(t)
 	u, err := cgroupUsage(dir)
 	if err != nil {
 		t.Fatal(err)

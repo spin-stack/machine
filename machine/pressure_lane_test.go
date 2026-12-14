@@ -4,6 +4,7 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -109,6 +110,10 @@ func TestThePressureProbeReportsEachPressure(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if err := p.Boot(ctx, Disk{Serial: "root", Images: []Image{{File: f, Format: "raw"}}},
 		Disk{Serial: "lim", Images: []Image{{File: lim, Format: "raw"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Usage reads the balloon's report once GuestMemory has turned the reports on.
+	if _, err := p.GuestMemory(ctx); err != nil && !errors.Is(err, ErrNoGuestStats) {
 		t.Fatal(err)
 	}
 
