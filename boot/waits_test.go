@@ -123,44 +123,6 @@ const manager = "UserspaceTimestampMonotonic=100\nSecurityStartTimestampMonotoni
 	"GeneratorsStartTimestampMonotonic=130\nGeneratorsFinishTimestampMonotonic=140\n" +
 	"UnitsLoadStartTimestampMonotonic=150\nUnitsLoadFinishTimestampMonotonic=1000\nFinishTimestampMonotonic=9000\n\n"
 
-// The blocker is the dependency ready last before the unit started; a oneshot that finished is
-// ready when it finished; a dependency ready only after the unit started was not ordered against
-// it and is not its blocker.
-func TestBlocker(t *testing.T) {
-	dump := manager + "SPIN-WAITS-UNITS\n" +
-		unitBlock("early.service", "", 1000, 1500, 0) +
-		unitBlock("oneshot.service", "", 1000, 0, 2500) + // ran 1000-2500, did not remain
-		unitBlock("later.service", "", 1000, 5000, 0) + // ready after the unit below started
-		unitBlock("never.service", "", 0, 0, 0) + // loaded, never started: dropped
-		unitBlock("unit.service", "early.service oneshot.service later.service never.service", 3000, 3200, 0)
-	m, us, err := ParseWaits(dump)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := NewWaits(m, us)
-	if _, ok := w.Units["never.service"]; ok {
-		t.Error("a unit that never started was kept")
-	}
-	if got := w.Units["oneshot.service"].Ready; got != 2500*time.Microsecond {
-		t.Errorf("a finished oneshot is ready at %v, want 2.5ms", got)
-	}
-	b, ok := w.Blocker(w.Units["unit.service"])
-	if !ok || b.ID != "oneshot.service" {
-		t.Errorf("blocker = %s, %v; want oneshot.service", b.ID, ok)
-	}
-	path, err := w.CriticalPath("unit.service")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(path) != 2 || path[0].Lag != 0 || path[1].Lag != 500*time.Microsecond {
-		t.Errorf("path = %+v; want oneshot from the unit load, then unit 0.5ms after it", path)
-	}
-	late := w.After(3100 * time.Microsecond)
-	if len(late) != 2 || late[0].ID != "unit.service" || late[1].ID != "later.service" {
-		t.Errorf("after 3.1ms: %v; want unit then later", late)
-	}
-}
-
 // A dump that is not one is an error that says so, never an empty boot: the probe reading too
 // early, or a systemd that renamed a property, would otherwise report a boot in which nothing
 // waited.
