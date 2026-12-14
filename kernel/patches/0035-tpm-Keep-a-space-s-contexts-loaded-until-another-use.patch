@@ -1,0 +1,345 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Sun, 13 Dec 2026 23:48:38 -0300
+Subject: [PATCH] tpm: Keep a space's contexts loaded until another user needs
+ the TPM
+
+The resource manager behind /dev/tpmrm0 loads a space's transient
+objects and sessions before each of its commands and saves them after
+it: a ContextLoad for each object and session, then a ContextSave for
+each, and a FlushContext for each object. A command of a process that
+holds one object and one session is six commands to the TPM.
+
+A process that sends many commands in a row through one space pays that
+on every one, though nothing else used the TPM in between. Traced in a
+nested KVM guest whose init seals and extends through tpmrm0 (swtpm
+behind QEMU's tpm-crb), 75 commands before the first login took 71
+ContextLoads and 77 ContextSaves, 0.2 ms each at the median, 33 to 39
+ms of the 63 to 84 ms the TPM work took (3 boots).
+
+Leave a space's contexts loaded after its command, tracked in the
+chip's work space, and name the space resident. Its next command finds
+them loaded and sends only itself. Anything else that would use the
+TPM takes them out first and saves them into the space, as a command's
+commit did before: another space's command in tpm2_prepare_space(), any
+command without a space in tpm_transmit(), which the kernel's own
+commands and /dev/tpm0's reach, and the space's release, which flushes
+them. All of it runs under the chip's ops lock, as before.
+
+A resident space may still name a context the TPM has since flushed,
+such as a session used without continueSession, which the save after
+the command used to find gone. A command that returns a handle into a
+full table therefore unloads the space first, which forgets those
+contexts, and a handle the TPM gives out again replaces the stale entry
+that names it instead of being added twice.
+
+Local patch for this machine. Not upstream.
+
+Assisted-by: LLM
+---
+ drivers/char/tpm/tpm-dev-common.c |   2 +-
+ drivers/char/tpm/tpm-interface.c  |   3 +
+ drivers/char/tpm/tpm.h            |   2 +
+ drivers/char/tpm/tpm2-space.c     | 178 +++++++++++++++++++++++-------
+ include/linux/tpm.h               |   4 +
+ 5 files changed, 147 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/char/tpm/tpm-dev-common.c b/drivers/char/tpm/tpm-dev-common.c
+index 6700423..90abc59 100644
+--- a/drivers/char/tpm/tpm-dev-common.c
++++ b/drivers/char/tpm/tpm-dev-common.c
+@@ -52,7 +52,7 @@ static ssize_t tpm_dev_transmit(struct tpm_chip *chip, struct tpm_space *space,
+ 	if (!ret)
+ 		ret = tpm2_commit_space(chip, space, buf, &len);
+ 	else
+-		tpm2_flush_space(chip);
++		tpm2_abort_space(chip, space);
+ 
+ out_rc:
+ 	return ret ? ret : len;
+diff --git a/drivers/char/tpm/tpm-interface.c b/drivers/char/tpm/tpm-interface.c
+index 23edf05..e759c24 100644
+--- a/drivers/char/tpm/tpm-interface.c
++++ b/drivers/char/tpm/tpm-interface.c
+@@ -247,6 +247,9 @@ ssize_t tpm_transmit(struct tpm_chip *chip, u8 *buf, size_t bufsiz)
+ 	/* the command code is where the return code will be */
+ 	u32 cc = be32_to_cpu(header->return_code);
+ 
++	if (chip->resident)
++		tpm2_evict_space(chip);
++
+ 	/*
+ 	 * Subtlety here: if we have a space, the handles will be
+ 	 * transformed, so when we restore the header we also have to
+diff --git a/drivers/char/tpm/tpm.h b/drivers/char/tpm/tpm.h
+index d19c8e0..0553818 100644
+--- a/drivers/char/tpm/tpm.h
++++ b/drivers/char/tpm/tpm.h
+@@ -128,6 +128,8 @@ int tpm2_find_cc(struct tpm_chip *chip, u32 cc);
+ int tpm2_init_space(struct tpm_space *space, unsigned int buf_size);
+ void tpm2_del_space(struct tpm_chip *chip, struct tpm_space *space);
+ void tpm2_flush_space(struct tpm_chip *chip);
++void tpm2_evict_space(struct tpm_chip *chip);
++void tpm2_abort_space(struct tpm_chip *chip, struct tpm_space *space);
+ int tpm2_prepare_space(struct tpm_chip *chip, struct tpm_space *space, u8 *cmd,
+ 		       size_t cmdsiz);
+ int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space, void *buf,
+diff --git a/drivers/char/tpm/tpm2-space.c b/drivers/char/tpm/tpm2-space.c
+index 5b0f233..fb88cfd 100644
+--- a/drivers/char/tpm/tpm2-space.c
++++ b/drivers/char/tpm/tpm2-space.c
+@@ -15,6 +15,8 @@
+ #include <linux/unaligned.h>
+ #include "tpm.h"
+ 
++static int tpm2_save_space(struct tpm_chip *chip);
++
+ static void tpm2_flush_sessions(struct tpm_chip *chip, struct tpm_space *space)
+ {
+ 	int i;
+@@ -47,8 +49,15 @@ void tpm2_del_space(struct tpm_chip *chip, struct tpm_space *space)
+ {
+ 
+ 	if (tpm_try_get_ops(chip) == 0) {
+-		tpm2_flush_sessions(chip, space);
++		if (chip->resident == space) {
++			chip->resident = NULL;
++			tpm2_flush_space(chip);
++		} else {
++			tpm2_flush_sessions(chip, space);
++		}
+ 		tpm_put_ops(chip);
++	} else if (chip->resident == space) {
++		chip->resident = NULL;
+ 	}
+ 
+ 	kfree(space->context_buf);
+@@ -206,6 +215,77 @@ static int tpm2_load_space(struct tpm_chip *chip)
+ 	return 0;
+ }
+ 
++/*
++ * Save the resident space's objects and sessions into it and take them out
++ * of the TPM. A context that is gone from the TPM, such as a session the
++ * TPM flushed after its last use, is forgotten, as tpm2_save_space() does.
++ */
++static void tpm2_unload_resident(struct tpm_chip *chip)
++{
++	struct tpm_space *space = chip->resident;
++
++	if (!space)
++		return;
++
++	chip->resident = NULL;
++	if (tpm2_save_space(chip)) {
++		tpm2_flush_space(chip);
++		memset(space->context_tbl, 0, sizeof(space->context_tbl));
++		memset(space->session_tbl, 0, sizeof(space->session_tbl));
++		return;
++	}
++
++	memcpy(&space->context_tbl, &chip->work_space.context_tbl,
++	       sizeof(space->context_tbl));
++	memcpy(&space->session_tbl, &chip->work_space.session_tbl,
++	       sizeof(space->session_tbl));
++	memcpy(space->context_buf, chip->work_space.context_buf,
++	       space->buf_size);
++	memcpy(space->session_buf, chip->work_space.session_buf,
++	       space->buf_size);
++}
++
++/**
++ * tpm2_evict_space() - make room for a command from outside the resident space
++ * @chip:	TPM chip, with its ops held
++ *
++ * A space's objects and sessions stay loaded after its command, so that its
++ * next command needs no ContextLoad, ContextSave or FlushContext. Anything
++ * else that sends a command, the kernel or /dev/tpm0, first takes them out.
++ */
++void tpm2_evict_space(struct tpm_chip *chip)
++{
++	if (!chip->space_busy)
++		tpm2_unload_resident(chip);
++}
++
++/*
++ * The resident space may still name a context the TPM has flushed, which
++ * tpm2_save_space() would have found gone. A command that returns a handle
++ * into a full table unloads the space first, which forgets those contexts,
++ * so that it finds the room it would have found before.
++ */
++static bool tpm2_space_full(struct tpm_chip *chip, u32 cc)
++{
++	struct tpm_space *space = &chip->work_space;
++	int i;
++
++	i = tpm2_find_cc(chip, cc);
++	if (i < 0 || !((chip->cc_attrs_tbl[i] >> TPM2_CC_ATTR_RHANDLE) & 1))
++		return false;
++
++	for (i = 0; i < ARRAY_SIZE(space->context_tbl); i++)
++		if (!space->context_tbl[i])
++			break;
++	if (i == ARRAY_SIZE(space->context_tbl))
++		return true;
++
++	for (i = 0; i < ARRAY_SIZE(space->session_tbl); i++)
++		if (!space->session_tbl[i])
++			return false;
++	return true;
++}
++
+ static bool tpm2_map_to_phandle(struct tpm_space *space, void *handle)
+ {
+ 	u32 vhandle = be32_to_cpup((__be32 *)handle);
+@@ -295,27 +375,35 @@ int tpm2_prepare_space(struct tpm_chip *chip, struct tpm_space *space, u8 *cmd,
+ 	if (cc < 0)
+ 		return cc;
+ 
+-	memcpy(&chip->work_space.context_tbl, &space->context_tbl,
+-	       sizeof(space->context_tbl));
+-	memcpy(&chip->work_space.session_tbl, &space->session_tbl,
+-	       sizeof(space->session_tbl));
+-	memcpy(chip->work_space.context_buf, space->context_buf,
+-	       space->buf_size);
+-	memcpy(chip->work_space.session_buf, space->session_buf,
+-	       space->buf_size);
++	if (chip->resident == space && tpm2_space_full(chip, cc))
++		tpm2_unload_resident(chip);
+ 
+-	rc = tpm2_load_space(chip);
+-	if (rc) {
+-		tpm2_flush_space(chip);
+-		return rc;
++	if (chip->resident != space) {
++		tpm2_unload_resident(chip);
++
++		memcpy(&chip->work_space.context_tbl, &space->context_tbl,
++		       sizeof(space->context_tbl));
++		memcpy(&chip->work_space.session_tbl, &space->session_tbl,
++		       sizeof(space->session_tbl));
++		memcpy(chip->work_space.context_buf, space->context_buf,
++		       space->buf_size);
++		memcpy(chip->work_space.session_buf, space->session_buf,
++		       space->buf_size);
++
++		rc = tpm2_load_space(chip);
++		if (rc) {
++			tpm2_flush_space(chip);
++			return rc;
++		}
++
++		chip->resident = space;
+ 	}
+ 
+ 	rc = tpm2_map_command(chip, cc, cmd);
+-	if (rc) {
+-		tpm2_flush_space(chip);
++	if (rc)
+ 		return rc;
+-	}
+ 
++	chip->space_busy = true;
+ 	chip->last_cc = cc;
+ 	return 0;
+ }
+@@ -325,6 +413,11 @@ static bool tpm2_add_session(struct tpm_chip *chip, u32 handle)
+ 	struct tpm_space *space = &chip->work_space;
+ 	int i;
+ 
++	/* A resident space may still name a session the TPM has reused. */
++	for (i = 0; i < ARRAY_SIZE(space->session_tbl); i++)
++		if (space->session_tbl[i] == handle)
++			return true;
++
+ 	for (i = 0; i < ARRAY_SIZE(space->session_tbl); i++)
+ 		if (space->session_tbl[i] == 0)
+ 			break;
+@@ -340,6 +433,12 @@ static u32 tpm2_map_to_vhandle(struct tpm_space *space, u32 phandle, bool alloc)
+ {
+ 	int i;
+ 
++	/* A resident space may still name an object the TPM has reused. */
++	if (alloc)
++		for (i = 0; i < ARRAY_SIZE(space->context_tbl); i++)
++			if (space->context_tbl[i] == phandle)
++				space->context_tbl[i] = 0;
++
+ 	for (i = 0; i < ARRAY_SIZE(space->context_tbl); i++) {
+ 		if (alloc) {
+ 			if (!space->context_tbl[i]) {
+@@ -526,38 +625,35 @@ int tpm2_commit_space(struct tpm_chip *chip, struct tpm_space *space,
+ 		return 0;
+ 
+ 	rc = tpm2_map_response_header(chip, chip->last_cc, buf, *bufsiz);
++	if (!rc)
++		rc = tpm2_map_response_body(chip, chip->last_cc, buf, *bufsiz);
++	chip->space_busy = false;
+ 	if (rc) {
+-		tpm2_flush_space(chip);
+-		goto out;
++		dev_err(&chip->dev, "%s: error %d\n", __func__, rc);
++		return rc;
+ 	}
+ 
+-	rc = tpm2_map_response_body(chip, chip->last_cc, buf, *bufsiz);
+-	if (rc) {
+-		tpm2_flush_space(chip);
+-		goto out;
+-	}
++	*bufsiz = be32_to_cpu(header->length);
++	return 0;
++}
+ 
+-	rc = tpm2_save_space(chip);
+-	if (rc) {
++/**
++ * tpm2_abort_space() - end a command that failed to reach the TPM
++ * @chip:	TPM chip, with its ops held
++ * @space:	the command's space, or NULL
++ *
++ * The space's objects and sessions are saved into it, or forgotten if the
++ * TPM cannot save them.
++ */
++void tpm2_abort_space(struct tpm_chip *chip, struct tpm_space *space)
++{
++	if (!space) {
+ 		tpm2_flush_space(chip);
+-		goto out;
++		return;
+ 	}
+ 
+-	*bufsiz = be32_to_cpu(header->length);
+-
+-	memcpy(&space->context_tbl, &chip->work_space.context_tbl,
+-	       sizeof(space->context_tbl));
+-	memcpy(&space->session_tbl, &chip->work_space.session_tbl,
+-	       sizeof(space->session_tbl));
+-	memcpy(space->context_buf, chip->work_space.context_buf,
+-	       space->buf_size);
+-	memcpy(space->session_buf, chip->work_space.session_buf,
+-	       space->buf_size);
+-
+-	return 0;
+-out:
+-	dev_err(&chip->dev, "%s: error %d\n", __func__, rc);
+-	return rc;
++	chip->space_busy = false;
++	tpm2_unload_resident(chip);
+ }
+ 
+ /*
+diff --git a/include/linux/tpm.h b/include/linux/tpm.h
+index 0db277a..24da8a2 100644
+--- a/include/linux/tpm.h
++++ b/include/linux/tpm.h
+@@ -153,6 +153,10 @@ struct tpm_chip {
+ #endif /* CONFIG_ACPI */
+ 
+ 	struct tpm_space work_space;
++	/* the space whose contexts are loaded, kept in work_space */
++	struct tpm_space *resident;
++	/* a command of the resident space is between prepare and commit */
++	bool space_busy;
+ 	u32 last_cc;
+ 	u32 nr_commands;
+ 	u32 *cc_attrs_tbl;

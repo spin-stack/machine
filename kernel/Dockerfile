@@ -751,6 +751,11 @@ RUN <<EOT
     grep -qF 'return __ftrace_hash_update_direct_ipmodify(ops, old_hash,' kernel/trace/ftrace.c ||
         lost 0034 "__ftrace_hash_update_ipmodify walks every record for a direct ops"
 
+    # 0035: a space's contexts stay loaded until another user of the TPM takes them out, which
+    # tpm_transmit does through tpm2_evict_space before any command of the kernel or /dev/tpm0.
+    dis tpm_transmit | grep -qF '<tpm2_evict_space>' ||
+        lost 0035 "the resource manager saves and flushes a space's contexts after every command"
+
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"
 EOT
