@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -113,9 +114,15 @@ func hashFile(f *os.File) ([sha256.Size]byte, error) {
 // given to the next image mounted. So the identity holds the mount, which the kernel never names
 // twice in a boot, and the boot; a kernel that names no mount so leaves nothing worth keeping.
 //
-// The rule holds where the change time does: not for a file written through a shared mapping
-// before its writeback, over NFS's attribute cache, on a FUSE filesystem that reports another, or on
-// msdos, whose clock ticks every two seconds.
+// A write moves the change time as it starts, not as it ends, so a digest is kept only of a file
+// nothing could write while it was hashed: one no process held open for writing, or mapped so, as
+// a read lease on it says, and that no write could open until the hash was done, which the lease
+// holds back. A caller that may not take one - the file is another user's - keeps a digest only of
+// a file on a mount that is read-only. Neither says anything of the image under a loop device,
+// which its owner can rewrite under the mount, so nothing on one is kept (onLoop).
+//
+// The rule holds where the change time does: not over NFS's attribute cache, on a FUSE filesystem
+// that reports another, or on msdos, whose clock ticks every two seconds.
 type FileDigest struct {
 	SHA256  [sha256.Size]byte
 	file    measuredFile
@@ -138,18 +145,39 @@ var thisBoot = sync.OnceValue(func() string {
 })
 
 // identify is the identity of the file at path, resolved from dir: with AT_EMPTY_PATH and no path,
-// of the file dir is.
+// of the file dir is. A filesystem that gives no inode or change time, or a kernel that names no
+// mount uniquely, leaves the mount unnamed, which nothing kept is of (settled).
 func identify(dir int, path string, flags int) (measuredFile, error) {
 	var st unix.Statx_t
-	if err := unix.Statx(dir, path, flags, unix.STATX_INO|unix.STATX_CTIME|unix.STATX_MNT_ID_UNIQUE, &st); err != nil {
+	const asked = unix.STATX_INO | unix.STATX_CTIME | unix.STATX_MNT_ID_UNIQUE
+	if err := unix.Statx(dir, path, flags, asked, &st); err != nil {
 		return measuredFile{}, err
 	}
 	f := measuredFile{boot: thisBoot(), dev: unix.Mkdev(st.Dev_major, st.Dev_minor), ino: st.Ino,
 		changed: st.Ctime.Sec*int64(time.Second) + int64(st.Ctime.Nsec)}
-	if st.Mask&unix.STATX_MNT_ID_UNIQUE != 0 {
+	if st.Mask&asked == asked {
 		f.mount = st.Mnt_id
 	}
 	return f, nil
+}
+
+// onLoop is whether the block device major:minor is, or stands on, a loop device, as the sysfs at
+// sys says.
+func onLoop(sys string, major, minor uint32) bool {
+	return standsOnLoop(filepath.Join(sys, "dev/block", fmt.Sprintf("%d:%d", major, minor)))
+}
+
+func standsOnLoop(dev string) bool {
+	if _, err := os.Stat(filepath.Join(dev, "loop")); err == nil {
+		return true
+	}
+	under, _ := os.ReadDir(filepath.Join(dev, "slaves")) // a device on none has no such directory
+	for _, u := range under {
+		if standsOnLoop(filepath.Join(dev, "slaves", u.Name())) {
+			return true
+		}
+	}
+	return false
 }
 
 // DigestFile is the digest of the file at path, hashed at now, which the caller reads before the
@@ -168,18 +196,37 @@ func DigestFile(path string, now time.Time) (FileDigest, error) {
 // its bytes are one file's. The identity is read before the bytes: a write during the hash moves it
 // past the one the digest is kept under.
 func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
-	id, err := identify(int(f.Fd()), "", unix.AT_EMPTY_PATH)
+	fd := f.Fd()
+	// Taken before the identity is read: a write already under way is refused it.
+	_, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_RDLCK)
+	leased := err == nil
+	if leased {
+		defer func() { _, _ = unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_UNLCK) }() // closing f ends it too
+	}
+	id, err := identify(int(fd), "", unix.AT_EMPTY_PATH)
 	if err != nil {
 		return FileDigest{}, fmt.Errorf("reading %s: %w", f.Name(), err)
+	}
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(int(fd), &fs); err != nil {
+		return FileDigest{}, fmt.Errorf("reading the filesystem of %s: %w", f.Name(), err)
 	}
 	sum, err := hashFile(f)
 	if err != nil {
 		return FileDigest{}, err
 	}
-	return FileDigest{SHA256: sum, file: id, settled: settled(id, now)}, nil
+	if leased {
+		// A lease the kernel took back, its break time past, held nothing back for the whole hash.
+		held, err := unix.FcntlInt(fd, unix.F_GETLEASE, 0)
+		leased = err == nil && held == unix.F_RDLCK
+	}
+	unwritten := leased || fs.Flags&unix.ST_RDONLY != 0
+	return FileDigest{SHA256: sum, file: id,
+		settled: unwritten && !onLoop("/sys", unix.Major(id.dev), unix.Minor(id.dev)) && settled(id, now)}, nil
 }
 
-// settled is whether a digest of the file id, hashed at now, is worth keeping.
+// settled is whether a digest of the file id, hashed at now, is worth keeping, as far as its
+// identity says.
 func settled(id measuredFile, now time.Time) bool {
 	return id.boot != "" && id.mount != 0 && now.Sub(time.Unix(0, id.changed)) > time.Second
 }

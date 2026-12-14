@@ -252,11 +252,66 @@ func TestAKeptDigestIsOfTheBootAndTheMountItWasReadIn(t *testing.T) {
 	for name, other := range map[string][]string{
 		"another boot":  append([]string{strings.Repeat("0", len(fields[0]))}, fields[1:]...),
 		"another mount": append([]string{fields[0], strconv.FormatUint(mount+1, 10)}, fields[2:]...),
-		"no mount":      append([]string{fields[0], "0"}, fields[2:]...),
 	} {
 		var kept FileDigest
 		if kept.UnmarshalText([]byte(strings.Join(other, " "))) == nil && kept.Of(path) {
 			t.Errorf("a digest kept in %s is the file's", name)
+		}
+	}
+	if err := new(FileDigest).UnmarshalText([]byte(strings.Join(append([]string{fields[0], "0"}, fields[2:]...), " "))); err == nil {
+		t.Error("a digest kept in no mount the kernel named is read as a kept digest")
+	}
+}
+
+// A digest is worth keeping only of a file in a boot and a mount the kernel names, past a second.
+func TestADigestIsSettledOnlyInANamedBootAndMount(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-time.Hour).UnixNano()
+	for name, tc := range map[string]struct {
+		id   measuredFile
+		want bool
+	}{
+		"named":       {measuredFile{boot: "b", mount: 1, changed: old}, true},
+		"no boot":     {measuredFile{mount: 1, changed: old}, false},
+		"no mount":    {measuredFile{boot: "b", changed: old}, false},
+		"neither":     {measuredFile{changed: old}, false},
+		"changed now": {measuredFile{boot: "b", mount: 1, changed: now.UnixNano()}, false},
+	} {
+		if got := settled(tc.id, now); got != tc.want {
+			t.Errorf("%s: settled is %t", name, got)
+		}
+	}
+}
+
+// A file another process holds open for writing may be written while it is hashed, its change time
+// moved before the write is done, so its digest is not kept.
+func TestADigestOfAFileOpenForWritingIsNeverKept(t *testing.T) {
+	path := measured(t, "kernel one")
+	if !digestOf(t, path, settledAt).Keep() {
+		t.Fatal("a digest of a file nothing writes is not kept")
+	}
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+	if digestOf(t, path, settledAt).Keep() {
+		t.Fatal("a digest of a file open for writing is kept")
+	}
+}
+
+// A file on a loop device, or on a device that stands on one, is on an image its owner can rewrite
+// under the mount; the sysfs says which.
+func TestAFileOnALoopDeviceIsOnAnImage(t *testing.T) {
+	sys := t.TempDir()
+	for _, dir := range []string{"dev/block/7:0/loop", "dev/block/253:0/slaves/loop0/loop", "dev/block/253:1/slaves/nvme0n1p2", "dev/block/259:2"} {
+		if err := os.MkdirAll(filepath.Join(sys, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dev, want := range map[[2]uint32]bool{{7, 0}: true, {253, 0}: true, {253, 1}: false, {259, 2}: false, {0, 40}: false} {
+		if got := onLoop(sys, dev[0], dev[1]); got != want {
+			t.Errorf("%d:%d stands on a loop: %t, want %t", dev[0], dev[1], got, want)
 		}
 	}
 }
