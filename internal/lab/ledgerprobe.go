@@ -78,41 +78,53 @@ done
 		ledgerShirudo: `exec 2>&1
 T=/sys/kernel/tracing
 mountpoint -q $T || mount -t tracefs tracefs $T
-I=$T/instances/shirudo
 S=/run/shirudo/runtime/usr/bin/shirudo; test -x $S || S=$(command -v shirudo)
 echo "shirudo $S"
-rmdir $I 2>/dev/null
-mkdir $I || exit 1
-echo 131072 > $I/buffer_size_kb
-echo mono > $I/trace_clock
-echo 'p:shopen do_sys_openat2 name=+0(%si):ustring' >> $T/kprobe_events || echo "no open kprobe"
-echo 'p:shtpm tpm_transmit' >> $T/kprobe_events || echo "no tpm kprobe"
-echo 'r:shtpmr tpm_transmit ret=$retval' >> $T/kprobe_events || echo "no tpm kretprobe"
-for e in raw_syscalls/sys_enter raw_syscalls/sys_exit kprobes/shopen kprobes/shtpm kprobes/shtpmr sched/sched_process_exec sched/sched_process_exit exceptions/page_fault_user; do
-	test -d $I/events/$e || { echo "no event $e"; continue; }
-	echo 'comm ~ "shirudo*"' > $I/events/$e/filter || echo "no filter $e"
-	echo 1 > $I/events/$e/enable || echo "no enable $e"
-done
-echo 'prev_comm ~ "shirudo*" || next_comm ~ "shirudo*"' > $I/events/sched/sched_switch/filter && echo 1 > $I/events/sched/sched_switch/enable
 cd /
 run() {
-	n=$1; shift; i=0
+	n=$1; tag=$2; shift 2; i=0
 	while [ $i -lt $n ]; do
-		echo "CMD $*" > $I/trace_marker
+		echo "CMD $tag$*" > $I/trace_marker
 		"$S" "$@" >/dev/null 2>&1
 		echo "RC $? $*" > $I/trace_marker
 		i=$((i+1))
 	done
 }
-run 10 version
-run 10 upatch list --json
-run 10 status --json
-run 10 init --check-only
-run 10 init
+all() {
+	run $1 "$2" version
+	run $1 "$2" upatch list --json
+	run $1 "$2" status --json
+	run $1 "$2" init --check-only
+	run $1 "$2" init
+}
+L=$T/instances/shirudo-light
+rmdir $L 2>/dev/null
+mkdir $L || exit 1
+echo mono > $L/trace_clock
+for e in sched/sched_process_exec sched/sched_process_exit; do
+	echo 'comm ~ "shirudo*"' > $L/events/$e/filter
+	echo 1 > $L/events/$e/enable
+done
+I=$L
+all 20 "light "
+echo 0 > $L/tracing_on
+I=$T/instances/shirudo
+rmdir $I 2>/dev/null
+mkdir $I || exit 1
+echo 131072 > $I/buffer_size_kb
+echo mono > $I/trace_clock
+echo 'p:shopen do_sys_openat2 name=+0(%si):ustring' >> $T/kprobe_events || echo "no open kprobe"
+for e in raw_syscalls/sys_enter raw_syscalls/sys_exit kprobes/shopen sched/sched_process_exec sched/sched_process_exit; do
+	test -d $I/events/$e || { echo "no event $e"; continue; }
+	echo 'comm ~ "shirudo*"' > $I/events/$e/filter || echo "no filter $e"
+	echo 1 > $I/events/$e/enable || echo "no enable $e"
+done
+all 10 ""
 echo 0 > $I/tracing_on
 echo "=== stats"
 cat $I/per_cpu/cpu*/stats
 echo "=== trace"
+cat $L/trace
 cat $I/trace
 `,
 		ledgerUnits: `for p in /proc/[0-9]*; do
