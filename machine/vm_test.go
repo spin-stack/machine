@@ -1501,36 +1501,63 @@ func TestACheckpointsVCPUIsOnlyAVCPU(t *testing.T) {
 	}
 }
 
-// A disk QEMU refuses to attach leaves nothing behind: its nodes go, and the set its image was
-// handed over in, so the image is not held open and the serial can be attached again.
-func TestAnAttachQEMURefusesIsUndone(t *testing.T) {
-	f := &fakeQEMU{}
-	f.answer = func(c call) string {
-		switch c.Command {
-		case "qom-list":
-			return ret(`[]`)
-		case "add-fd":
-			return ret(`{"fdset-id": 9, "fd": 20}`)
-		case "device_add":
-			return refused("no room")
-		case "query-named-block-nodes":
-			// The file node first: QEMU lists nodes in no order a release promises.
-			return ret(`[{"node-name": "d-ext-0-f", "file": "/dev/fdset/9"}, {"node-name": "d-ext-0", "file": "json:{}"}]`)
-		}
-		return ok
-	}
-	err := f.attach(t).AttachDisk(ctx(t), Disk{Serial: "ext", Readonly: true, Images: []Image{image(t, "raw")}})
-	if err == nil || !strings.Contains(err.Error(), "no room") {
-		t.Fatalf("AttachDisk = %v, want QEMU's refusal", err)
-	}
-	var dels []string
-	for _, d := range f.sent("blockdev-del") {
-		dels = append(dels, d["node-name"].(string))
-	}
-	if want := []string{"d-ext-0", "d-ext-0-f"}; !reflect.DeepEqual(dels, want) {
-		t.Errorf("deleted %v, want %v", dels, want)
-	}
-	if got := f.sent("remove-fd"); !reflect.DeepEqual(got, []map[string]any{{"fdset-id": 9.0}}) {
-		t.Errorf("removed %v, want set 9", got)
+// A disk QEMU refuses at any step, an image it will not open, a device it will not add or a place
+// it will not move, leaves nothing in QEMU: each node added for it goes, the last added first,
+// then each descriptor set. What stayed held its images open, which spin's storage reads as a
+// machine still having them (query-fdsets' opaques), and its node names, so the next attach of
+// that serial was refused.
+func TestADiskQEMURefusesLeavesNothingAdded(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// refuse is the command, and for blockdev-add the node, QEMU refuses.
+		refuse, node string
+		act          func(m *QEMU, d Disk) error
+	}{
+		{"an image it will not open", "blockdev-add", "d-ext-0", func(m *QEMU, d Disk) error { return m.AttachDisk(ctx(t), d) }},
+		{"a device it will not add", "device_add", "", func(m *QEMU, d Disk) error { return m.AttachDisk(ctx(t), d) }},
+		{"a place it will not move", "blockdev-reopen", "", func(m *QEMU, d Disk) error { return m.Boot(ctx(t), d) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			places := machineAnswers("prelaunch", "ext")
+			set := 0
+			f := &fakeQEMU{}
+			f.answer = func(c call) string {
+				switch {
+				case c.Command == tc.refuse && (tc.node == "" || c.Args["node-name"] == tc.node):
+					return refused("no")
+				case c.Command == "qom-list":
+					return ret(`[]`)
+				case c.Command == "add-fd" && c.Args["fdset-id"] == nil:
+					set++
+					return ret(fmt.Sprintf(`{"fdset-id": %d, "fd": 20}`, set))
+				}
+				return places(c)
+			}
+			m := f.attach(t)
+			d := Disk{Serial: "ext", Images: []Image{image(t, "qcow2"), image(t, "qcow2")}}
+			if err := tc.act(m, d); err == nil {
+				t.Fatal("QEMU refused the disk, and it was taken")
+			}
+			var added, deleted []string
+			for _, a := range f.sent("blockdev-add") {
+				if a["node-name"] != tc.node {
+					added = append(added, a["node-name"].(string))
+				}
+			}
+			for _, d := range f.sent("blockdev-del") {
+				deleted = append(deleted, d["node-name"].(string))
+			}
+			slices.Reverse(added)
+			if !reflect.DeepEqual(deleted, added) {
+				t.Errorf("deleted %v, want every node added, the last first: %v", deleted, added)
+			}
+			var removed []float64
+			for _, r := range f.sent("remove-fd") {
+				removed = append(removed, r["fdset-id"].(float64))
+			}
+			if !reflect.DeepEqual(removed, []float64{1, 2}) {
+				t.Errorf("removed descriptor sets %v, want 1 and 2", removed)
+			}
+		})
 	}
 }
