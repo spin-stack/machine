@@ -254,9 +254,9 @@ machine says them. spin keeps building the root and applying the cgroup.
 
 ```go
 files := spec.Files()           // QEMU, kernel, initrd, firmware/{BIOS, linuxboot_dma.bin, kvmvapic.bin}
-o, err := spec.Overhead()       // Overhead{Memory, Tasks}: beyond the guest's RAM at its ceiling
+b, err := spec.Bound()          // the guest's RAM at its ceiling, QEMU's and swtpm's beyond it
 n, err := disk.Overhead()       // each disk's qcow2 caches, beyond spec's
-// memory.max = ceiling + o.Memory + Σ n, pids.max = o.Tasks
+memory, tasks := b.Max(n...)    // memory.max in whole pages, pids.max
 ```
 
 - **The root is `Files` and `/dev/null`.** Start hands QEMU every other file as a descriptor. QEMU
@@ -264,27 +264,32 @@ n, err := disk.Overhead()       // each disk's qcow2 caches, beyond spec's
   `/proc`, `/sys` and `/dev/urandom` only when they are there. A TCG boot opens the same files.
   `efi-virtio.rom` is left out, since every NIC has `romfile=`. SeaBIOS is left out unless `BIOS`
   names it.
-- **`Overhead.Memory` is what the host cannot reclaim.** That is QEMU's anonymous memory beyond
-  the guest's RAM, plus the kernel's memory charged to its cgroup, reclaimable slab excluded. The
-  terms are QEMU's own memory (64 MiB), the kernel and the initrd (QEMU keeps a copy of each),
+- **One cgroup holds the machine's processes.** spin places QEMU and, for a TPM, swtpm in the
+  cgroup it bounds by `Max` (swtpm through `StartOptions.TPMCmd`), so a swtpm the guest took over
+  holds no more of the host than the machine was given.
+- **The bound's memory beyond the guest is what the host cannot reclaim.** That is QEMU's
+  anonymous memory beyond the guest's RAM, plus the kernel's memory charged to its cgroup,
+  reclaimable slab excluded, and swtpm's 16 MiB. The terms are QEMU's own memory (64 MiB), the kernel and the initrd (QEMU keeps a copy of each),
   1 MiB a vCPU, 64 KiB a thread, and the page tables of the ceiling (1/256 of it at 4 KiB pages,
   the host's and KVM's together). The images' pages in the host's cache are reclaimable and are
   not in it. A qcow2 image adds its L2 cache, the whole L2 table up to 32 MiB, plus four clusters
   of refcounts (`Disk.Overhead`, QEMU's defaults in `read_cache_sizes`). That is 8 MiB for a
   64 GiB image of 64 KiB clusters, and it counts every image of a chain.
-- **`Overhead.Tasks` is the most the threads can be.** That is one thread a vCPU slot, QEMU's
+- **The bound's tasks are the most the threads can be.** That is one thread a vCPU slot, QEMU's
   four (main loop, `call_rcu`, `mon_iothread`, KVM's `kvm-nx-lpage-recovery`), a vhost worker for
   the vsock and for each NIC, and a checkpoint's eight channels and their driver. On top of those
   come QEMU's thread pool, at most 64 (a thread it cannot start aborts QEMU), and io_uring's
   workers, at most the ring's 128 entries. The lane saw one pool worker and three io_uring ones.
+  swtpm adds its one thread.
 - **Measured** (task boot:overhead, laptop KVM, v20261121.01, 2026-11-21). Spin's shape with a
   NIC and a vsock, started as nobody in a root of `Files` alone, held 31 MiB beyond the guest and
   9 tasks, booted and sized to 2048 MiB. At its ceiling it held 73 MiB and 27 tasks, with 16
   vCPUs, 8192 MiB filled and four disks attached beside its two (one of them 64 GiB), while the
   guest read, wrote and trimmed every disk. Of the 73 MiB, 27 were page tables, 16 the bzImage
-  and 8 the 64 GiB disk's L2 cache. A checkpoint there held up to 79 MiB and 34 tasks. `Overhead`
-  for that machine with its disks is 153 MiB and 223 tasks. spin reserved 768 MiB and 272 tasks
-  (spin's `internal/runner/qemu/bounds.go`).
+  and 8 the 64 GiB disk's L2 cache. A checkpoint there held up to 79 MiB and 34 tasks. The bound
+  for that machine with its disks is 153 MiB and 223 tasks beyond its guest's RAM. swtpm 0.10.2
+  held 3.5 MiB at most in one thread while it made 30 primary keys and answered 600 GetRandom
+  (laptop, v20261214.03, 2026-12-15).
 - **What the lane counts.** QEMU's own memory is the anonymous memory of its mappings outside the
   guest's RAM blocks, from its `smaps`. The cgroup's `anon` is not used for it. A huge page of the
   guest's that QEMU has given back in part stays charged until the kernel splits it, which it does

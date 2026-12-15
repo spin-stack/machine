@@ -29,7 +29,7 @@ const (
 	// MemoryMax is memory.max: QEMU's memory reclaimed at the limit.
 	MemoryMax
 	// MemoryOOMKill is memory.max with nothing left to reclaim: the OOM killer killed in QEMU's
-	// cgroup, where QEMU is the one process.
+	// cgroup, where QEMU is the largest process, beside a TPM's swtpm.
 	MemoryOOMKill
 	// IOReadBytes, IOWriteBytes, IOReads and IOWrites are io.max's rbps, wbps, riops and wiops.
 	IOReadBytes

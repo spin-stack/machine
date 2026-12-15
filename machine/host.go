@@ -40,31 +40,31 @@ func (s Spec) Files() []string {
 // machine (apic_common_realize).
 const vapicROM = "kvmvapic.bin"
 
-// Overhead is what a machine's QEMU uses beyond its guest's RAM, at most.
-type Overhead struct {
-	// Memory is the bytes QEMU's cgroup holds beyond the guest's RAM at its ceiling
-	// (Memory.CeilingMB, or BaseMB without one), counting nothing the host can reclaim: QEMU's
-	// own anonymous memory, and the kernel's memory charged to it, its page tables and KVM's
-	// among them. The files QEMU reads, its images' pages in the host's cache, are not in it.
-	Memory int64
-	// Tasks is the threads QEMU's cgroup holds at most: QEMU's, and the kernel's workers that
-	// run in its process (vhost, io_uring, KVM's huge page recovery).
-	Tasks int
+// Bound is what a cgroup that holds one machine is bounded by: its guest's RAM at the ceiling
+// (Memory.CeilingMB, or BaseMB without one), and what the machine's processes hold beyond that:
+// QEMU's and, for a TPM, swtpm's, which its caller places in QEMU's cgroup (StartOptions.TPMCmd).
+// Spec.Bound makes it once a Spec, and Max says the cgroup's memory.max and pids.max with the
+// disks the machine has at the time.
+type Bound struct {
+	memory int64
+	tasks  int
 }
 
-// Overhead is what a machine of s uses beyond its guest's RAM, for a cgroup to bound it by:
-// memory.max at the guest's ceiling plus Overhead.Memory and each disk's Disk.Overhead, pids.max
-// at Overhead.Tasks. It reads the sizes of the kernel and the initrd, which QEMU keeps a copy of
-// in its own memory.
+// Bound is the Bound of a machine of s. Beyond the guest's RAM it counts nothing the host can
+// reclaim: QEMU's own anonymous memory, the kernel's memory charged to it, its page tables and
+// KVM's among them, and swtpm's. The files QEMU reads, its images' pages in the host's cache, are
+// not in it. Its tasks are QEMU's threads, the kernel's workers that run in its process (vhost,
+// io_uring, KVM's huge page recovery), and swtpm's. It reads the sizes of the kernel and the
+// initrd, which QEMU keeps a copy of in its own memory.
 //
 // Measured with task boot:overhead (laptop, KVM, v20261121.01, 2026-11-21), spin's shape with a
 // NIC and a vsock held 31 MiB beyond its guest's RAM, and 9 tasks, booted and sized to 2048 MiB.
 // At its ceiling it held 73 MiB and 27 tasks while the guest read, wrote and trimmed every disk,
 // with 16 vCPUs, 8192 MiB filled, and four disks attached beside its two, one of them 64 GiB. While
 // it was checkpointed there it held 79 MiB and 34 tasks. Of the 73 MiB, 27 were page tables (the
-// host's and KVM's), 16 the bzImage, and 8 the 64 GiB disk's L2 cache. Overhead for that machine,
-// its disks included, is 153 MiB and 223 tasks.
-func (s Spec) Overhead() (Overhead, error) {
+// host's and KVM's), 16 the bzImage, and 8 the 64 GiB disk's L2 cache. Its Bound, its disks
+// included, is 153 MiB and 223 tasks beyond its guest's RAM.
+func (s Spec) Bound() (Bound, error) {
 	files := []string{s.Kernel}
 	if s.Initrd != "" {
 		files = append(files, s.Initrd)
@@ -73,7 +73,7 @@ func (s Spec) Overhead() (Overhead, error) {
 	for _, f := range files {
 		st, err := os.Stat(f)
 		if err != nil {
-			return Overhead{}, fmt.Errorf("sizing what QEMU keeps of %s: %w", f, err)
+			return Bound{}, fmt.Errorf("sizing what QEMU keeps of %s: %w", f, err)
 		}
 		loaded += st.Size()
 	}
@@ -83,13 +83,30 @@ func (s Spec) Overhead() (Overhead, error) {
 		tasks++
 	}
 	ceiling := int64(max(s.Memory.BaseMB, s.Memory.CeilingMB)) << 20
-	return Overhead{
-		Memory: qemuMemory + loaded + int64(cpus)*cpuMemory + int64(tasks)*taskMemory + ceiling/pageTableShare,
-		Tasks:  tasks,
-	}, nil
+	b := Bound{
+		memory: ceiling + qemuMemory + loaded + int64(cpus)*cpuMemory + int64(tasks)*taskMemory + ceiling/pageTableShare,
+		tasks:  tasks,
+	}
+	if s.TPM.on() {
+		b.memory += swtpmMemory
+		b.tasks += swtpmTasks
+	}
+	return b, nil
 }
 
-// Overhead is the memory QEMU holds for d's images beyond what Spec.Overhead counts: each qcow2
+// Max is memory.max and pids.max for the machine with disks, each a Disk.Overhead of a disk it
+// has. memory is in whole pages: the kernel rounds memory.max down to one, which would bound the
+// machine below what it holds.
+func (b Bound) Max(disks ...int64) (memory int64, tasks int) {
+	memory = b.memory
+	for _, d := range disks {
+		memory += d
+	}
+	page := int64(os.Getpagesize())
+	return (memory + page - 1) / page * page, b.tasks
+}
+
+// Overhead is the memory QEMU holds for d's images beyond what Spec.Bound counts: each qcow2
 // image's L2 and refcount caches at QEMU's defaults (read_cache_sizes in block/qcow2.c), which
 // grow with the image. The L2 cache holds the image's whole L2 table, up to 32 MiB: one 8-byte
 // entry (16 with extended L2) per cluster, 8 MiB for 64 GiB of 64 KiB clusters. The refcount
@@ -135,7 +152,7 @@ const (
 	l2CacheMax = 32 << 20
 )
 
-// What Spec.Overhead counts. The threads are those of a QEMU of this machine by name, and the
+// What Spec.Bound counts. The threads are those of a QEMU of this machine by name, and the
 // most that QEMU and the kernel let each kind grow to; the memory is what the lane measured, with
 // room.
 const (
@@ -167,4 +184,10 @@ const (
 	// a page in the host's, as many in KVM's. 8 GiB filled took 16 MiB and 11-16, with transparent
 	// huge pages on madvise; huge pages take fewer.
 	pageTableShare = 256
+
+	// swtpmMemory and swtpmTasks are a TPM's swtpm's: one thread, which held 3.5 MiB at most,
+	// 1.2 of it its own, while it made 30 primary keys of RSA-2048 and RSA-3072 and answered
+	// 600 GetRandom (swtpm 0.10.2 of v20261214.03, laptop, 2026-12-15).
+	swtpmMemory = 16 << 20
+	swtpmTasks  = 1
 )

@@ -32,10 +32,11 @@ func TestFilesAreWhatQEMUOpensByName(t *testing.T) {
 	}
 }
 
-// Spin's shape at its ceiling, with a kernel of 16 MiB and no initrd, is bounded at 142 MiB and
-// 223 tasks: the number spin's cgroup is sized by, held to what task boot:overhead measured. Each
-// part of the Spec that QEMU pays for moves it by what it costs.
-func TestASpecsOverheadIsWhatItsQEMUUsesAtMost(t *testing.T) {
+// Spin's shape at its ceiling, with a kernel of 16 MiB and no initrd, is bounded at its guest's
+// 8192 MiB and 142 MiB and 223 tasks beyond: the bound spin's cgroup is set to, held to what task
+// boot:overhead measured. Each part of the Spec that the machine pays for moves it by what it
+// costs, and each disk by its Disk.Overhead, in whole pages.
+func TestASpecsBoundIsWhatItsMachineUsesAtMost(t *testing.T) {
 	dir := t.TempDir()
 	file := func(name string, size int64) string {
 		path := filepath.Join(dir, name)
@@ -51,38 +52,48 @@ func TestASpecsOverheadIsWhatItsQEMUUsesAtMost(t *testing.T) {
 		VsockCID: 3,
 		NICs:     []NIC{{TapFD: 3}},
 	}
-	base, err := spin.Overhead()
+	bound, err := spin.Bound()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Overhead{Memory: 128<<20 + 223*64<<10, Tasks: 223}); base != want {
-		t.Errorf("spin's shape: Overhead() = %+v, want %+v", base, want)
+	memory, tasks := bound.Max()
+	if want := int64(8192<<20 + 128<<20 + 223*64<<10); memory != want || tasks != 223 {
+		t.Errorf("spin's shape: Max() = %d, %d; want %d, 223", memory, tasks, want)
 	}
+	page := int64(os.Getpagesize())
 	for _, tc := range []struct {
 		name   string
 		edit   func(*Spec)
+		disks  []int64
 		memory int64
 		tasks  int
 	}{
-		{"an initrd of 8 MiB", func(s *Spec) { s.Initrd = file("initrd", 8<<20) }, 8 << 20, 0},
-		{"8 vCPUs more", func(s *Spec) { s.MaxCPUs = 24 }, 8 * (1<<20 + 64<<10), 8},
-		{"no ceiling above 1 vCPU", func(s *Spec) { s.MaxCPUs = 0 }, -15 * (1<<20 + 64<<10), -15},
-		{"8 GiB more memory", func(s *Spec) { s.Memory.CeilingMB = 16384 }, 32 << 20, 0},
-		{"no ceiling above 2048 MiB", func(s *Spec) { s.Memory.CeilingMB = 0 }, -(8192 - 2048) << 20 / 256, 0},
-		{"a second NIC", func(s *Spec) { s.NICs = append(s.NICs, NIC{TapFD: 4}) }, 64 << 10, 1},
-		{"no vsock", func(s *Spec) { s.VsockCID = 0 }, -64 << 10, -1},
+		{"an initrd of 8 MiB", func(s *Spec) { s.Initrd = file("initrd", 8<<20) }, nil, 8 << 20, 0},
+		{"8 vCPUs more", func(s *Spec) { s.MaxCPUs = 24 }, nil, 8 * (1<<20 + 64<<10), 8},
+		{"no ceiling above 1 vCPU", func(s *Spec) { s.MaxCPUs = 0 }, nil, -15 * (1<<20 + 64<<10), -15},
+		{"8 GiB more memory", func(s *Spec) { s.Memory.CeilingMB = 16384 }, nil, 8<<30 + 32<<20, 0},
+		{"no ceiling above 2048 MiB", func(s *Spec) { s.Memory.CeilingMB = 0 }, nil, -(8192-2048)<<20 - (8192-2048)<<20/256, 0},
+		{"a second NIC", func(s *Spec) { s.NICs = append(s.NICs, NIC{TapFD: 4}) }, nil, 64 << 10, 1},
+		{"no vsock", func(s *Spec) { s.VsockCID = 0 }, nil, -64 << 10, -1},
+		{"a TPM", func(s *Spec) { s.TPM.State = dir }, nil, 16 << 20, 1},
+		{"two disks", func(*Spec) {}, []int64{8 << 20, 1 << 20}, 9 << 20, 0},
+		{"a disk of part of a page", func(*Spec) {}, []int64{1}, page, 0},
+		{"two disks of a page less one between them", func(*Spec) {}, []int64{page/2 - 1, page / 2}, page, 0},
 	} {
 		s := spin
 		tc.edit(&s)
-		got, err := s.Overhead()
-		if err != nil || got.Memory-base.Memory != tc.memory || got.Tasks-base.Tasks != tc.tasks {
-			t.Errorf("%s: Overhead() moved by %d bytes and %d tasks (%v), want %d and %d",
-				tc.name, got.Memory-base.Memory, got.Tasks-base.Tasks, err, tc.memory, tc.tasks)
+		b, err := s.Bound()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		m, n := b.Max(tc.disks...)
+		if m-memory != tc.memory || n-tasks != tc.tasks {
+			t.Errorf("%s: Max() moved by %d bytes and %d tasks, want %d and %d", tc.name, m-memory, n-tasks, tc.memory, tc.tasks)
 		}
 	}
 	for _, s := range []Spec{{Kernel: filepath.Join(dir, "none")}, {Kernel: spin.Kernel, Initrd: filepath.Join(dir, "none")}} {
-		if _, err := s.Overhead(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "none")) {
-			t.Errorf("Overhead() of a Spec whose file is missing returned %v, want an error naming it", err)
+		if _, err := s.Bound(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "none")) {
+			t.Errorf("Bound() of a Spec whose file is missing returned %v, want an error naming it", err)
 		}
 	}
 }

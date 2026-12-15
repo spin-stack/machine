@@ -65,7 +65,8 @@ type StartOptions struct {
 	Cmd func(*exec.Cmd)
 
 	// TPMCmd shapes swtpm as Cmd shapes QEMU, for a Spec with a TPM: its credentials, root and
-	// cgroup. It leaves Stderr and ExtraFiles as Start set them.
+	// cgroup, which is QEMU's for a machine bounded by its Spec's Bound. It leaves Stderr and
+	// ExtraFiles as Start set them.
 	TPMCmd func(*exec.Cmd)
 }
 

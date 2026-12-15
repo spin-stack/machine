@@ -23,15 +23,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestAMachineRunsInARootOfItsFilesWithinItsOverhead is the lane of Spec.Files and Spec.Overhead:
+// TestAMachineRunsInARootOfItsFilesWithinItsOverhead is the lane of Spec.Files and Spec.Bound:
 // spin's shape (1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug targets, a root and a home, a vsock and
 // a NIC on a TAP), started as nobody in a root that holds Spec.Files and /dev/null alone, in a
 // cgroup of its own. It is taken to its ceiling: every vCPU and all its memory plugged and four
 // disks attached, one of them 64 GiB. It
 // is checkpointed and continued while the guest fills its memory, reads, writes and trims every
 // disk at once (testdata/overhead-check.sh), and checkpointed again at the end. QEMU may hold no
-// more than Spec.Overhead and each Disk.Overhead beyond the guest's RAM, at any reading, nor its
-// cgroup more than Overhead.Tasks threads. Root, for the
+// more than Spec.Bound's memory.max with each Disk.Overhead beyond the guest's ceiling, at any
+// reading, nor its cgroup more than its pids.max threads. Root, for the
 // root, the TAP and the cgroup, KVM, /dev/vhost-vsock and /dev/vhost-net: task boot:overhead.
 func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 	if os.Getenv("SPIN_OVERHEAD_TEST") != "1" {
@@ -73,7 +73,7 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 	c := DefaultCmdline()
 	c.Root, c.Init = "/dev/vda", "/sbin/init"
 	spec.Cmdline = c
-	want, err := spec.Overhead()
+	bound, err := spec.Bound()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,13 +125,16 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 		d.Serial = fmt.Sprintf("ext%d", i)
 		disks = append(disks, d)
 	}
+	var overheads []int64
 	for _, d := range disks {
 		n, err := d.Overhead()
 		if err != nil {
 			t.Fatal(err)
 		}
-		want.Memory += n
+		overheads = append(overheads, n)
 	}
+	memoryMax, tasksMax := bound.Max(overheads...)
+	beyond := memoryMax - int64(spec.Memory.CeilingMB)<<20
 	guest := []int64{int64(spec.Memory.BaseMB) << 20, int64(spec.Memory.CeilingMB-spec.Memory.BaseMB) << 20}
 	s := &overheadSampler{cgroup: cgroup, pid: p.Pid(), sizes: guest}
 	stop := s.run()
@@ -144,7 +147,7 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 		t.Logf("worst: %s; the guest's RAM at most %d MiB; pids.peak %d, memory.peak %d MiB",
 			got.worst, got.guest>>20, got.tasks, got.memoryPeak>>20)
 		t.Logf("most tasks: %s", got.most)
-		t.Logf("Overhead: %d MiB, %d tasks", want.Memory>>20, want.Tasks)
+		t.Logf("Bound beyond the guest's ceiling: %d MiB, %d tasks", beyond>>20, tasksMax)
 		if t.Failed() {
 			// A reading of a QEMU on its way out is not one of the machine.
 			return
@@ -152,11 +155,11 @@ func TestAMachineRunsInARootOfItsFilesWithinItsOverhead(t *testing.T) {
 		if got.guest < 7<<30 {
 			t.Errorf("the guest's RAM was at most %d MiB of QEMU's, not near its ceiling: the check did not fill it", got.guest>>20)
 		}
-		if over := got.worst.over(); over > want.Memory {
-			t.Errorf("QEMU held %d MiB beyond its guest's RAM, over Overhead's %d MiB", over>>20, want.Memory>>20)
+		if over := got.worst.over(); over > beyond {
+			t.Errorf("QEMU held %d MiB beyond its guest's RAM, over its Bound's %d MiB", over>>20, beyond>>20)
 		}
-		if got.tasks > want.Tasks {
-			t.Errorf("QEMU's cgroup held %d tasks, over Overhead's %d", got.tasks, want.Tasks)
+		if got.tasks > tasksMax {
+			t.Errorf("QEMU's cgroup held %d tasks, over its Bound's %d", got.tasks, tasksMax)
 		}
 	}()
 	phase := ""
