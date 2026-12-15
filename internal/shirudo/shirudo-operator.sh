@@ -260,6 +260,8 @@ done
 if [ -e "$release/seccomp-executor" ]; then
 	install -m 0755 "$release/seccomp-executor" /usr/lib/systemd/systemd-executor
 	mkdir -p /run/systemd/seccomp-record
+	# PID 1 holds the executor it opened at its start, and execs that one.
+	systemctl daemon-reexec
 	systemctl restart systemd-journald.service systemd-udevd.service systemd-logind.service
 	ls -l /run/systemd/seccomp-record
 	mkdir -p "$work/initrd-include/usr/lib/systemd/seccomp-cache" "$work/seccomp-cache/cache"
