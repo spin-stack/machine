@@ -115,6 +115,7 @@ jobs:
           path: |
             _output/lab/measured/*/ladder.json
             _output/lab/measured/*/bootchart.json
+            _output/lab/measured/*/kernel-bootchart.json
             _output/lab/measured/*/*.svg
             _output/lab/measured/*/*.chain.txt
             _output/lab/measured/*/*.order.dot

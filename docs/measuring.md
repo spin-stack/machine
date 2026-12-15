@@ -103,7 +103,8 @@ measured after (docs/log/2026-11-23-a-probe-saves-once-the-guests-boot-has.md).
 
 A boot chart shows where a boot's time went: which processes ran, when, and what they waited
 for. It finds where to look, and a number then decides (rule 4). Each release has one in
-docs/releases (`RELEASE-bootchart.svg`, with its dependency view as `RELEASE-chain.txt`,
+docs/releases (`RELEASE-bootchart.svg`, with the kernel's initcalls in another boot as
+`RELEASE-kernel-bootchart.svg` and its dependency view as `RELEASE-chain.txt`,
 `RELEASE-order.dot` and `RELEASE-order.svg`, linked from docs/releases.md), and any tree gets one
 from the lab:
 
@@ -225,11 +226,12 @@ before it.
   `initcalls` and `boot:firmware-stages` see them. A tree booted with
   `--append 'initcall_debug printk.time=1 log_buf_len=4M loglevel=0'` draws the kernel's
   initcalls above the processes, which the sampler reads from the ring buffer at the chart's
-  end: 717 of them on v20261214.03 (lab 49445238944). It is never the default. The logging
-  costs the first login +21.2 ms [+16.3, +30.5] and QEMU's RSS +18.5 MiB, and `--profile`'s
-  full command line, which also traces the initcall events, +40.9 [+31.4, +47.5] (lab
-  49445726766, bench, spin's shape, 20 a side). That is twice the sampler's own cost, and it
-  falls inside the initcalls the chart draws, so read their lengths against `initcalls`.
+  end: 717 of them on v20261214.03 (lab 49445238944). Each release draws one such boot beside
+  its chart, `RELEASE-kernel-bootchart.svg`, and the chart releases are compared by never has
+  it. The logging costs the first login +21.2 ms [+16.3, +30.5] and QEMU's RSS +18.5 MiB, and
+  `--profile`'s full command line, which also traces the initcall events, +40.9 [+31.4, +47.5]
+  (lab 49445726766, bench, spin's shape, 20 a side). That is twice the sampler's own cost, and
+  it falls inside the initcalls the chart draws, so read their lengths against `initcalls`.
 - It does not see every process. One that starts and exits between two samples, 5 ms apart, is
   never seen. The unit plot has each unit.
 

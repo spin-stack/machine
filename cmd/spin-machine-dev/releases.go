@@ -66,7 +66,8 @@ func recordsDir(dir string) (string, error) {
 // own from it: each record is the release a run was made for (releases measure).
 //
 // The charts releases measure drew of that release, their dependency view and its ledger, in
-// measured beside the ladder, are kept beside the record as RELEASE-bootchart.svg, RELEASE-plot.svg,
+// measured beside the ladder, are kept beside the record as RELEASE-bootchart.svg,
+// RELEASE-kernel-bootchart.svg, RELEASE-plot.svg,
 // RELEASE-chain.txt, RELEASE-order.dot, RELEASE-order.svg and RELEASE-ledger.txt, and the record
 // names them.
 func recordNewest(dir string, l *lab.Ladder, measured, run string) (lab.Record, error) {
@@ -84,12 +85,14 @@ func recordNewest(dir string, l *lab.Ladder, measured, run string) (lab.Record, 
 		return lab.Record{}, fmt.Errorf("making %s: %w", dir, err)
 	}
 	chart, plot := lab.ChartFiles(r.Release+lab.ChartSuffix, 1)
+	kernel, _ := lab.ChartFiles(r.Release+lab.KernelChartSuffix, 1)
 	chain, order, graph := lab.DependencyFiles(r.Release+lab.ChartSuffix, 1)
 	ledger, _, _, _ := lab.LedgerFiles(r.Release+lab.LedgerSuffix, 1)
 	for _, c := range []struct {
 		from, to string
 		field    *string
-	}{{chart, r.Release + "-bootchart.svg", &r.Bootchart}, {plot, r.Release + "-plot.svg", &r.Plot},
+	}{{chart, r.Release + "-bootchart.svg", &r.Bootchart}, {kernel, r.Release + "-kernel-bootchart.svg", &r.Kernel},
+		{plot, r.Release + "-plot.svg", &r.Plot},
 		{chain, r.Release + "-chain.txt", &r.Chain}, {order, r.Release + "-order.dot", &r.Order},
 		{graph, r.Release + "-order.svg", &r.Graph}, {ledger, r.Release + "-ledger.txt", &r.Ledger}} {
 		from := filepath.Join(measured, c.from)
@@ -263,18 +266,21 @@ func copyFile(from, to string) error {
 	return nil
 }
 
-// drawRelease draws one boot of tag with the bootchart probe and accounts for another with the
-// ledger probe, on the kernel built beside the release that can be traced (kernel/README.md), and
-// keeps what each kept and its result, bootchart.json and ledger.json, in measured. Both are
-// diagnostics: one that could not be taken - a release published before its traceable kernel was,
-// a release whose spin-machine cannot run the probe, a boot whose sampler or trace wrote nothing -
-// is said, and fails nothing. Two boots, not one with both: the sampler would be in the ledger's
-// trace, and its cost in the chart's.
+// drawRelease draws one boot of tag with the bootchart probe, draws another with the kernel's
+// initcalls (lab.KernelAppend), and accounts for a third with the ledger probe, on the kernel built
+// beside the release that can be traced (kernel/README.md), and keeps what each kept and its
+// result, bootchart.json, kernel-bootchart.json and ledger.json, in measured. All are diagnostics:
+// one that could not be taken - a release published before its traceable kernel was, a release
+// whose spin-machine cannot run the probe, a boot whose sampler or trace wrote nothing - is said,
+// and fails nothing. Three boots, not one with all: the sampler would be in the ledger's trace and
+// its cost in the chart's, and the initcalls' logging would be in every bar of the chart releases
+// are compared by.
 //
 // mutate-lane: TestReleasesMeasureLaddersEachWithTheOneBefore
 func drawRelease(c *cobra.Command, root, tag, measured, scratch string) error {
 	for _, d := range []struct{ probe, suffix, flags string }{
 		{"bootchart", lab.ChartSuffix, "--edit bootchart"},
+		{"bootchart", lab.KernelChartSuffix, "--edit bootchart --append '" + lab.KernelAppend + "'"},
 		{"ledger", lab.LedgerSuffix, "--kernel traceable:" + tag + " --edit ledger --append '" + lab.LedgerAppend + "'"},
 	} {
 		ts, err := trees(root, nil, []string{tag + d.suffix + "=--from release:" + tag + " --spin-machine release " + d.flags}, c.ErrOrStderr())
@@ -287,7 +293,7 @@ func drawRelease(c *cobra.Command, root, tag, measured, scratch string) error {
 			say(c, "%s's boot was not taken by %s: %v", tag, d.probe, err)
 			continue
 		}
-		if err := r.Write(filepath.Join(measured, d.probe+".json")); err != nil {
+		if err := r.Write(filepath.Join(measured, strings.TrimPrefix(d.suffix, "-")+".json")); err != nil {
 			return err
 		}
 	}
@@ -430,7 +436,7 @@ at https://spin-stack.github.io/spin-machine/ from every merge that changes a re
 				if err := lab.WriteRecord(filepath.Join(kept, r.Release+".json"), r); err != nil {
 					return couldNot(err)
 				}
-				for _, chart := range []string{r.Bootchart, r.Plot, r.Chain, r.Order, r.Graph, r.Ledger} {
+				for _, chart := range []string{r.Bootchart, r.Kernel, r.Plot, r.Chain, r.Order, r.Graph, r.Ledger} {
 					if chart == "" {
 						continue
 					}
