@@ -28,7 +28,7 @@ func erofsInitrd(initrd, scratch string) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	unpack := fmt.Sprintf("zstd -dc %q | (cd %q && cpio -idm --quiet --no-absolute-filenames 2>/dev/null || true)", initrd, dir)
+	unpack := fmt.Sprintf("zstd -dc %q | (cd %q && cpio -idm --quiet 2>/dev/null || true)", initrd, dir)
 	if err := run("sh", "-c", unpack); err != nil {
 		return err
 	}
