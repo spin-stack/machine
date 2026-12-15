@@ -174,7 +174,8 @@ func (m *QEMU) takeUserfaultfd(ctx context.Context) error {
 // and hands back to Resume.
 type Saved struct {
 	// Format names how the state file is written. A VM resumes only formats it reads, and
-	// says so before reading the file.
+	// says so before reading the file. Checkpoint sets it only on a state that is whole, its
+	// migration completed, and returns such a Saved with the error of whatever failed after.
 	Format string `json:"format"`
 	// From is the machine the checkpoint was taken on, as it said at the checkpoint (VM.Target):
 	// what CanResume holds the machine it resumes into to.
@@ -413,6 +414,15 @@ func loadEnded(st MigrationStatus) error {
 //
 // Checkpoint returns with the machine Postmigrate, for Hold or Continue (finished).
 //
+// Checkpoint returns the Saved of a migration that completed even with an error, when what follows
+// it fails (Saved.Format): the release of the state's descriptor set, after which a QEMU that did
+// not answer (ErrNoAnswer) is asked nothing more, the cost, or the wait to leave finish-migrate.
+// The one completed state it does not return is one whose record QEMU never gave, which no
+// machine can be shown to resume.
+// Its caller keeps such a state, and stops a machine that did not answer; after any other error
+// it continues or holds the machine, which QEMU refuses until it leaves finish-migrate
+// (spin-stack/spin#3350).
+//
 // Checkpoint does not sync the state to its disk, and QEMU does not either: what the page cache
 // still holds when it returns is the caller's to fdatasync, after Continue. A sync inside seal
 // keeps the guest stopped while the disk writes, 275 ms p50 at 1.6 GiB, and syncing every 100 ms
@@ -468,6 +478,7 @@ func (m *QEMU) Checkpoint(ctx context.Context, to *os.File, save SaveOptions, se
 	at := m.expectMigration(preSwitchover, completed)
 	defer at.Stop()
 	var completedAt time.Time
+	var wrote bool
 	writing := func() error {
 		tell(save.Phases, SaveStarted{At: time.Now()})
 		stop := m.progress(ctx, save.Phases)
@@ -479,6 +490,7 @@ func (m *QEMU) Checkpoint(ctx context.Context, to *os.File, save SaveOptions, se
 		_, _ = m.Target(ctx)
 		var err error
 		completedAt, err = m.switchover(ctx, at, seal, stop, save.Phases)
+		wrote = err == nil
 		return err
 	}
 	// A migration left at pre-switchover holds the guest paused with nobody to continue it; a
@@ -487,28 +499,45 @@ func (m *QEMU) Checkpoint(ctx context.Context, to *os.File, save SaveOptions, se
 		_, err := qmp.Do(ctx, m.c, migrateCancel, qmp.None{})
 		return err
 	}
-	if err := m.migrate(ctx, migrateOut, to, os.O_WRONLY, writing, cancelling); err != nil {
-		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", err)
+	released := m.migrate(ctx, migrateOut, to, os.O_WRONLY, writing, cancelling)
+	if !wrote {
+		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", released)
 	}
-	from, err := m.Target(ctx)
-	if err != nil {
-		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", err)
-	}
+	// The migration completed, so the state is whole: from here a failure comes with it.
 	st, err := to.Stat()
 	if err != nil {
 		return Saved{}, Cost{}, fmt.Errorf("checkpointing: reading the length of the state it wrote: %w", err)
 	}
-	info, err := qmp.Do(ctx, m.c, queryMigrate, qmp.None{})
-	if err != nil {
-		return Saved{}, Cost{}, fmt.Errorf("checkpointing: reading what it cost: %w", err)
+	// A QEMU that did not answer the release of the state's set, or is gone, is asked nothing
+	// more, and what the checkpoint cost is not known. One that refused it answers still.
+	asked := !errors.Is(released, ErrNoAnswer) && !errors.Is(released, qmp.ErrClosed)
+	// A state is resumable only with its record (CanResume): one QEMU never gave, during the
+	// migration or now, is not returned. Target asks again only for a record it does not have.
+	if asked {
+		if _, err := m.Target(ctx); err != nil {
+			return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", errors.Join(released, err))
+		}
 	}
-	cost := Cost{Paused: time.Duration(info.Downtime) * time.Millisecond, Total: time.Duration(info.TotalTime) * time.Millisecond, RAM: info.RAM.Transferred}
-	if err := m.finished(ctx); err != nil {
-		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", err)
+	if m.record == nil {
+		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", released)
+	}
+	saved := Saved{Format: FormatMappedRAM, From: *m.record, Added: again, Length: st.Size()}
+	if !asked {
+		return saved, Cost{}, fmt.Errorf("checkpointing: %w", released)
+	}
+	var cost Cost
+	info, err := qmp.Do(ctx, m.c, queryMigrate, qmp.None{})
+	if err == nil {
+		cost = Cost{Paused: time.Duration(info.Downtime) * time.Millisecond, Total: time.Duration(info.TotalTime) * time.Millisecond, RAM: info.RAM.Transferred}
+	} else {
+		err = fmt.Errorf("reading what it cost: %w", err)
+	}
+	if finishErr := m.finished(ctx); finishErr != nil || err != nil || released != nil {
+		return saved, cost, fmt.Errorf("checkpointing: %w", errors.Join(released, err, finishErr))
 	}
 	tell(save.Phases, SaveCompleted{At: completedAt, Cost: cost})
 	m.leave(save.Phases, 0) // mutate-exempt: Hold and Continue end a checkpoint's phases, and neither tells the data
-	return Saved{Format: FormatMappedRAM, From: from, Added: again, Length: st.Size()}, cost, nil
+	return saved, cost, nil
 }
 
 // finishPoll is how long finished waits between two asks. QEMU leaves finish-migrate as soon as its
@@ -664,7 +693,9 @@ func (m *QEMU) removeSet(ctx context.Context, set int) error {
 // migration that failed (answered), or what an attach asked to hand it an image or to undo the
 // attach: its main loop is held at least that long, the guest may be
 // paused with no one to continue it, and the caller stops the machine, as Process.Stop does one
-// that does not answer in the same time. Checkpoint, Resume, AttachDisk and Boot can return it.
+// that does not answer in the same time. Checkpoint, Resume, AttachDisk and Boot can return it;
+// Checkpoint returns it with the Saved of a migration that completed before QEMU stopped
+// answering.
 var ErrNoAnswer = errors.New("QEMU did not answer")
 
 // answered asks command of QEMU on a context of its own, which ends answerWait from now, as

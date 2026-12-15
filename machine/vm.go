@@ -63,7 +63,8 @@ type VM interface {
 	// seal runs while the guest is stopped and its disks quiet, before the state is complete:
 	// it is where the caller makes the disks match the state (a layer sealed, a snapshot
 	// named). An error from seal fails the checkpoint and the machine stays stopped. Cost is
-	// what the save cost the guest, as the VMM measured it.
+	// what the save cost the guest, as the VMM measured it. A Saved with a Format is a whole
+	// state even when an error comes with it, and is the caller's to keep (Saved.Format).
 	Checkpoint(ctx context.Context, to *os.File, save SaveOptions, seal func(context.Context) error) (Saved, Cost, error)
 	// Continue runs a machine a checkpoint left stopped.
 	Continue(ctx context.Context) error
