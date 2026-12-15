@@ -4,7 +4,15 @@ package lab
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,6 +127,14 @@ func TestTheLoginToSpinsMachineIsTheOwnersCertificate(t *testing.T) {
 	if k.Signer == k.Certified().Signer {
 		t.Error("certifying the key changed every login's")
 	}
+	// sshd logs a certificate's serial: each login's is its own.
+	other, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert.Serial == other.Certified().Signer.PublicKey().(*xssh.Certificate).Serial {
+		t.Errorf("two logins' certificates are both serial %d", cert.Serial)
+	}
 }
 
 // fakeConn is the connection metadata CertChecker reads: who logs in.
@@ -128,3 +144,264 @@ type fakeConn struct {
 }
 
 func (c fakeConn) User() string { return c.user }
+
+// spinRelease is a tree whose release spin-machine opens, with a swtpm, and the machine spin's
+// runner would make of it: everything the release decides as the release has it.
+func spinRelease(t *testing.T) (*Tree, *spinMachine) {
+	t.Helper()
+	dir := t.TempDir()
+	compatDir(t, dir, "10.0")
+	write(t, filepath.Join(dir, "bin", "swtpm"), nil)
+	rel, err := machine.OpenRelease(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rel.Spec("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.TPM.SWTPM = filepath.Join(dir, "bin", "swtpm")
+	s.Initrd, s.BootCPUs, s.MaxCPUs, s.HotplugDisks = "/spin/initrd", 1, 16, 16
+	s.Memory.BaseMB, s.Memory.CeilingMB = 2048, 8192
+	s.Places = []machine.Place{{Serial: "root"}}
+	s.Cmdline = machine.DefaultCmdline()
+	s.Cmdline.Init, s.Cmdline.Extra = "/sbin/vminitd", []string{"spin.a=1"}
+	return &Tree{Dir: dir, Manifest: Manifest{Name: "A", Append: "lab.b=2"}}, &spinMachine{Guest: machineShirudo, Spec: s, Root: "root"}
+}
+
+// spinShape is the run's shape spinRelease's machine is in.
+func spinShape() Options {
+	return Options{"cpus": "1", "max-cpus": "16", "memory": "2048", "max-memory": "8192", "hotplug-disks": "16"}
+}
+
+// spin's machine is booted with the flags that make what spin made, the tree's own parameters
+// after spin's; anything the lab would boot otherwise - a field the lab does not boot, a root it
+// does not bind, a shape the run does not ask for, a flag that would boot past spin's, or no
+// release to boot it with - is refused, each by itself, saying what.
+func TestSpinsMachineIsBootedAsSpinMadeItOrNotAtAll(t *testing.T) {
+	tree, sm := spinRelease(t)
+	got, err := spinBoot(tree, sm, spinShape())
+	want := []string{"--initrd", "/spin/initrd", "--init", "/sbin/vminitd", "--root", "", "--lockdown", sm.Spec.Cmdline.Lockdown.String(),
+		"--cpus", "1", "--max-cpus", "16", "--memory", "2048", "--max-memory", "8192", "--hotplug-disks", "16", "--disk-serial", "root",
+		"--append", "spin.a=1 lab.b=2"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("spinBoot = %q, %v; want %q", got, err, want)
+	}
+	for name, tc := range map[string]struct {
+		edit func(*Tree, *spinMachine, Options)
+		why  string
+	}{
+		"a field the lab does not boot": {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.VsockCID = 3 }, "VsockCID: 3"},
+		"another QEMU":                  {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.QEMU = "/qemu" }, "QEMU: /qemu, and the tree's release has"},
+		"no root":                       {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.Places = nil }, "Places: []"},
+		"a second place": {func(_ *Tree, sm *spinMachine, _ Options) {
+			sm.Spec.Places = append(sm.Spec.Places, machine.Place{Serial: "b"})
+		}, "Places: ["},
+		"a read-only root":          {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.Places[0].Readonly = true }, "Places: ["},
+		"a root not the one bound":  {func(_ *Tree, sm *spinMachine, _ Options) { sm.Root = "other" }, `one writable root, "other"`},
+		"another shape":             {func(_ *Tree, _ *spinMachine, o Options) { o["memory"] = "128" }, "the run's memory is 128, and spin boots 2048"},
+		"a tree's flag past spin's": {func(t *Tree, _ *spinMachine, _ Options) { t.Manifest.Boot = []string{"--lockdown=none"} }, "--lockdown is spin's"},
+		"a run's flag past spin's":  {func(_ *Tree, _ *spinMachine, o Options) { o["flags"] = "--append x" }, "--append is spin's"},
+		"no swtpm":                  {func(t *Tree, _ *spinMachine, _ Options) { _ = os.Remove(filepath.Join(t.Dir, "bin", "swtpm")) }, "swtpm"},
+		"no release":                {func(t *Tree, _ *spinMachine, _ Options) { t.Dir = filepath.Join(t.Dir, "none") }, "not a whole machine"},
+	} {
+		tree, sm := spinRelease(t)
+		o := spinShape()
+		tc.edit(tree, sm, o)
+		if got, err := spinBoot(tree, sm, o); err == nil || !strings.Contains(err.Error(), tc.why) || got != nil {
+			t.Errorf("%s: spinBoot = %q, %v; want it refused saying %q", name, got, err, tc.why)
+		}
+	}
+}
+
+// pcrsSay is a tree's spin-machine that prints what is in the file said, or fails when there is
+// none: a release's `spin-machine pcrs`, its answer the test's.
+func pcrsSay(t *testing.T, tree *Tree) (said string) {
+	t.Helper()
+	said = filepath.Join(t.TempDir(), "pcrs")
+	write(t, tree.SpinMachine(), []byte("#!/bin/sh\nexec cat "+said+"\n"))
+	return said
+}
+
+// The lab boots spin's machine only when what the firmware measures of its boot, the tree's own
+// parameters added, is what it measures of spin's machine with a TPM: a boot measured otherwise,
+// or not measured at all, is refused.
+func TestSpinsMachineIsMeasuredAsTheLabBootsIt(t *testing.T) {
+	tree, sm := spinRelease(t)
+	said := pcrsSay(t, tree)
+	measured := sm.Spec
+	measured.Cmdline.Extra = []string{"spin.a=1", "lab.b=2"}
+	measured.TPM.State = "/a/tpm"
+	var want strings.Builder
+	for _, bank := range machine.PCRBanks {
+		pcrs := measured.PCRs(bank)
+		for _, pcr := range slices.Sorted(maps.Keys(pcrs)) {
+			fmt.Fprintf(&want, "%s %d %x\n", bank.Name, pcr, pcrs[pcr])
+		}
+	}
+	if want.Len() == 0 {
+		t.Fatal("a machine with a TPM measures nothing")
+	}
+	write(t, said, []byte(want.String()))
+	if err := tree.samePCRs(sm); err != nil {
+		t.Errorf("the boot measured as spin's machine: %v", err)
+	}
+	if sm.Spec.TPM.State != "" || len(sm.Spec.Cmdline.Extra) != 1 {
+		t.Errorf("measuring changed spin's machine: %+v", sm.Spec)
+	}
+	write(t, said, []byte(strings.Replace(want.String(), "sha256 4 ", "sha256 4 00", 1)))
+	if err := tree.samePCRs(sm); err == nil || !strings.Contains(err.Error(), "spin's machine measures") {
+		t.Errorf("a boot measured otherwise: %v", err)
+	}
+	_ = os.Remove(said)
+	if err := tree.samePCRs(sm); err == nil || !strings.Contains(err.Error(), "its PCRs") {
+		t.Errorf("a boot not measured: %v", err)
+	}
+}
+
+// A spin machine is what spin's runner wrote of a shirudo guest: anything the lab's Spec has no
+// field for, or another guest, is refused.
+func TestSpinsMachineIsReadOnlyWhenTheLabKnowsAllOfIt(t *testing.T) {
+	sm, err := readSpinMachine([]byte(`{"Guest":"shirudo","Spec":{"Initrd":"/i","BootCPUs":1},"Root":"root","Extensions":[{"Serial":"supervisor","Path":"/s"}]}`))
+	if err != nil || sm.Spec.Initrd != "/i" || sm.Spec.BootCPUs != 1 || sm.Root != "root" || len(sm.Extensions) != 1 || sm.Extensions[0].Path != "/s" {
+		t.Fatalf("readSpinMachine = %+v, %v", sm, err)
+	}
+	for name, tc := range map[string]struct{ json, why string }{
+		"a field the lab has not": {`{"Guest":"shirudo","Spec":{"Balloon":true}}`, "unknown field"},
+		"a plain guest":           {`{"Guest":"plain"}`, `a "plain" machine`},
+		"not a machine":           {`[]`, "reading spin's machine"},
+	} {
+		if sm, err := readSpinMachine([]byte(tc.json)); err == nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: readSpinMachine = %+v, %v; want it refused saying %q", name, sm, err, tc.why)
+		}
+	}
+}
+
+// supervisorTools is a tree whose qemu-img, debugfs and e2fsck write their output and record their
+// arguments, except fails, which exits 1, and a spin with a supervisor's extension.
+func supervisorTools(t *testing.T, fails string) (*Tree, *Spin, string) {
+	t.Helper()
+	dir, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck"} {
+		body := "#!/bin/sh\necho " + tool + " \"$@\" >> " + calls + "\nfor a; do last=$a; done\n: > \"$last\"\n"
+		if tool == fails {
+			body = "#!/bin/sh\nexit 1\n"
+		}
+		write(t, filepath.Join(dir, "bin", tool), []byte(body))
+	}
+	spin := &Spin{Version: "v1", Dir: t.TempDir()}
+	write(t, spin.Supervisor(), []byte("spin's supervisor"))
+	return &Tree{Dir: dir}, spin, calls
+}
+
+// The supervisor's stand-in is spin's extension with spinSupervisor in place of its binary, the
+// binary kept beside it, checked whole and handed read-only; a step that fails makes none.
+func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T) {
+	tree, spin, calls := supervisorTools(t, "")
+	dir := t.TempDir()
+	ext, err := standInSupervisor(tree, spin, dir)
+	if err != nil || ext != filepath.Join(dir, "supervisor.qcow2") {
+		t.Fatalf("standInSupervisor = %q, %v", ext, err)
+	}
+	if fi, err := os.Stat(ext); err != nil || fi.Mode().Perm() != 0o444 {
+		t.Errorf("the extension is %v, %v; want read-only", fi, err)
+	}
+	if got := read(t, filepath.Join(dir, "spin-supervisor")); got != spinSupervisor {
+		t.Errorf("the stand-in written is %q", got)
+	}
+	if got := read(t, filepath.Join(dir, "supervisor.debugfs")); !strings.HasPrefix(got, "ln /bin/spin-supervisor /bin/spin-supervisor.real\nunlink /bin/spin-supervisor\nwrite ") {
+		t.Errorf("debugfs was asked %q", got)
+	}
+	raw := filepath.Join(dir, "supervisor.raw")
+	wantCalls := "qemu-img convert -O raw " + spin.Supervisor() + " " + raw + "\n" +
+		"debugfs -w -f " + filepath.Join(dir, "supervisor.debugfs") + " " + raw + "\n" +
+		"e2fsck -fn " + raw + "\n" +
+		"qemu-img convert -f raw -O qcow2 " + raw + " " + ext + "\n"
+	if got := read(t, calls); got != wantCalls {
+		t.Errorf("the tools ran\n%s\nwant\n%s", got, wantCalls)
+	}
+	if _, err := os.Stat(raw); err == nil {
+		t.Error("the raw image was left behind")
+	}
+	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck"} {
+		tree, spin, _ := supervisorTools(t, tool)
+		if ext, err := standInSupervisor(tree, spin, t.TempDir()); err == nil {
+			t.Errorf("with %s failing, the stand-in is %q", tool, ext)
+		}
+	}
+	for _, f := range []string{"spin-supervisor", "supervisor.debugfs"} {
+		tree, spin, _ := supervisorTools(t, "")
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if ext, err := standInSupervisor(tree, spin, dir); err == nil || !strings.Contains(err.Error(), "writing") {
+			t.Errorf("with no %s written, the stand-in is %q, %v", f, ext, err)
+		}
+	}
+}
+
+// A spin machine's TPM is the directory spin's runner says it enrolled, and none when the runner
+// fails.
+func TestASpinMachinesTPMIsTheOneSpinsRunnerEnrolled(t *testing.T) {
+	spin := &Spin{Dir: t.TempDir()}
+	m := &Measurement{Tree: &Tree{Dir: "/tree"}, Dir: t.TempDir(), Spin: spin}
+	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$*\" = \"lab tpm --machine /tree --state "+filepath.Join(m.Dir, "spin")+"\" ] || exit 1\necho /state/tpm\n"))
+	if dir, err := m.spinTPM(); err != nil || dir != "/state/tpm" {
+		t.Errorf("spinTPM = %q, %v", dir, err)
+	}
+	write(t, spin.Runner(), []byte("#!/bin/sh\necho no swtpm >&2\nexit 1\n"))
+	if dir, err := m.spinTPM(); err == nil || !strings.Contains(err.Error(), "no swtpm") {
+		t.Errorf("spinTPM of a runner that failed = %q, %v", dir, err)
+	}
+}
+
+// spinProbe is a recorder whose machine is spin's unless the run asks for another, as ssh-first's.
+type spinProbe struct{ recorder }
+
+func (*spinProbe) Options() []Option { return sshFirst{}.Options() }
+
+// Only a probe whose machine is spin's boots it, and only logged into on spin's path.
+func TestSpinsMachineIsBootedOnlyByAProbeThatBootsItAndOnSpinsPath(t *testing.T) {
+	if _, err := settle(&recorder{}, Options{"machine": machineSpin}); err == nil || !strings.Contains(err.Error(), "recorder does not boot spin's machine") {
+		t.Errorf("a probe whose machine is shirudo asked for spin's: %v", err)
+	}
+	if _, err := settle(&spinProbe{}, Options{"login": "lane"}); err == nil || !strings.Contains(err.Error(), `login=spin, not "lane"`) {
+		t.Errorf("spin's machine logged into on the lane's path: %v", err)
+	}
+	if o, err := settle(&spinProbe{}, nil); err != nil || o["machine"] != machineSpin || o["login"] != "spin" {
+		t.Errorf("settle = %v, %v; want spin's machine on spin's path", o, err)
+	}
+	if o, err := settle(&spinProbe{}, Options{"machine": machinePlain, "login": "lane"}); err != nil || o["machine"] != machinePlain {
+		t.Errorf("a probe whose machine is spin's asked for the plain one: %v, %v", o, err)
+	}
+}
+
+// An experiment that boots spin's machine makes it with the spin release it was given, before
+// anything is measured: with none, or one that cannot be had, or a machine that cannot be made,
+// nothing is measured. A tree that does not boot it asks for no spin release.
+func TestAnExperimentMakesSpinsMachineWithTheSpinItWasGiven(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a file")
+	write(t, file, nil)
+	unfetchable := func(context.Context) (*Spin, error) { return nil, errors.New("no such release") }
+	for name, tc := range map[string]struct {
+		spin    func(context.Context) (*Spin, error)
+		scratch string
+		why     string
+	}{
+		"no spin given":      {nil, t.TempDir(), "tree A boots spin's machine, and the experiment was given no spin release to make it"},
+		"a spin not fetched": {unfetchable, t.TempDir(), "the spin release that makes spin's machine: no such release"},
+		"a machine not made": {func(context.Context) (*Spin, error) { return &Spin{Dir: t.TempDir()}, nil }, file, "making tree A's spin machine"},
+	} {
+		p := &spinProbe{recorder{phases: 1, rows: []string{"x"}}}
+		_, err := Experiment{Probe: p, Trees: trees("A"), Reps: 1, Spin: tc.spin, Scratch: tc.scratch, Log: io.Discard}.Run(t.Context())
+		if err == nil || !strings.Contains(err.Error(), tc.why) || len(p.calls) != 0 {
+			t.Errorf("%s: %v, measuring %v; want nothing measured and %q", name, err, p.calls, tc.why)
+		}
+	}
+	p := &spinProbe{recorder{phases: 1, rows: []string{"x"}}}
+	if _, err := (Experiment{Probe: p, Trees: trees("A"), Reps: 1, Options: Options{"machine": machinePlain, "login": "lane"}, Spin: unfetchable,
+		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || len(p.calls) != 1 {
+		t.Errorf("a run on the plain machine: %v, measuring %v", err, p.calls)
+	}
+}
