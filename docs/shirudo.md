@@ -135,7 +135,8 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   standalone (docs/image.md, "The rebuilt packages"), so `libsystemd-shared-tpm2.so` stays out,
   5.03 of the initrd's 50.86 MB unpacked (#1066). With it comes what `systemd-pcrextend` loads with
   `dlopen()`: tpm2-tss's esys, mu, rc, sys and tcti-device, and libcrypto. shirudo's dracut module
-  asks dracut for them (spin-stack/shirudo#2), and `shirudo-gen-initrd --check` refuses an
+  asks dracut for them in `libsystemd-shared` (spin-stack/shirudo#2), the spin-trim module in
+  the standalone `systemd-pcrextend`, and `shirudo-gen-initrd --check` refuses an
   initrd without them: the unit runs `systemd-pcrextend --graceful`, which without them measures
   nothing and exits 0. dracut's own `tpm2-tss` module would bring them only where tpm2-tools is
   installed, and with them tpm2-tools and libtss2-fapi, whose libcurl brings GnuTLS, Kerberos,

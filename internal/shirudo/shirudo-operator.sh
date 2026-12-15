@@ -288,6 +288,11 @@ cat >"$base/modules.d/99spin-trim/module-setup.sh" <<'EOF'
 #!/bin/bash
 check() { return 255; }
 depends() { return 0; }
+# shirudo's module asks for what libsystemd-shared dlopens; a standalone
+# systemd-pcrextend carries its own dlopen notes for the TPM2 libraries.
+config() {
+	add_dlopen_features+=" systemd-pcrextend:tpm,libcrypto "
+}
 install() {
 	local f lib needed
 	for f in usr/bin/journalctl usr/lib/udev/ata_id usr/lib/udev/scsi_id usr/lib/udev/cdrom_id \
