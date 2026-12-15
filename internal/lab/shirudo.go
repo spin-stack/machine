@@ -98,6 +98,12 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 		}
 		source += ", with systemd-bootchart as its initrd's /init"
 	}
+	if erofsTree(t) {
+		if err := erofsInitrd(work.Initrd(), dir); err != nil {
+			return err
+		}
+		source += ", its initrd an EROFS image"
+	}
 	root, err := rawroot.New(t.Dir, t.Rootfs(), dir)
 	if err != nil {
 		return err

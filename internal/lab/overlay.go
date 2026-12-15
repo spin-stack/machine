@@ -219,6 +219,8 @@ func namedEdit(name, checkout, dir string) (Edit, error) {
 		return ledgerEdit, nil
 	case "modules":
 		return modulesEdit(checkout, dir)
+	case erofsInitrdName:
+		return Edit{}, nil
 	}
 	return Edit{}, fmt.Errorf("no edit named %q; the edits are: lane, pressure, floor, nolinger, forwarder-early, carry-masks, carry-generators, carry-coldplug, carry-journal, carry-docker, carry-lane-logind, carry-keygen, bootchart, ledger, modules", name)
 }

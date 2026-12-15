@@ -229,11 +229,12 @@ func parse(cmd string, argv []string, register func(*flag.FlagSet)) error {
 type machineFlags struct {
 	release string
 
-	qemu     string
-	kernel   string
-	initrd   string
-	firmware string
-	bios     string
+	qemu       string
+	kernel     string
+	initrd     string
+	initrdDisk bool
+	firmware   string
+	bios       string
 
 	disks diskFlags
 
@@ -265,6 +266,7 @@ func (o *machineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.qemu, "qemu", "", "QEMU binary (default: <release>/bin/qemu-system-x86_64)")
 	fs.StringVar(&o.kernel, "kernel", "", "kernel image, a vmlinux entered through PVH or a bzImage (default: the one the release boots, its vmlinux when it randomizes itself)")
 	fs.StringVar(&o.initrd, "initrd", "", "initrd (default: none)")
+	fs.BoolVar(&o.initrdDisk, "initrd-disk", false, "hand --initrd to the guest as a read-only disk the kernel mounts as its root, an EROFS image, instead of an archive it unpacks (#1067, an experiment)")
 	fs.StringVar(&o.firmware, "firmware", "", "firmware directory (default: <release>/qemu)")
 	fs.StringVar(&o.bios, "bios", "", "the BIOS, a file in the firmware directory (default: "+machine.DefaultBIOS+"; bios-256k.bin is SeaBIOS)")
 
@@ -337,6 +339,7 @@ func (o *machineFlags) spec() (machine.Spec, error) {
 	s.Firmware = or(o.firmware, s.Firmware)
 	s.BIOS = o.bios
 	s.Initrd = o.initrd
+	s.InitrdDisk = o.initrdDisk
 	s.CPU = o.cpuModel
 	s.BootCPUs = o.cpus
 	s.MaxCPUs = o.maxCPUs

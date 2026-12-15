@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +52,12 @@ func (sshFirst) Metrics() []Metric {
 		{"qemu_rss_anon", "MiB", "of qemu_rss, anonymous memory: each machine's own"},
 		{"qemu_rss_file", "MiB", "of qemu_rss, mapped files: shared between the machines that map them"},
 		{"qemu_rss_shmem", "MiB", "of qemu_rss, shared memory, such as guest RAM in a memfd"},
+		{"qemu_pss", "MiB", "QEMU's proportional set size after the second login (smaps_rollup)"},
+		{"qemu_pss_anon", "MiB", "of qemu_pss, anonymous"},
+		{"guest_used", "MiB", "the guest's MemTotal less MemAvailable, read over SSH after the second login"},
+		{"guest_free", "MiB", "the guest's MemFree then"},
+		{"guest_cached", "MiB", "the guest's Cached then"},
+		{"initrd_read", "MiB", "what the guest read from the initrd's disk, when it has one (#1067)"},
 	}
 }
 
@@ -103,6 +111,33 @@ func (sshFirst) Measure(_ context.Context, m *Measurement) error {
 			"qemu_rss_file": "RssFile", "qemu_rss_shmem": "RssShmem"} {
 			if mib, ok := statusMiB(string(b), field); ok {
 				m.Record(metric, mib)
+			}
+		}
+	}
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", mc.PID())); err == nil {
+		for metric, field := range map[string]string{"qemu_pss": "Pss", "qemu_pss_anon": "Pss_Anon"} {
+			if mib, ok := statusMiB(string(b), field); ok {
+				m.Record(metric, mib)
+			}
+		}
+	}
+	if _, out, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, "cat /proc/meminfo; cat /sys/block/vdb/stat 2>/dev/null || true"); err == nil {
+		total, _ := statusMiB(out, "MemTotal")
+		avail, ok := statusMiB(out, "MemAvailable")
+		if ok {
+			m.Record("guest_used", total-avail)
+		}
+		if v, ok := statusMiB(out, "MemFree"); ok {
+			m.Record("guest_free", v)
+		}
+		if v, ok := statusMiB(out, "Cached"); ok {
+			m.Record("guest_cached", v)
+		}
+		for line := range strings.Lines(out) {
+			if f := strings.Fields(line); len(f) >= 11 && !strings.HasSuffix(f[0], ":") {
+				if sectors, err := strconv.Atoi(f[2]); err == nil {
+					m.Record("initrd_read", float64(sectors)*512/(1<<20))
+				}
 			}
 		}
 	}

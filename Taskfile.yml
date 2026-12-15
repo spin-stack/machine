@@ -343,6 +343,10 @@ tasks:
     cmds:
       - go build -o {{.OUTPUT_ABS}}/bin/spin-machine-dev ./cmd/spin-machine-dev
       - |
+        case "$TREES" in
+          *erofs-initrd*) command -v mkfs.erofs >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q erofs-utils cpio zstd; } ;;
+        esac
+      - |
         case "$PROBE" in
           check:*) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab check "${PROBE#check:}" --apparmor --tree "$TREES" ;;
           *) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab run "$PROBE" --tree "$TREES" --reps "$REPS" --opt "$OPTIONS" --out _output/lab/result ;;
