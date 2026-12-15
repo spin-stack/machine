@@ -1,0 +1,19 @@
+{
+  "decision": "rejected",
+  "section": "kernel",
+  "order": 352,
+  "date": "2026-12-15",
+  "change": "shirudo's initrd with /usr as an EROFS image (zstd -15, 64 KiB clusters) that the initrd's systemd reads as it touches it, mounted by a static /init, in place of the ~50 MB zstd cpio the kernel decompresses whole before PID 1; erofs built into the kernel, which was a module (#1067, branch exp/erofs-initrd-1067)",
+  "result": "the first login +28.6 [+18.9, +34.1], p50/p95 862/875 to 891/914, sshd accepting +29.2 [+23.1, +37.5], QEMU's RSS at the second login +10.2 MiB [+9.1, +11.2] (lab 49425349552). The unpack goes, the initrd's PID 1 −74.5 [−79.0, −70.1] on the kernel's clock, and its tasks pay it back: they fault in nearly every page the cpio held, and EROFS decompresses each 64 KiB cluster in the faulting task, shirudo's init 136 to 167 ms of CPU and the initrd's systemd 96 to 133 in one boot (ledger, lab 49426236822). The image sits in the rootfs beside what it decompresses, so the memory grows too. `check:shirudo` passed (lab 49425349602)",
+  "shape": "spin, a TPM and shirudo",
+  "source": "labs 49425349552, 49426236822, 49425349602; the kernel from parts run 49424440084",
+  "issues": [
+    1067
+  ],
+  "runs": [
+    49424440084,
+    49425349552,
+    49425349602,
+    49426236822
+  ]
+}
