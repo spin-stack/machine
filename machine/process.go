@@ -107,8 +107,8 @@ type Exit struct {
 	// End is the last SHUTDOWN QEMU sent on Start's monitor, or nil when it sent none, as a QEMU
 	// killed sends none, or when the monitor was closed before it.
 	End *End
-	// Panic is the console's line saying the guest's kernel panicked, when Start read the
-	// console (StartOptions.Console) and it said one. A panic otherwise ends as GuestReset.
+	// Panic is the console's line saying the guest's kernel panicked (PanicLine), when Start
+	// read the console (StartOptions.Console) and it said one. A panic otherwise ends as GuestReset.
 	Panic string
 	// Stderr is the last 4 KiB QEMU wrote on its stderr, or empty when StartOptions.Stderr was a
 	// file, which holds all of it; then what swtpm or passt said, when one of them failed.
@@ -699,10 +699,21 @@ func (t *tail) String() string {
 	return string(t.b)
 }
 
-// panicMark is how the guest's kernel starts the line that says it panicked.
-const panicMark = "Kernel panic"
+// PanicLine is the line of console saying the guest's kernel panicked, from the kernel's mark
+// on, and whether a line says one. panic() prints "Kernel panic - not syncing: X" and then
+// "---[ end Kernel panic - not syncing: X ]---", which both read as the first. Of several, it is
+// the last: a console that holds several boots ends with the boot that ended QEMU.
+func PanicLine(console []string) (string, bool) {
+	const mark = "Kernel panic - "
+	for _, line := range slices.Backward(console) {
+		if at := strings.Index(line, mark); at >= 0 {
+			return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line[at:]), "]---")), true
+		}
+	}
+	return "", false
+}
 
-// panicWatch passes the console on to w and keeps the first line that says the kernel panicked.
+// panicWatch passes the console on to w and keeps its panic's line, as PanicLine reads it.
 type panicWatch struct {
 	w io.Writer
 	// line is the console's line so far, up to a length a panic's line fits in.
@@ -718,23 +729,19 @@ func (c *panicWatch) Write(p []byte) (int, error) {
 		_, err := c.w.Write(p)
 		c.failed = err != nil
 	}
-	for len(p) > 0 {
-		i := bytes.IndexByte(p, '\n')
-		if i < 0 {
-			c.keep(p)
-			break
+	for {
+		line, rest, ended := bytes.Cut(p, []byte("\n"))
+		c.keep(line)
+		if !ended {
+			return n, nil
 		}
-		c.keep(p[:i])
-		if j := bytes.Index(c.line, []byte(panicMark)); j >= 0 {
+		if said, ok := PanicLine([]string{string(c.line)}); ok {
 			c.mu.Lock()
-			if c.said == "" {
-				c.said = strings.TrimSpace(string(c.line[j:]))
-			}
+			c.said = said
 			c.mu.Unlock()
 		}
-		c.line, p = c.line[:0], p[i+1:]
+		c.line, p = c.line[:0], rest
 	}
-	return n, nil
 }
 
 // keep adds b to the line so far, which is cut at 512 bytes: a panic's line is shorter.
