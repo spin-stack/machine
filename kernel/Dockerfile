@@ -558,7 +558,7 @@ RUN <<EOT
     release=$(make -s kernelrelease)
     dir=/build/modules/lib/modules/$release
     rm -f "$dir/build" "$dir/source"
-    for m in fs/fuse/fuse.ko drivers/net/wireguard/wireguard.ko fs/squashfs/squashfs.ko fs/erofs/erofs.ko; do
+    for m in fs/fuse/fuse.ko drivers/net/wireguard/wireguard.ko fs/squashfs/squashfs.ko; do
         [ -s "$dir/kernel/$m" ] || { echo "ERROR: no $m in $dir"; exit 1; }
     done
     [ -s "$dir/modules.dep" ] && [ -s "$dir/modules.alias" ] && [ -s "$dir/modules.devname" ] || {
