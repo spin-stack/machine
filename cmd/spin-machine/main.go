@@ -360,11 +360,11 @@ func (o *machineFlags) spec() (machine.Spec, error) {
 		// A restore measures nothing.
 		if !s.Restore {
 			dir, now := digestDir(), time.Now()
-			if s.TPM.Kernel, err = fileDigest(s.Kernel, dir, now); err != nil {
+			if s.TPM.Kernel, err = fileDigest(s.Kernel, machine.WholeFile, dir, now); err != nil {
 				return machine.Spec{}, err
 			}
 			if s.Initrd != "" {
-				if s.TPM.Initrd, err = fileDigest(s.Initrd, dir, now); err != nil {
+				if s.TPM.Initrd, err = fileDigest(s.Initrd, machine.WholeFile, dir, now); err != nil {
 					return machine.Spec{}, err
 				}
 			}

@@ -81,11 +81,42 @@ func (t TPM) validate() error {
 
 // FileSHA256 is the SHA-256 digest of the file at path: TPM.Kernel or TPM.Initrd.
 func FileSHA256(path string) ([sha256.Size]byte, error) {
-	f, err := os.Open(path) // #nosec G304 -- the caller's kernel or initrd
+	return WholeFile.of(path)
+}
+
+// Measure is what a digest of a file is: WholeFile, the SHA-256 of its bytes (FileSHA256), as the
+// firmware measures a kernel or an initrd; VerityTree, the root hash of the dm-verity tree of a
+// /usr image (UsrImageRootHash).
+type Measure uint8
+
+const (
+	WholeFile Measure = iota
+	VerityTree
+)
+
+// String is the measure's name, which a caller may keep each measure's digests under.
+func (m Measure) String() string {
+	if m == VerityTree {
+		return "dm-verity"
+	}
+	return "sha256"
+}
+
+// of is the digest of the file at path.
+func (m Measure) of(path string) ([sha256.Size]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- the caller's kernel, initrd or /usr image
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
 	defer func() { _ = f.Close() }()
+	return m.digest(f)
+}
+
+// digest is the digest of f, read from its start.
+func (m Measure) digest(f *os.File) ([sha256.Size]byte, error) {
+	if m == VerityTree {
+		return verityRoot(f)
+	}
 	return hashFile(f)
 }
 
@@ -97,11 +128,12 @@ func hashFile(f *os.File) ([sha256.Size]byte, error) {
 	return [sha256.Size]byte(h.Sum(nil)), nil
 }
 
-// FileDigest is the SHA-256 of a file the firmware measures (FileSHA256), with the identity of the
-// file it was taken from: the boot and the mount it was read in, its device, its inode and its
-// change time. A caller hashes a kernel or an initrd once a file and not once a machine
-// (TPM.Kernel), so it keeps a FileDigest and asks Of whether it is still the file's: this is the one
-// rule for when a kept digest is the file's, whoever keeps it, in memory or on disk (#1042).
+// FileDigest is the digest of a file the machine measures (Measure), with the identity of the file
+// it was taken from: the boot and the mount it was read in, its device, its inode and its change
+// time. A caller hashes a kernel, an initrd or a /usr image once a file and not once a machine
+// (TPM.Kernel, UsrImage.RootHash), so it keeps a FileDigest and asks Of whether it is still the
+// file's: this is the one rule for when a kept digest is the file's, whoever keeps it, in memory or
+// on disk (#1042). It does not say which Measure it is: a caller keeps each measure's apart.
 //
 // The change time decides: a write, a truncation, a rename or a change of the file's times moves
 // it, and no caller can set it back, and a file replaced is another inode. A file whose change time
@@ -207,22 +239,22 @@ func hardware(block string) bool {
 	return true
 }
 
-// DigestFile is the digest of the file at path, hashed at now, which the caller reads before the
+// DigestFile is the digest m of the file at path, hashed at now, which the caller reads before the
 // call. What is hashed is the file opened, whatever a link on path names meanwhile, and the
 // identity it is kept under is that file's (digestOpened).
-func DigestFile(path string, now time.Time) (FileDigest, error) {
-	f, err := os.Open(path) // #nosec G304 -- the caller's kernel or initrd
+func DigestFile(path string, m Measure, now time.Time) (FileDigest, error) {
+	f, err := os.Open(path) // #nosec G304 -- the caller's kernel, initrd or /usr image
 	if err != nil {
 		return FileDigest{}, fmt.Errorf("reading %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
-	return digestOpened(f, now)
+	return digestOpened(f, m, now)
 }
 
 // digestOpened is the digest of f, which it is given open and not by name, so that its identity and
 // its bytes are one file's. The identity is read before the bytes: a write during the hash moves it
 // past the one the digest is kept under.
-func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
+func digestOpened(f *os.File, m Measure, now time.Time) (FileDigest, error) {
 	fd := f.Fd()
 	// Taken before the identity is read: a write already under way is refused it, and one held back
 	// until the lease is broken, past the identity, moves the change time past it.
@@ -239,7 +271,7 @@ func digestOpened(f *os.File, now time.Time) (FileDigest, error) {
 	if err := unix.Fstatfs(int(fd), &fs); err != nil {
 		return FileDigest{}, fmt.Errorf("reading the filesystem of %s: %w", f.Name(), err)
 	}
-	sum, err := hashFile(f)
+	sum, err := m.digest(f)
 	if err != nil {
 		return FileDigest{}, err
 	}
@@ -291,23 +323,30 @@ func (d *FileDigest) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// Kept is the digests a process keeps in memory of the files it measures, by path: a runner
-// starting many machines on one kernel hashes it once, and again only once it has changed. The zero
-// value keeps none yet and is ready.
-type Kept struct{ digests sync.Map } // path -> FileDigest
+// Kept is the digests a process keeps in memory of the files it measures, by path and measure: a
+// runner starting many machines on one kernel hashes it once, and again only once it has changed.
+// The zero value keeps none yet and is ready.
+type Kept struct{ digests sync.Map } // keptKey -> FileDigest
 
-// SHA256 is the digest of the file at path: the one kept while it is the file's (FileDigest.Of),
-// else the file hashed now, kept if it may be (FileDigest.Keep).
-func (k *Kept) SHA256(path string) ([sha256.Size]byte, error) {
-	if d, ok := k.digests.Load(path); ok && d.(FileDigest).Of(path) {
+// keptKey is what Kept keeps a digest under.
+type keptKey struct {
+	path string
+	m    Measure
+}
+
+// SHA256 is the digest m of the file at path: the one kept while it is the file's
+// (FileDigest.Of), else the file hashed now, kept if it may be (FileDigest.Keep).
+func (k *Kept) SHA256(path string, m Measure) ([sha256.Size]byte, error) {
+	key := keptKey{path, m}
+	if d, ok := k.digests.Load(key); ok && d.(FileDigest).Of(path) {
 		return d.(FileDigest).SHA256, nil
 	}
-	d, err := DigestFile(path, time.Now())
+	d, err := DigestFile(path, m, time.Now())
 	if err != nil {
 		return d.SHA256, err
 	}
 	if d.Keep() {
-		k.digests.Store(path, d)
+		k.digests.Store(key, d)
 	}
 	return d.SHA256, nil
 }
@@ -336,6 +375,11 @@ const (
 // anchors its register in. The command line is the one QEMU hands the kernel, its bytes without a
 // NUL; the stub measures UEFI's UTF-16 LoadOptions instead, which a PVH boot has none of.
 //
+// A /usr image is a tagged event in PCR 9 after the initrd, of its root hash (usrImageTag). The
+// initrd carries the root hash too, so its digest already commits to the image; the event says
+// which image it is without the initrd taken apart. A machine with none measures what it did
+// before #1067.
+//
 // No EV_SEPARATOR ends PCRs 0-7, as a PC firmware's log has: nothing else is measured into them, a
 // verifier that pins PCR 4's value refuses an event the guest adds to it, and the eight extends
 // cost the cold first login +13 ms on the bench (lab 45838578696).
@@ -348,8 +392,21 @@ func (s Spec) TPMEvents() []TPMEvent {
 	if s.Initrd != "" {
 		events = append(events, tagged(s.TPM.Initrd, 0x8f3b22ec, "Linux initrd"))
 	}
+	if s.UsrImage.Path != "" {
+		events = append(events, tagged(s.UsrImage.RootHash, usrImageTag, usrImageEvent))
+	}
 	return events
 }
+
+// usrImageTag and usrImageEvent are the tag and the description of a /usr image's event. The tag is
+// none of the EFI stub's, so that no log parser reads the event as an initrd's (0x8f3b22ec) or a
+// command line's (0x8f3b22ed): it is the first four bytes, read little-endian, of the SHA-256 of
+// "org.spin-stack/usr-image". The digest is a dm-verity root hash, not a file's, as the
+// description says.
+const (
+	usrImageTag   = 0x270ac2a6
+	usrImageEvent = "Linux initrd /usr dm-verity root hash"
+)
 
 // PCRBank is a PCR bank of the TPM: its algorithm, as a verifier names it, and its hash.
 type PCRBank struct {

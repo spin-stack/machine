@@ -213,15 +213,16 @@ no QEMU to ask: spin-machine-dev fetch qemu (seconds) or build qemu (tens of min
 }
 
 // verifyArgs asks the TCG QEMU in _output whether it accepts what the machine package builds,
-// and what QEMU does with a chain handed over by descriptor. -count=1 because the answer depends on
-// a file the test cache does not know about; -v because what was rewritten for the TCG binary, and
-// what a host without /dev/vhost-vsock left unchecked, is the part a reader has to see.
+// what QEMU does with a chain handed over by descriptor, and whether the record read off it names
+// a /usr image. -count=1 because the answer depends on a file the test cache does not know about;
+// -v because what was rewritten for the TCG binary, and what a host without /dev/vhost-vsock left
+// unchecked, is the part a reader has to see.
 func verifyArgs(c *cobra.Command, w workspace) error {
 	tcg := filepath.Join(w.out, "bin", "qemu-system-x86_64-tcg")
 	if _, err := os.Stat(tcg); err != nil {
 		return couldNot(fmt.Errorf("no %s to ask: spin-machine-dev fetch qemu puts the published one there, in seconds", tcg))
 	}
-	cmd := []string{"test", "./machine", "-run", "TestQEMUAcceptsEveryArgument|TestAChainOverDescriptors|TestEachQEMUPatchDoesItsJob", "-count=1", "-v"}
+	cmd := []string{"test", "./machine", "-run", "TestQEMUAcceptsEveryArgument|TestAChainOverDescriptors|TestEachQEMUPatchDoesItsJob|TestTheRecordReadOffQEMUNamesTheUsrImage", "-count=1", "-v"}
 	return withEnv("SPIN_MACHINE_OUTPUT", w.out, func() error { return command(c.Context(), c, w.root, "go", cmd...) })
 }
 

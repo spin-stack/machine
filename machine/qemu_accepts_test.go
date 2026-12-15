@@ -176,6 +176,14 @@ func TestQEMUAcceptsEveryArgument(t *testing.T) {
 			return s
 		},
 	}, {
+		// The initrd's /usr: a read-only disk at its own slot, over a file node QEMU
+		// opens read-only, which it reads no byte of while the machine is held.
+		name: "a /usr image",
+		spec: func(s Spec) Spec {
+			s.Initrd, s.UsrImage = rawDisk(t, "initrd"), UsrImage{Path: rawDisk(t, "initrd.usr"), RootHash: [32]byte{1}}
+			return s
+		},
+	}, {
 		// The same machine emulated: no /dev/kvm required, and the guest's
 		// instructions executed by QEMU itself.
 		//

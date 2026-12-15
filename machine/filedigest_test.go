@@ -30,7 +30,7 @@ func measured(t *testing.T, content string) string {
 
 func digestOf(t *testing.T, path string, now time.Time) FileDigest {
 	t.Helper()
-	d, err := DigestFile(path, now)
+	d, err := DigestFile(path, WholeFile, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestAKeptDigestReadsBackAsWritten(t *testing.T) {
 
 func TestADigestOfAFileThatIsNotThereNamesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vmlinux")
-	if _, err := DigestFile(path, settledAt); err == nil || !strings.Contains(err.Error(), path) {
+	if _, err := DigestFile(path, WholeFile, settledAt); err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("error %v does not name %s", err, path)
 	}
 }
@@ -173,10 +173,10 @@ func TestADigestOfAFileThatIsNotThereNamesIt(t *testing.T) {
 func TestAProcessKeepsADigestWhileItIsTheFiles(t *testing.T) {
 	path := measured(t, "kernel one")
 	var k Kept
-	if got, err := k.SHA256(path); err != nil || got != sha256.Sum256([]byte("kernel one")) {
+	if got, err := k.SHA256(path, WholeFile); err != nil || got != sha256.Sum256([]byte("kernel one")) {
 		t.Fatalf("the digest of a new file is %x (%v)", got, err)
 	}
-	if _, kept := k.digests.Load(path); kept {
+	if _, kept := k.digests.Load(keptKey{path, WholeFile}); kept {
 		t.Fatal("the digest of a file written just now was kept")
 	}
 
@@ -185,27 +185,27 @@ func TestAProcessKeepsADigestWhileItIsTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := k.SHA256(old); err != nil || got != sha256.Sum256(content) {
+	if got, err := k.SHA256(old, WholeFile); err != nil || got != sha256.Sum256(content) {
 		t.Fatalf("the digest of a settled file is %x (%v)", got, err)
 	}
-	if _, kept := k.digests.Load(old); !kept {
+	if _, kept := k.digests.Load(keptKey{old, WholeFile}); !kept {
 		t.Fatal("the digest of a settled file was not kept")
 	}
 
 	// A digest kept of the file as it was, forged so that an answer from it shows.
 	forged := digestOf(t, path, settledAt)
 	forged.SHA256[0] ^= 0xff
-	k.digests.Store(path, forged)
-	if got, err := k.SHA256(path); err != nil || got != forged.SHA256 {
+	k.digests.Store(keptKey{path, WholeFile}, forged)
+	if got, err := k.SHA256(path, WholeFile); err != nil || got != forged.SHA256 {
 		t.Fatalf("the kept digest was not answered with: %x (%v)", got, err)
 	}
 	if err := os.WriteFile(path, []byte("kernel two, longer"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := k.SHA256(path); err != nil || got != sha256.Sum256([]byte("kernel two, longer")) {
+	if got, err := k.SHA256(path, WholeFile); err != nil || got != sha256.Sum256([]byte("kernel two, longer")) {
 		t.Fatalf("after a rewrite the digest is %x (%v), not the file's", got, err)
 	}
-	if _, err := k.SHA256(filepath.Join(t.TempDir(), "gone")); err == nil {
+	if _, err := k.SHA256(filepath.Join(t.TempDir(), "gone"), WholeFile); err == nil {
 		t.Fatal("a file that is not there has a digest")
 	}
 }

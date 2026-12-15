@@ -14,32 +14,33 @@ import (
 	"github.com/spin-stack/machine/machine"
 )
 
-// digestDir is where boot --tpm keeps the digests of the kernels and initrds it measured, under
-// the user's cache directory, or "" when there is none and every boot hashes.
+// digestDir is where boot keeps the digests of the files it measured, the kernels and initrds of
+// --tpm and the /usr images of --usr-image, under the user's cache directory, or "" when there is
+// none and every boot hashes.
 func digestDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "spin-machine", "sha256")
+	return filepath.Join(dir, "spin-machine")
 }
 
-// fileDigest is machine.FileSHA256 of path, kept in dir, none when it is "", under the path as a machine.FileDigest, whose
-// Of says whether it is still the file's. The CLI starts one machine and exits, and the lab starts
-// it before every boot, so hashing the 42 MB vmlinux each time put +26 ms on the first login's clock
-// (#776).
-func fileDigest(path, dir string, now time.Time) ([sha256.Size]byte, error) {
+// fileDigest is the digest m of path (machine.DigestFile), kept in dir's directory of m's name, none
+// when dir is "", under the path as a machine.FileDigest, whose Of says whether it is still the
+// file's. The CLI starts one machine and exits, and the lab starts it before every boot, so hashing
+// the 42 MB vmlinux each time put +26 ms on the first login's clock (#776).
+func fileDigest(path string, m machine.Measure, dir string, now time.Time) ([sha256.Size]byte, error) {
 	if dir == "" {
-		d, err := machine.DigestFile(path, now)
+		d, err := machine.DigestFile(path, m, now)
 		return d.SHA256, err
 	}
 	name := sha256.Sum256([]byte(path))
-	entry := filepath.Join(dir, hex.EncodeToString(name[:]))
+	entry := filepath.Join(dir, m.String(), hex.EncodeToString(name[:]))
 	var kept machine.FileDigest
 	if line, err := os.ReadFile(entry); err == nil && kept.UnmarshalText(line) == nil && kept.Of(path) { // #nosec G304 -- this user's cache
 		return kept.SHA256, nil
 	}
-	d, err := machine.DigestFile(path, now)
+	d, err := machine.DigestFile(path, m, now)
 	if err != nil {
 		return d.SHA256, err
 	}

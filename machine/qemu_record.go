@@ -203,11 +203,6 @@ var runTime = map[string][]string{
 	"mc146818rtc":        {"date"},
 }
 
-// devicePlaces are the device types that are a disk's place and not the machine's: a host asks
-// what it resumes before any VM says how many disks it has, and Resume binds the disks it is
-// given.
-var devicePlaces = []string{"virtio-blk-pci"}
-
 // listed is whether table names prop for a device of type typ.
 func listed(table map[string][]string, typ, prop string) bool {
 	return slices.Contains(table["*"], prop) || slices.Contains(table[typ], prop)
@@ -323,7 +318,7 @@ func deviceFacts(devices []device, objs []qomObject) ([]part, []count, error) {
 	for i, d := range devices {
 		o := objs[i]
 		typ := o.text("type")
-		if string(o.value("hotplugged")) == "true" || slices.Contains(devicePlaces, typ) {
+		if string(o.value("hotplugged")) == "true" {
 			continue
 		}
 		kept = append(kept, named{device: d, obj: o, typ: typ})
@@ -340,6 +335,13 @@ func deviceFacts(devices []device, objs []qomObject) ([]part, []count, error) {
 			addr, err := strconv.Atoi(string(k.obj.value("addr")))
 			if err != nil {
 				return nil, nil, fmt.Errorf("the device %s on the root complex has no slot: %w", k.path, err)
+			}
+			// A place's slot holds a disk's place and nothing else (Spec.Places): a host asks what it
+			// resumes before any VM says how many disks it has, and Resume binds the disks it is
+			// given. The /usr image's disk, on a slot of its own, is the machine's, and its drive
+			// names the image (usrNode).
+			if slot := addr >> 3; slot >= slotDiskBase && slot <= slotDiskMax {
+				continue
 			}
 			k.name = fmt.Sprintf("device %02x.%x", addr>>3, addr&7)
 		case types[k.typ] > 1:

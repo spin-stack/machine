@@ -45,7 +45,7 @@ const (
 	slotNICMax  = 0x19
 
 	// The SCSI controller disks that arrive while the machine runs are added to.
-	// 0x1b-0x1d are free.
+	// 0x1b is the /usr image's (slotUsr), and 0x1c-0x1d are free.
 	slotHotplug = 0x1a
 
 	slotMem = 0x1e
@@ -227,6 +227,10 @@ type Spec struct {
 	QEMU   string
 	Kernel string
 	Initrd string
+
+	// UsrImage, when its Path is set, is the initrd's /usr as a read-only disk the initrd mounts
+	// (UsrImage): a virtio-blk device of serial "usr", for a boot and a restore alike.
+	UsrImage UsrImage
 
 	// Firmware is the directory QEMU loads option ROMs and BIOS blobs from. It
 	// is the `qemu/` directory of a release; without it the machine cannot find
@@ -505,6 +509,13 @@ func (s Spec) validate() error {
 		return errors.New("a TPM with no digest of the initrd to measure: TPM.Initrd is FileSHA256 of Spec.Initrd")
 	case s.TPM.Initrd != [sha256.Size]byte{} && s.Initrd == "":
 		return errors.New("a digest of an initrd for a machine that boots none")
+	case s.UsrImage.Path != "" && s.Initrd == "":
+		return errors.New("a /usr image for a machine with no initrd to mount it")
+	// Every machine with one, a restore's and one without a TPM too: the record names the image by it.
+	case s.UsrImage.Path != "" && s.UsrImage.RootHash == [sha256.Size]byte{}:
+		return errors.New("a /usr image with no root hash: UsrImage.RootHash is UsrImageRootHash of its Path")
+	case s.UsrImage.Path == "" && s.UsrImage.RootHash != [sha256.Size]byte{}:
+		return errors.New("a root hash of a /usr image for a machine that has none")
 	}
 	for i, n := range s.NICs {
 		if err := n.validate(); err != nil {
@@ -521,6 +532,8 @@ func (s Spec) validate() error {
 			return fmt.Errorf("disk %d: serial %q is not 1-20 of A-Z, a-z, 0-9, '-' and '_'", i, d.Serial)
 		case seen[d.Serial]:
 			return fmt.Errorf("disk %d: serial %q is another disk's: a disk is bound to its place by serial", i, d.Serial)
+		case s.UsrImage.Path != "" && d.Serial == usrSerial:
+			return fmt.Errorf("disk %d: serial %q is the /usr image's, which the initrd finds its disk by", i, d.Serial)
 		}
 		seen[d.Serial] = true
 	}
@@ -607,6 +620,9 @@ func (s Spec) Args() ([]string, error) {
 	args = s.appendDevices(args)
 	args, err := s.appendDisks(args)
 	if err != nil {
+		return nil, err
+	}
+	if args, err = s.appendUsrImage(args); err != nil {
 		return nil, err
 	}
 	args = s.appendNICs(args)

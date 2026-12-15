@@ -550,6 +550,23 @@ func TestValidateRefuses(t *testing.T) {
 		{"a digest of an initrd the machine does not boot", func(s *Spec) {
 			s.TPM = TPM{SWTPM: "/swtpm", State: "/tpm", FD: 5, Kernel: [32]byte{1}, Initrd: [32]byte{1}}
 		}},
+		// The initrd mounts the /usr image, and the record names it by its root hash, on every
+		// machine that has one: a restore's, and one with no TPM to measure it, too.
+		{"a /usr image with no initrd to mount it", func(s *Spec) { s.UsrImage = UsrImage{Path: "/initrd.usr", RootHash: [32]byte{1}} }},
+		{"a /usr image with no root hash", func(s *Spec) {
+			s.Initrd, s.UsrImage = "/initrd", UsrImage{Path: "/initrd.usr"}
+		}},
+		{"a restore's /usr image with no root hash", func(s *Spec) {
+			s.Initrd, s.UsrImage, s.Restore = "/initrd", UsrImage{Path: "/initrd.usr"}, true
+		}},
+		{"a root hash of a /usr image the machine does not have", func(s *Spec) {
+			s.Initrd, s.UsrImage.RootHash = "/initrd", [32]byte{1}
+		}},
+		// The initrd finds the /usr image's disk by its serial.
+		{"a place of the /usr image's serial", func(s *Spec) {
+			s.Initrd, s.UsrImage = "/initrd", UsrImage{Path: "/initrd.usr", RootHash: [32]byte{1}}
+			s.Places = []Place{{Serial: "usr", Readonly: true}}
+		}},
 		{"a descriptor set given twice", func(s *Spec) {
 			s.FDSets = []FDSet{{ID: 1, FDs: []FD{{Num: 3}}}, {ID: 1, FDs: []FD{{Num: 4}}}}
 		}},

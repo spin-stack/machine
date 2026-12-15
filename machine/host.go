@@ -10,11 +10,11 @@ import (
 )
 
 // Files are the files QEMU opens by name for s, absolute as s names them: its binary, the
-// kernel, the initrd when s has one, and from Firmware the BIOS, linuxboot_dma.bin and
-// kvmvapic.bin. Start hands QEMU everything else as a descriptor, so a root that holds these at
-// the same paths, and a /dev/null, starts the machine. QEMU opens /dev/null to ask whether the
-// host has OFD locks, and without it locks its images with POSIX locks, which a close of any of
-// its descriptors of the file drops.
+// kernel, the initrd and the /usr image when s has them, and from Firmware the BIOS,
+// linuxboot_dma.bin and kvmvapic.bin. Start hands QEMU everything else as a descriptor, so a root
+// that holds these at the same paths, and a /dev/null, starts the machine. QEMU opens /dev/null
+// to ask whether the host has OFD locks, and without it locks its images with POSIX locks, which a
+// close of any of its descriptors of the file drops.
 //
 // Nothing else is opened by name. A disk, a checkpoint's state and the console are
 // descriptors. QEMU reads /proc, /sys and /dev/urandom when they are there (strace of a boot,
@@ -29,6 +29,9 @@ func (s Spec) Files() []string {
 	files := []string{s.QEMU, s.Kernel}
 	if s.Initrd != "" {
 		files = append(files, s.Initrd)
+	}
+	if s.UsrImage.Path != "" {
+		files = append(files, s.UsrImage.Path)
 	}
 	for _, f := range []string{s.bios(), kernelROM(s.Kernel), vapicROM} {
 		files = append(files, filepath.Join(s.Firmware, f))

@@ -4,11 +4,14 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spin-stack/machine/machine"
 )
 
 // later is a now past every file a test writes, so its change time is not too new to keep.
@@ -21,6 +24,24 @@ func kernelFile(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// usrImage writes a /usr image of two blocks of EROFS and the one block of its dm-verity tree,
+// and says its root hash, the digest of that block.
+func usrImage(t *testing.T) (path string, root [32]byte) {
+	t.Helper()
+	data := make([]byte, 2*4096)
+	binary.LittleEndian.PutUint32(data[1024:], 0xe0f5e1e2)
+	data[1024+12] = 12
+	binary.LittleEndian.PutUint32(data[1024+36:], 2)
+	data[4096] = 'u'
+	first, second := sha256.Sum256(data[:4096]), sha256.Sum256(data[4096:])
+	tree := append(append(first[:], second[:]...), make([]byte, 4096-2*32)...)
+	path = filepath.Join(t.TempDir(), "initrd.usr")
+	if err := os.WriteFile(path, append(data, tree...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, sha256.Sum256(tree)
 }
 
 // forge puts a digest of all 0xff in place of every digest dir keeps, so a test sees which
@@ -55,15 +76,15 @@ func forge(t *testing.T, dir string) [sha256.Size]byte {
 
 func TestTheDigestOfAnUnchangedFileIsTheOneKept(t *testing.T) {
 	path, dir := kernelFile(t, "kernel one"), t.TempDir()
-	got, err := fileDigest(path, dir, later)
+	got, err := fileDigest(path, machine.WholeFile, dir, later)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != sha256.Sum256([]byte("kernel one")) {
 		t.Fatalf("first boot's digest %x is not the file's", got)
 	}
-	forged := forge(t, dir)
-	if got, err := fileDigest(path, dir, later); err != nil || got != forged {
+	forged := forge(t, filepath.Join(dir, "sha256"))
+	if got, err := fileDigest(path, machine.WholeFile, dir, later); err != nil || got != forged {
 		t.Fatalf("second boot hashed the file again (%x, %v): the kept digest was not read", got, err)
 	}
 }
@@ -111,16 +132,16 @@ func TestAChangedFileIsHashedAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, dir := kernelFile(t, "kernel one"), t.TempDir()
-			if _, err := fileDigest(path, dir, later); err != nil {
+			if _, err := fileDigest(path, machine.WholeFile, dir, later); err != nil {
 				t.Fatal(err)
 			}
-			forge(t, dir)
+			forge(t, filepath.Join(dir, "sha256"))
 			change(t, path)
 			content, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := fileDigest(path, dir, later); err != nil || got != sha256.Sum256(content) {
+			if got, err := fileDigest(path, machine.WholeFile, dir, later); err != nil || got != sha256.Sum256(content) {
 				t.Fatalf("after the change the digest is %x (%v), not the file's", got, err)
 			}
 		})
@@ -129,7 +150,7 @@ func TestAChangedFileIsHashedAgain(t *testing.T) {
 
 func TestAFileChangedWithinASecondIsNotKept(t *testing.T) {
 	path, dir := kernelFile(t, "kernel one"), t.TempDir()
-	if _, err := fileDigest(path, dir, time.Now()); err != nil {
+	if _, err := fileDigest(path, machine.WholeFile, dir, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
@@ -139,14 +160,14 @@ func TestAFileChangedWithinASecondIsNotKept(t *testing.T) {
 
 func TestWithNoCacheEveryBootHashes(t *testing.T) {
 	path := kernelFile(t, "kernel one")
-	if got, err := fileDigest(path, "", later); err != nil || got != sha256.Sum256([]byte("kernel one")) {
+	if got, err := fileDigest(path, machine.WholeFile, "", later); err != nil || got != sha256.Sum256([]byte("kernel one")) {
 		t.Fatalf("digest %x (%v), not the file's", got, err)
 	}
 }
 
 func TestAKernelThatIsNotThereIsNamed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vmlinux")
-	if _, err := fileDigest(path, t.TempDir(), later); err == nil || !strings.Contains(err.Error(), path) {
+	if _, err := fileDigest(path, machine.WholeFile, t.TempDir(), later); err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("error %v does not name %s", err, path)
 	}
 }
@@ -156,15 +177,15 @@ func TestAKeptDigestThatIsNotOneIsHashedAgain(t *testing.T) {
 	for name, kept := range map[string]string{"short": "ffff", "not hex": strings.Repeat("zz", sha256.Size)} {
 		t.Run(name, func(t *testing.T) {
 			path, dir := kernelFile(t, "kernel one"), t.TempDir()
-			if _, err := fileDigest(path, dir, later); err != nil {
+			if _, err := fileDigest(path, machine.WholeFile, dir, later); err != nil {
 				t.Fatal(err)
 			}
-			forge(t, dir)
-			entries, err := os.ReadDir(dir)
+			forge(t, filepath.Join(dir, "sha256"))
+			entries, err := os.ReadDir(filepath.Join(dir, "sha256"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry := filepath.Join(dir, entries[0].Name())
+			entry := filepath.Join(dir, "sha256", entries[0].Name())
 			line, err := os.ReadFile(entry)
 			if err != nil {
 				t.Fatal(err)
@@ -172,17 +193,43 @@ func TestAKeptDigestThatIsNotOneIsHashedAgain(t *testing.T) {
 			if err := os.WriteFile(entry, []byte(strings.Replace(string(line), strings.Repeat("ff", sha256.Size), kept, 1)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := fileDigest(path, dir, later); err != nil || got != sha256.Sum256([]byte("kernel one")) {
+			if got, err := fileDigest(path, machine.WholeFile, dir, later); err != nil || got != sha256.Sum256([]byte("kernel one")) {
 				t.Fatalf("digest %x (%v), not the file's", got, err)
 			}
 		})
 	}
 }
 
+// A /usr image's root hash is kept apart from the digest of the same file whole, so the one kept is
+// never read as the other.
+func TestARootHashIsKeptApartFromTheFilesDigest(t *testing.T) {
+	path, root := usrImage(t)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for range 2 {
+		if got, err := fileDigest(path, machine.VerityTree, dir, later); err != nil || got != root {
+			t.Fatalf("the root hash is %x (%v), not the image's %x", got, err, root)
+		}
+		if got, err := fileDigest(path, machine.WholeFile, dir, later); err != nil || got != sha256.Sum256(content) {
+			t.Fatalf("the digest is %x (%v), not the file's", got, err)
+		}
+	}
+	forged := forge(t, filepath.Join(dir, "dm-verity"))
+	if got, err := fileDigest(path, machine.VerityTree, dir, later); err != nil || got != forged {
+		t.Errorf("the root hash was not the one kept (%x, %v)", got, err)
+	}
+	if got, err := fileDigest(path, machine.WholeFile, dir, later); err != nil || got != sha256.Sum256(content) {
+		t.Errorf("the file's digest is %x (%v), the root hash kept for it", got, err)
+	}
+}
+
 func TestTheDigestsLiveInTheUsersCache(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
-	if got, want := digestDir(), filepath.Join(cache, "spin-machine", "sha256"); got != want {
+	if got, want := digestDir(), filepath.Join(cache, "spin-machine"); got != want {
 		t.Errorf("digests kept in %q, want %q", got, want)
 	}
 	t.Setenv("XDG_CACHE_HOME", "")

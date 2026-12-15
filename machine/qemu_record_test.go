@@ -32,14 +32,16 @@ var fakeMachine = map[string]string{
 		{"name": "child[0]", "type": "link<mch>", "value": "/machine/q35/mch"},
 		{"name": "hotplug-handler", "type": "link<hotplug-handler>", "value": "/machine/q35"},
 		{"name": "child[1]", "type": "link<virtio-scsi-pci>", "value": "/machine/peripheral/scsi0"},
-		{"name": "child[3]", "type": "link<virtio-balloon-pci>", "value": "/machine/peripheral-anon/device[1]"}]`,
+		{"name": "child[3]", "type": "link<virtio-balloon-pci>", "value": "/machine/peripheral-anon/device[1]"},
+		{"name": "child[4]", "type": "link<virtio-blk-pci>", "value": "/machine/peripheral/usr"}]`,
 	"isa.0": `[{"name": "child[10]", "type": "link<i8257>", "value": "/lpc/dma[1]"},
 		{"name": "child[2]", "type": "link<i8257>", "value": "/lpc/dma[0]"},
 		{"name": "child[3]", "type": "link<isa-serial>", "value": "/serial"}]`,
 	"/machine/peripheral": `[{"name": "type", "type": "string", "value": "container"},
 		{"name": "vcpu1", "type": "child<host-x86_64-cpu>", "value": "/machine/peripheral/vcpu1"},
 		{"name": "scsi0", "type": "child<virtio-scsi-pci>", "value": "/machine/peripheral/scsi0"},
-		{"name": "disk0", "type": "child<virtio-blk-pci>", "value": "/machine/peripheral/disk0"}]`,
+		{"name": "disk0", "type": "child<virtio-blk-pci>", "value": "/machine/peripheral/disk0"},
+		{"name": "usr", "type": "child<virtio-blk-pci>", "value": "/machine/peripheral/usr"}]`,
 	"/machine/peripheral-anon": `[{"name": "device[1]", "type": "child<virtio-balloon-pci>", "value": "/machine/peripheral-anon/device[1]"},
 		{"name": "device[0]", "type": "child<vmgenid>", "value": "/machine/peripheral-anon/device[0]"}]`,
 
@@ -49,6 +51,9 @@ var fakeMachine = map[string]string{
 		{"name": "max_target", "type": "uint32", "value": 15}, {"name": "parent_bus", "type": "link<bus>", "value": "/machine/q35/pcie.0"},
 		{"name": "iothread-vq-mapping", "type": "list", "value": [{"iothread": "a", "vqs": [0, 1]}]}]`,
 	"/machine/peripheral/disk0": `[{"name": "type", "type": "string", "value": "virtio-blk-pci"}, {"name": "addr", "type": "str", "value": 40}]`,
+	// The /usr image's disk, at 1b.0 and not a place: the machine's.
+	"/machine/peripheral/usr": `[{"name": "type", "type": "string", "value": "virtio-blk-pci"}, {"name": "addr", "type": "str", "value": 216},
+		{"name": "drive", "type": "str", "value": "usr-7bbf288da6ae145c89cd2515f5b"}, {"name": "serial", "type": "str", "value": "usr"}]`,
 	"/machine/peripheral/vcpu1": `[{"name": "type", "type": "string", "value": "host-x86_64-cpu"}, {"name": "hotplugged", "type": "bool", "value": true}]`,
 	"/machine/peripheral-anon/device[0]": `[{"name": "type", "type": "string", "value": "vmgenid"},
 		{"name": "guid", "type": "str", "value": "44e7ea8c-e2ea-46b4-a3e2-edcc112e8753"}]`,
@@ -117,7 +122,7 @@ func fakeTarget(t *testing.T) Target {
 
 // What Target reads of a machine: each device it was started with by its slot or its type, with
 // every property but what is one VM's, what changes while it runs, its links and its children;
-// none of what was hot-plugged and no disk's place; the machine's own options; every RAM block
+// none of what was hot-plugged and no disk's place, but the /usr image's disk; the machine's own options; every RAM block
 // but fw_cfg's; the features its vCPU has on, by their canonical names; and its properties that
 // shape CPUID, but none of its other switches.
 func TestTargetIsWhatTheMachineRuns(t *testing.T) {
@@ -139,6 +144,10 @@ func TestTargetIsWhatTheMachineRuns(t *testing.T) {
 		{"device 1a.0", "virtio-scsi-pci"},
 		{"device 1a.0 addr", "208"},
 		{"device 1a.0 iothread-vq-mapping", `[{"iothread":"a","vqs":[0,1]}]`},
+		{"device 1b.0", "virtio-blk-pci"},
+		{"device 1b.0 addr", "216"},
+		{"device 1b.0 drive", "usr-7bbf288da6ae145c89cd2515f5b"},
+		{"device 1b.0 serial", "usr"},
 		{"device i8257/1", "i8257"},
 		{"device i8257/1 base", "0"},
 		{"device i8257/2", "i8257"},
@@ -254,8 +263,9 @@ func failsReading(p string) func(c call) (string, bool) {
 	}
 }
 
-// path is fakeMachine with the object at p replaced by props.
-func path(p, props string) func(c call) (string, bool) {
+// path is fakeMachine with the object at a path replaced by the props after it, for each path and
+// props of edits.
+func path(edits ...string) func(c call) (string, bool) {
 	return func(c call) (string, bool) {
 		if c.Command != "qom-list-get" {
 			return "", false
@@ -263,8 +273,10 @@ func path(p, props string) func(c call) (string, bool) {
 		var objs []string
 		for _, q := range c.Args["paths"].([]any) {
 			o := fakeMachine[q.(string)]
-			if q == p {
-				o = props
+			for i := 0; i+1 < len(edits); i += 2 {
+				if q == edits[i] {
+					o = edits[i+1]
+				}
 			}
 			objs = append(objs, `{"properties": `+o+`}`)
 		}
@@ -278,6 +290,58 @@ func path(p, props string) func(c call) (string, bool) {
 func ramblocks(text string) func(c call) (string, bool) {
 	b, _ := json.Marshal(map[string]string{"human-readable-text": text})
 	return answer("x-query-ramblock", string(b))
+}
+
+// The record names the /usr image by its disk's drive, the node named by its root hash: a
+// checkpoint resumes into a machine of the same image, and is refused by one of another image or
+// of none, which a guest that reads /usr for as long as it runs would read EIO from.
+func TestARecordNamesTheUsrImage(t *testing.T) {
+	// read is the record of fakeMachine edited as path edits it.
+	read := func(edits ...string) Target {
+		t.Helper()
+		f := &fakeQEMU{answer: func(c call) string {
+			if r, ok := path(edits...)(c); ok {
+				return r
+			}
+			return answering(c)
+		}}
+		tg, err := f.attach(t).Target(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tg
+	}
+	usr := func(drive string) string {
+		return `[{"name": "type", "type": "string", "value": "virtio-blk-pci"}, {"name": "addr", "type": "str", "value": 216},
+			{"name": "drive", "type": "str", "value": "` + drive + `"}, {"name": "serial", "type": "str", "value": "usr"}]`
+	}
+	saved := Saved{Format: FormatMappedRAM, From: fakeTarget(t)}
+	if err := CanResume(saved, read("/machine/peripheral/usr", usr("usr-7bbf288da6ae145c89cd2515f5b"))); err != nil {
+		t.Errorf("a machine of the same /usr image refuses: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		here Target
+		want Difference
+	}{
+		{"another image", read("/machine/peripheral/usr", usr("usr-78aa25b30cc2a62b423a9d63170")),
+			Difference{Part: "device 1b.0 drive", Checkpoint: "usr-7bbf288da6ae145c89cd2515f5b", Here: "usr-78aa25b30cc2a62b423a9d63170", Rule: Same}},
+		{"no image", read(
+			"/machine/q35/pcie.0", `[{"name": "child[2]", "type": "link<virtio-blk-pci>", "value": "/machine/peripheral/disk0"},
+				{"name": "child[0]", "type": "link<mch>", "value": "/machine/q35/mch"},
+				{"name": "child[1]", "type": "link<virtio-scsi-pci>", "value": "/machine/peripheral/scsi0"},
+				{"name": "child[3]", "type": "link<virtio-balloon-pci>", "value": "/machine/peripheral-anon/device[1]"}]`,
+			"/machine/peripheral", `[{"name": "type", "type": "string", "value": "container"},
+				{"name": "vcpu1", "type": "child<host-x86_64-cpu>", "value": "/machine/peripheral/vcpu1"},
+				{"name": "scsi0", "type": "child<virtio-scsi-pci>", "value": "/machine/peripheral/scsi0"},
+				{"name": "disk0", "type": "child<virtio-blk-pci>", "value": "/machine/peripheral/disk0"}]`),
+			Difference{Part: "device 1b.0", Checkpoint: "virtio-blk-pci", Rule: Same}},
+	} {
+		var r *Refusal
+		if err := CanResume(saved, tc.here); !errors.As(err, &r) || !reflect.DeepEqual(r.Differences, []Difference{tc.want}) {
+			t.Errorf("%s: %v, want a refusal of %+v alone", tc.name, err, tc.want)
+		}
+	}
 }
 
 // A resume holds a checkpoint to the Target it is handed, and never asks QEMU what the machine

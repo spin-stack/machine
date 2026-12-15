@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// What QEMU opens by name is the binary, the kernel, the initrd and three files of the firmware
-// directory, whichever BIOS the Spec runs: a root built of them starts the machine (task
-// boot:overhead), so a file missing here is a machine that does not start in spin's root.
+// What QEMU opens by name is the binary, the kernel, the initrd, the /usr image and three files of
+// the firmware directory, whichever BIOS the Spec runs: a root built of them starts the machine
+// (task boot:overhead), so a file missing here is a machine that does not start in spin's root.
 func TestFilesAreWhatQEMUOpensByName(t *testing.T) {
 	rel, err := OpenRelease(tree(t, whole...))
 	if err != nil {
@@ -29,6 +29,10 @@ func TestFilesAreWhatQEMUOpensByName(t *testing.T) {
 	s.Initrd, s.BIOS = "/var/lib/spin/initrd.img", "bios-256k.bin"
 	if got, want := s.Files(), []string{s.QEMU, s.Kernel, s.Initrd, fw("bios-256k.bin"), fw("linuxboot_dma.bin"), fw("kvmvapic.bin")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Files() with an initrd and SeaBIOS = %v, want %v", got, want)
+	}
+	s.UsrImage = UsrImage{Path: "/var/lib/spin/initrd.usr", RootHash: [32]byte{1}}
+	if got, want := s.Files(), []string{s.QEMU, s.Kernel, s.Initrd, s.UsrImage.Path, fw("bios-256k.bin"), fw("linuxboot_dma.bin"), fw("kvmvapic.bin")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Files() with a /usr image = %v, want %v", got, want)
 	}
 }
 
