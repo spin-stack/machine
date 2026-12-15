@@ -236,13 +236,14 @@ func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
 		{"trace", asRoot + "cat /sys/kernel/tracing/trace"},
 		{"journal", asRoot + "journalctl -b -o short-monotonic --no-pager"},
 		{"units", asRoot + "sh " + ledgerUnits},
+		{"filters", asRoot + `sh -c 'for p in /proc/[0-9]*; do f=$(grep Seccomp_filters "$p/status" 2>/dev/null) && echo "$(cat "$p/comm") $f"; done | sort'`},
 	} {
 		if _, fetched[f.name], err = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, f.command); err != nil {
 			return Miss("fetching the %s: %v", f.name, err)
 		}
 	}
 	text, data, trace, journal := LedgerFiles(m.Tree.Name(), m.Rep+1)
-	for name, body := range map[string]string{trace: fetched["trace"], journal: fetched["journal"]} {
+	for name, body := range map[string]string{trace: fetched["trace"], journal: fetched["journal"], journal + ".filters": fetched["filters"]} {
 		if err := os.WriteFile(filepath.Join(m.Keep, name), []byte(body), 0o644); err != nil { //nolint:gosec // for a person, and for Perfetto
 			return fmt.Errorf("keeping %s: %w", name, err)
 		}
