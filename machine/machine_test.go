@@ -848,3 +848,24 @@ func TestPCRsAreTheEventsReplayedFromZero(t *testing.T) {
 		t.Errorf("PCR 9 with an initrd: %x, want the command line's and then the initrd's extend, %x", got, nine)
 	}
 }
+
+// The PCRs a machine with a TPM and an initrd boots to, as every release before #1067 computed
+// them: spin pins PCR 9 from Spec.PCRs (spin-stack/spin#3376), and a machine that gives no /usr
+// image keeps those pins.
+func TestAMachineWithoutAUsrImageBootsToThePCRsItDid(t *testing.T) {
+	s := spec(t)
+	s.Initrd = "/initrd"
+	s.TPM = TPM{SWTPM: "/swtpm", State: "/tpm", FD: 3, Kernel: [32]byte{1}, Initrd: [32]byte{2}}
+	want := map[string][2]string{
+		"sha1":   {"14326af4714bd0fa442f4d482befc95233a5b3a9", "e9352507728c6223c31ced32581424985bc5e40e"},
+		"sha256": {"cb592844121d926f1ca3ad4e1d6fb9d8e260ed6e3216361f7732e975a0e8bbf6", "505072fb616a46c7de5770db1ac625f77e9c27262c165c1308b16a4fae74d868"},
+		"sha384": {"dcae87d56ea61215f323a6263060b6962802b2506f80be2a92cb0c4a1f0680f09c14eeaa6e82c9fa9aecf9524f65c59b", "d1c98bd073e74a661f3f40053945a20f46212f674f73c982d313101010c1a6dac4af1d2c92ab8bf270ecde7d8024da60"},
+		"sha512": {"a825ad6131cee928fdd1601a6d1289f8f4aadb900e2b555dbeda528e218872a7bca4a550acad8fd9e08b010a4a0c3d330844454590580579a8458fbfd3db5322", "2e116cba7605d322c13f495b360c2a3232cbbe46a4b141e067ca852fc98c80aaf6b817bb466f4b747759095347453da7b2680fdb73fcc0bdbcd8c94021ae9cce"},
+	}
+	for _, bank := range PCRBanks {
+		got := s.PCRs(bank)
+		if w := want[bank.Name]; len(got) != 2 || fmt.Sprintf("%x", got[4]) != w[0] || fmt.Sprintf("%x", got[9]) != w[1] {
+			t.Errorf("%s: PCR 4 %x and PCR 9 %x, want %s and %s", bank.Name, got[4], got[9], w[0], w[1])
+		}
+	}
+}
