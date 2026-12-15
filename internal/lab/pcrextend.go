@@ -38,7 +38,7 @@ func buildPcrextend(checkout, dir string) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(x) }()
-	if err := run("dpkg-deb", "-x", debs[0], x); err != nil {
+	if err := run("sh", "-c", fmt.Sprintf("ar p %q data.tar.zst | zstd -dc | tar -x -C %q ./usr/lib/systemd/systemd-pcrextend", debs[0], x)); err != nil {
 		return err
 	}
 	bin := filepath.Join(x, "usr/lib/systemd/systemd-pcrextend")
