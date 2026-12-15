@@ -181,6 +181,17 @@ func (w Work) Install(root *rawroot.Root) error {
 	if err := put("keys/cert.der", "/var/lib/shirudo/keys/cert.der"); err != nil {
 		return err
 	}
+	// The seccomp filters the operator's guest recorded, which the root's executors load instead
+	// of building them (shirudo-operator.sh). A release whose executor records none has none.
+	entries, err := os.ReadDir(filepath.Join(w.dir, "seccomp-cache"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("reading what the operator made: %w", err)
+	}
+	for _, e := range entries {
+		if err := put("seccomp-cache/"+e.Name(), "/usr/lib/systemd/seccomp-cache/"+e.Name()); err != nil {
+			return err
+		}
+	}
 	// Started from the root file system, shirudo has no runtime authority without the drop-in.
 	unit := func(name, wantedBy string) error {
 		if err := put(name, "/etc/systemd/system/"+name); err != nil {

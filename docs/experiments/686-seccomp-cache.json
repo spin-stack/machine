@@ -1,0 +1,18 @@
+{
+  "decision": "carried",
+  "order": 17,
+  "change": "a unit's seccomp filters built once and loaded as BPF: image/systemd/seccomp-cache.patch names a cache entry by the SHA-256 of every input of the executor's seccomp steps and loads its programs instead of building them, and the shirudo operator's guest records the entries of journald, udevd, logind and dbus-broker into the initrd and the root",
+  "where": "image/systemd/seccomp-cache.patch, internal/shirudo/shirudo-operator.sh",
+  "issues": [
+    686,
+    983
+  ],
+  "result": "#686 (#983): first login −25.1 [−29.8, −21.6], p50/p95 831/855 to 806/827, sshd accepting −24.2 [−29.3, −19.4], QEMU's RSS ±0 (lab 49530476759, 60 a side, trees on an ext4 disk where spin-machine keeps the initrd's digest). The ledger: unattributed CPU, where the executors are counted, −17.0 [−21.5, −13.5], and no executor without an entry in the initrd or the root (lab 49530471524, 3 a side); every process's filter count the same on both arms, journald, udevd and its workers 17, logind 26, dbus-broker 3 (lab 49531925957). Above the initrd-only bound of −21.6, as the root's executors load theirs too",
+  "evidence": "measured, 60 a side",
+  "source": "the arm's executor built with the patch and its entries recorded by the operator's guest (exp/seccomp-cache), labs 49530476759, 49530471524, 49531925957",
+  "runs": [
+    49530476759,
+    49530471524,
+    49531925957
+  ]
+}

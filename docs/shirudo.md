@@ -150,6 +150,15 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   modules, a shell and coreutils. What goes with them: dracut's `rd.*` options and its emergency
   shell, which nobody reads on a VM's console, and the root's fsck in the initrd, which the plain
   machine, whose kernel mounts the root, never ran either.
+- The seccomp filters of the units before the login, as BPF, in `/usr/lib/systemd/seccomp-cache`,
+  and the root carries the same entries. The operator's guest restarts journald, udevd and logind
+  with `/run/systemd/seccomp-record` present, and the image's executor records each entry it
+  lacks (docs/image.md, "The rebuilt packages"). The initrd's and the root's executors load those
+  programs instead of building ~27 filters each with libseccomp, the same programs: journald,
+  udevd and its workers 17 filters each, logind 26, dbus-broker 3 on both arms of lab 49531925957.
+  The first login −25.1 [−29.8, −21.6], p50/p95 831/855 to 806/827 (lab 49530476759, #686). An
+  entry is named by every input of the executor's seccomp steps, so a unit whose settings, kernel
+  or libseccomp differ finds none and builds its filters.
 - A coldplug of the block devices alone, a drop-in of the operator's for
   `systemd-udev-trigger.service`. `sysroot.mount` waits for the root's device unit, which only
   udev announces, and nothing else in the initrd waits for a device. The udev database the initrd

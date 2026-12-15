@@ -187,6 +187,23 @@ work=$op/work
 # too, LLVM's alone more than the root has.
 export TMPDIR=$op/tmp
 mkdir -p "$TMPDIR" "$work" "$op/usr-upper" "$op/usr-work"
+# Each unit's seccomp filters, recorded once by the image's systemd-executor where
+# /run/systemd/seccomp-record exists (image/systemd/seccomp-cache.patch): the units before the
+# login that carry filters are restarted to record theirs, and the initrd and the root carry what
+# they recorded, which their executors load instead of building (#686). Before /usr is overlaid,
+# so that the restarted units do not hold the overlay. A release whose executor records nothing
+# leaves the directory empty.
+record=/run/systemd/seccomp-record
+mkdir -p "$record"
+systemctl restart systemd-journald.service systemd-udevd.service systemd-logind.service
+mkdir -p "$work/initrd-include/usr/lib/systemd/seccomp-cache" "$work/seccomp-cache"
+for entry in "$record"/*; do
+	case $entry in "$record/*" | *.tmp) continue ;; esac
+	cp "$entry" "$work/initrd-include/usr/lib/systemd/seccomp-cache/"
+	cp "$entry" "$work/seccomp-cache/"
+done
+rm -rf "$record"
+ls -l "$work/seccomp-cache"
 mount -t overlay overlay -o "lowerdir=/usr,upperdir=$op/usr-upper,workdir=$op/usr-work" /usr
 overlaid=$(sh -c 'echo $$')
 df -h / "$op"

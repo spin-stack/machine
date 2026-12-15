@@ -157,14 +157,22 @@ fixes are Ubuntu's. What changes is the build:
   the package or masked ("Units masked").
 - `systemd-executor` (exec'd for every unit PID 1 starts), udevd and its helpers, systemctl and
   journalctl link libsystemd-shared in statically. PID 1, journald and logind have no such option.
-- No patch today. Upstream's #42858 (v262), which derives a unit's drop-in candidate names once
+- One patch, `seccomp-cache.patch` (#686). An executor names a cache entry by the SHA-256 of
+  every input of its seccomp steps (the kernel, libseccomp, the unit's ExecContext fields and
+  ExecParameters' flags), and where `/usr/lib/systemd/seccomp-cache/<name>` exists it loads that
+  entry's BPF programs at the steps it loads its filters today, in the same order, instead of
+  building them with libseccomp. Without an entry it builds them as before. Where
+  `/run/systemd/seccomp-record` exists it records the entry it lacks. The shirudo operator's guest
+  records the entries of the units before the login and puts them in the initrd and the root
+  (docs/shirudo.md, "The initrd"): the first login −25.1 [−29.8, −21.6] (lab 49530476759). The
+  plain machine has no entries and builds its filters. Upstream's #42858 (v262), which derives a
+  unit's drop-in candidate names once
   per name rather than once per lookup directory, was carried as a backport to 259 until the move
   to 262 (#791): first login −6.5 ms [−9.9, −1.3], 100 boots a side (labs 45090299768,
-  45090326943, 2026-11-23). The Dockerfile applies whatever `image/systemd/*.patch` holds, none
-  included, and fails when `unit_file_expand_dropin_names` is not in the source it built. After the
+  45090326943, 2026-11-23). The Dockerfile applies whatever `image/systemd/*.patch` holds and fails when `unit_file_expand_dropin_names` is not in the source it built. After the
   build it compiles and runs systemd's own `test-engine` and `test-load-fragment`, the two that
   load units and their drop-ins, and `tests-passed.py` fails the build unless meson's log says
-  both passed (#653). A release ships the directory's patches, none included, as
+  both passed (#653). A release ships the directory's patches as
   `usr/share/spin-stack/systemd/`.
 
 Measured on the bench fleet, 20 boots of each interleaved, the first SSH login: stage1 −47, −38

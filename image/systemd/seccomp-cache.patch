@@ -1,0 +1,565 @@
+Description: Load a unit's seccomp filters from a cache instead of building them
+ Every executor builds its unit's seccomp filters with libseccomp before it
+ execs the unit: for SystemCallFilter=@system-service and the settings beside
+ it, ~27 filters and ~400 rule adds, 18-20 ms of CPU for udevd's executor and
+ ~7 ms for journald's on one vCPU, nearly all of it in userspace
+ (spin-stack/machine#686). The filters are a function of the unit's settings,
+ the kernel and libseccomp, not of the boot.
+ .
+ The executor now names a cache entry by the SHA-256 of every input of its
+ seccomp steps: the kernel's release, version and machine, libseccomp's
+ version, API level and native arch, whether seccomp is available,
+ ExecParameters' flags and whether the exec handoff adds write(), and the
+ ExecContext fields each apply_*() step reads, maps and sets sorted. Where
+ /usr/lib/systemd/seccomp-cache/<name> exists it loads that entry's BPF
+ programs with seccomp(SECCOMP_SET_MODE_FILTER) at the two steps the filters
+ are loaded today, in the same order, and builds nothing; PR_SET_MDWE is
+ still asked for first. Without an entry it builds the filters as before.
+ Where /run/systemd/seccomp-record exists, an executor without an entry
+ records one there: each filter that loaded, exported before its load, and
+ the entry renamed into place only if every export succeeded. An entry that
+ does not parse is ignored.
+ .
+ Upstream relevance: systemd#17451 asked for one program per feature;
+ libseccomp#390 (seccomp_precompute) shortens the generation but not the
+ rule adds, which this skips too. Not offered until it has run in production.
+Author: spin-machine <noreply@spin-stack.invalid>
+Forwarded: not-yet
+Last-Update: 2026-12-15
+---
+diff --git a/src/core/exec-invoke.c b/src/core/exec-invoke.c
+index a3b5d02..b9f4616 100644
+--- a/src/core/exec-invoke.c
++++ b/src/core/exec-invoke.c
+@@ -11,6 +11,10 @@
+ #include <sys/mount.h>
+ #include <sys/prctl.h> /* IWYU pragma: keep */
+ #include <sys/statvfs.h>
++#include <sys/utsname.h>
++#include <linux/filter.h>
++#include <linux/seccomp.h>
++#include <sys/syscall.h>
+ #include <unistd.h>
+ 
+ #include "sd-messages.h"
+@@ -58,6 +62,10 @@
+ #include "mount-util.h"
+ #include "mountpoint-util.h"
+ #include "mstack.h"
++#include "fileio.h"
++#include "sort-util.h"
++#include "sha256.h"
++#include "memstream-util.h"
+ #include "namespace-util.h"
+ #include "nsflags.h"
+ #include "nsresource.h"
+@@ -1877,6 +1885,215 @@ static int apply_lock_personality(const ExecContext *c, const ExecParameters *p)
+         return seccomp_lock_personality(personality);
+ }
+ 
++/* spin-machine experiment (#686): a unit's seccomp filters built once and loaded as BPF. The cache
++ * entry's name is the SHA-256 of every input of the seccomp steps below; an executor finds the
++ * entry in SECCOMP_CACHE_DIR and loads its programs in place of building them, at the same two
++ * steps. Where SECCOMP_RECORD_DIR exists, an executor without an entry records one there. */
++#define SECCOMP_CACHE_DIR "/usr/lib/systemd/seccomp-cache"
++#define SECCOMP_RECORD_DIR "/run/systemd/seccomp-record"
++
++static int seccomp_cache_cmp(const uint64_t *a, const uint64_t *b) {
++        return CMP(*a, *b);
++}
++
++static int seccomp_cache_put_map(FILE *f, const char *name, Hashmap *h) {
++        _cleanup_free_ uint64_t *a = NULL;
++        void *k, *v;
++        size_t n = 0;
++
++        a = new(uint64_t, hashmap_size(h) + 1);
++        if (!a)
++                return -ENOMEM;
++        HASHMAP_FOREACH_KEY(v, k, h)
++                a[n++] = ((uint64_t) (uint32_t) PTR_TO_INT(k) << 32) | (uint32_t) PTR_TO_INT(v);
++        typesafe_qsort(a, n, seccomp_cache_cmp);
++        fputs(name, f);
++        FOREACH_ARRAY(i, a, n)
++                fprintf(f, " %" PRIx64, *i);
++        fputc('\n', f);
++        return 0;
++}
++
++static int seccomp_cache_put_set(FILE *f, const char *name, Set *s) {
++        _cleanup_free_ uint64_t *a = NULL;
++        void *v;
++        size_t n = 0;
++
++        a = new(uint64_t, set_size(s) + 1);
++        if (!a)
++                return -ENOMEM;
++        SET_FOREACH(v, s)
++                a[n++] = (uint64_t) (uintptr_t) v;
++        typesafe_qsort(a, n, seccomp_cache_cmp);
++        fputs(name, f);
++        FOREACH_ARRAY(i, a, n)
++                fprintf(f, " %" PRIx64, *i);
++        fputc('\n', f);
++        return 0;
++}
++
++static int seccomp_cache_key(const ExecContext *c, const ExecParameters *p, char **ret) {
++        _cleanup_(memstream_done) MemStream m = {};
++        _cleanup_free_ char *buf = NULL;
++        uint8_t digest[SHA256_DIGEST_SIZE];
++        unsigned long personality = c->personality;
++        struct utsname u;
++        size_t sz;
++        FILE *f;
++        int r;
++
++        if (getenv_bool("SYSTEMD_LOG_SECCOMP") > 0)
++                return -EOPNOTSUPP;
++        if (uname(&u) < 0)
++                return -errno;
++        if (c->lock_personality && personality == PERSONALITY_INVALID) {
++                r = opinionated_personality(&personality);
++                if (r < 0)
++                        return r;
++        }
++
++        f = memstream_init(&m);
++        if (!f)
++                return -ENOMEM;
++        fprintf(f, "v1\n%s\n%s\n%s\nlibseccomp %i.%i.%i api %u native %" PRIu32 " available %i\n",
++                u.release, u.version, u.machine, SCMP_VER_MAJOR, SCMP_VER_MINOR, SCMP_VER_MICRO,
++                sym_seccomp_api_get(), sym_seccomp_arch_native(), is_seccomp_available());
++        fprintf(f, "flags %" PRIx64 " write %i\n", (uint64_t) p->flags, p->exec_fd >= 0 || p->handoff_timestamp_fd >= 0);
++        fprintf(f, "filter allow %i errno %i log-allow %i af-allow %i\n", c->syscall_allow_list, c->syscall_errno,
++                c->syscall_log_allow_list, c->address_families_allow_list);
++        fprintf(f, "mdwe %i rt %i suid %i ns %lx sysctl %i modules %i logs %i clock %i devices %i lockpers %i personality %lx\n",
++                c->memory_deny_write_execute, c->restrict_realtime, c->restrict_suid_sgid,
++                exec_context_restrict_namespaces_set(c) ? c->restrict_namespaces : ULONG_MAX,
++                c->protect_kernel_tunables, c->protect_kernel_modules, c->protect_kernel_logs,
++                c->protect_clock, c->private_devices, c->lock_personality, personality);
++        r = seccomp_cache_put_map(f, "syscall_filter", c->syscall_filter);
++        if (r < 0)
++                return r;
++        r = seccomp_cache_put_map(f, "syscall_log", c->syscall_log);
++        if (r < 0)
++                return r;
++        r = seccomp_cache_put_set(f, "syscall_archs", c->syscall_archs);
++        if (r < 0)
++                return r;
++        r = seccomp_cache_put_set(f, "address_families", c->address_families);
++        if (r < 0)
++                return r;
++        r = memstream_finalize(&m, &buf, &sz);
++        if (r < 0)
++                return r;
++
++        sha256_direct(buf, sz, digest);
++        char *hex = hexmem(digest, sizeof(digest));
++        if (!hex)
++                return -ENOMEM;
++        *ret = hex;
++        return 0;
++}
++
++static int seccomp_cache_check(const char *buf, size_t size) {
++        size_t off = 0;
++
++        while (off < size) {
++                uint32_t hdr[2];
++
++                if (size - off < sizeof(hdr))
++                        return -EBADMSG;
++                memcpy(hdr, buf + off, sizeof(hdr));
++                off += sizeof(hdr);
++                if (hdr[0] > 1 || hdr[1] == 0 || hdr[1] > size - off || hdr[1] % sizeof(struct sock_filter) != 0 ||
++                    hdr[1] / sizeof(struct sock_filter) > BPF_MAXINSNS)
++                        return -EBADMSG;
++                off += hdr[1];
++        }
++        return 0;
++}
++
++static int seccomp_cache_replay(const char *buf, size_t size, uint32_t segment) {
++        size_t off = 0;
++
++        while (off < size) {
++                uint32_t hdr[2];
++
++                memcpy(hdr, buf + off, sizeof(hdr));
++                off += sizeof(hdr);
++                if (hdr[0] == segment) {
++                        struct sock_fprog prog = {
++                                .len = hdr[1] / sizeof(struct sock_filter),
++                                .filter = (struct sock_filter*) (buf + off),
++                        };
++                        if (syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) < 0)
++                                return -errno;
++                }
++                off += hdr[1];
++        }
++        return 0;
++}
++
++/* Looks the unit's entry up: *ret_cache when there is one, else a record fd and its temporary path
++ * where recording is asked for. */
++static void seccomp_cache_setup(
++                const ExecContext *c,
++                const ExecParameters *p,
++                char **ret_cache,
++                size_t *ret_size,
++                int *ret_record_fd,
++                char **ret_record_path) {
++
++        _cleanup_free_ char *key = NULL, *path = NULL, *buf = NULL;
++        size_t size;
++        int r;
++
++        if (!context_has_seccomp(c))
++                return;
++        r = seccomp_cache_key(c, p, &key);
++        if (r < 0) {
++                log_debug_errno(r, "seccomp cache: no key: %m");
++                return;
++        }
++        path = path_join(SECCOMP_CACHE_DIR, key);
++        if (!path)
++                return;
++        r = read_full_file(path, &buf, &size);
++        if (r >= 0) {
++                if (seccomp_cache_check(buf, size) < 0) {
++                        log_warning("seccomp cache: %s is malformed, building the filters", path);
++                        return;
++                }
++                *ret_cache = TAKE_PTR(buf);
++                *ret_size = size;
++                return;
++        }
++        if (r != -ENOENT)
++                log_debug_errno(r, "seccomp cache: reading %s: %m", path);
++        log_debug("seccomp cache: no entry %s, building the filters", key);
++
++        if (access(SECCOMP_RECORD_DIR, F_OK) < 0)
++                return;
++        _cleanup_free_ char *tmp = strjoin(SECCOMP_RECORD_DIR "/", key, ".tmp");
++        if (!tmp)
++                return;
++        int fd = open(tmp, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644);
++        if (fd < 0) {
++                log_debug_errno(errno, "seccomp cache: opening %s: %m", tmp);
++                return;
++        }
++        *ret_record_fd = fd;
++        *ret_record_path = TAKE_PTR(tmp);
++}
++
++static void seccomp_cache_record_done(int fd, const char *tmp) {
++        seccomp_record_to(-EBADF, 0);
++        if (fd < 0)
++                return;
++        _cleanup_free_ char *final = strndup(tmp, strlen(tmp) - STRLEN(".tmp"));
++        if (!final || !seccomp_record_ok() || rename(tmp, final) < 0) {
++                (void) unlink(tmp);
++                log_info("seccomp cache: recording %s failed", tmp);
++                return;
++        }
++        log_info("seccomp cache: recorded %s", final);
++}
++
+ #endif
+ 
+ #if HAVE_LIBBPF
+@@ -6465,6 +6682,12 @@ int exec_invoke(
+                 return log_error_errno(r, "Changing to the requested working directory failed: %m");
+         }
+ 
++#if HAVE_SECCOMP
++        _cleanup_free_ char *sc_cache = NULL, *sc_record_path = NULL;
++        _cleanup_close_ int sc_record_fd = -EBADF;
++        size_t sc_cache_size = 0;
++#endif
++
+         if (needs_sandboxing) {
+                 /* Apply other MAC contexts late, but before seccomp syscall filtering, as those should really be last to
+                  * influence our own codepaths as little as possible. Moreover, applying MAC contexts usually requires
+@@ -6537,6 +6760,18 @@ int exec_invoke(
+                 }
+ 
+ #if HAVE_SECCOMP
++                (void) seccomp_cache_setup(context, params, &sc_cache, &sc_cache_size, &sc_record_fd, &sc_record_path);
++                if (sc_record_fd >= 0)
++                        seccomp_record_to(sc_record_fd, 0);
++                if (sc_cache) {
++                        if (context->memory_deny_write_execute)
++                                (void) prctl_safe(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, 0, 0, 0);
++                        r = seccomp_cache_replay(sc_cache, sc_cache_size, 0);
++                        if (r < 0) {
++                                *exit_status = EXIT_SECCOMP;
++                                return log_error_errno(r, "Failed to load the cached seccomp filters: %m");
++                        }
++                } else {
+                 r = apply_address_families(context, params);
+                 if (r < 0) {
+                         *exit_status = EXIT_ADDRESS_FAMILIES;
+@@ -6614,6 +6849,7 @@ int exec_invoke(
+                         *exit_status = EXIT_SECCOMP;
+                         return log_error_errno(r, "Failed to apply system call log filters: %m");
+                 }
++                }
+ #endif
+ 
+ #if HAVE_LIBBPF
+@@ -6627,11 +6863,18 @@ int exec_invoke(
+ #if HAVE_SECCOMP
+                 /* This really should remain as close to the execve() as possible, to make sure our own code is affected
+                  * by the filter as little as possible. */
+-                r = apply_syscall_filter(context, params);
++                if (sc_record_fd >= 0)
++                        seccomp_record_to(sc_record_fd, 1);
++                if (sc_cache)
++                        r = seccomp_cache_replay(sc_cache, sc_cache_size, 1);
++                else
++                        r = apply_syscall_filter(context, params);
+                 if (r < 0) {
+                         *exit_status = EXIT_SECCOMP;
+                         return log_error_errno(r, "Failed to apply system call filters: %m");
+                 }
++                if (sc_record_fd >= 0)
++                        seccomp_cache_record_done(sc_record_fd, sc_record_path);
+ 
+                 if (keep_seccomp_privileges) {
+                         /* Restore the capability bounding set with what's expected from the service + the
+diff --git a/src/shared/seccomp-util.c b/src/shared/seccomp-util.c
+index d6d6198..9c283f0 100644
+--- a/src/shared/seccomp-util.c
++++ b/src/shared/seccomp-util.c
+@@ -20,6 +20,9 @@
+ #include "af-list.h"
+ #include "alloc-util.h"
+ #include "env-util.h"
++#include "fd-util.h"
++#include "io-util.h"
++#include "memfd-util.h"
+ #include "errno-list.h"
+ #include "log.h"
+ #include "namespace-util.h"
+@@ -41,6 +44,7 @@ DLSYM_PROTOTYPE(seccomp_arch_remove) = NULL;
+ DLSYM_PROTOTYPE(seccomp_attr_set) = NULL;
+ DLSYM_PROTOTYPE(seccomp_init) = NULL;
+ DLSYM_PROTOTYPE(seccomp_load) = NULL;
++DLSYM_PROTOTYPE(seccomp_export_bpf) = NULL;
+ DLSYM_PROTOTYPE(seccomp_release) = NULL;
+ DLSYM_PROTOTYPE(seccomp_rule_add_array) = NULL;
+ DLSYM_PROTOTYPE(seccomp_rule_add_exact) = NULL;
+@@ -245,6 +249,53 @@ int seccomp_arch_from_string(const char *n, uint32_t *ret) {
+         return 0;
+ }
+ 
++static int seccomp_record_fd = -EBADF;
++static uint32_t seccomp_record_segment = 0;
++static bool seccomp_record_broken = false;
++
++bool seccomp_record_ok(void) {
++        return !seccomp_record_broken;
++}
++
++void seccomp_record_to(int fd, uint32_t segment) {
++        seccomp_record_fd = fd;
++        seccomp_record_segment = segment;
++}
++
++static int seccomp_load_and_record(scmp_filter_ctx seccomp) {
++        _cleanup_close_ int mfd = -EBADF;
++        _cleanup_free_ void *buf = NULL;
++        struct stat st;
++        uint32_t hdr[2];
++        size_t n = 0;
++        int r;
++
++        /* Exported before the load: the unit's own filter may refuse what an export needs. */
++        if (seccomp_record_fd >= 0) {
++                mfd = memfd_new("seccomp-record");
++                if (mfd >= 0 && sym_seccomp_export_bpf(seccomp, mfd) >= 0 && fstat(mfd, &st) >= 0) {
++                        n = (size_t) st.st_size;
++                        buf = malloc(n);
++                        if (buf && pread(mfd, buf, n, 0) != (ssize_t) n)
++                                buf = mfree(buf);
++                }
++                if (!buf) {
++                        log_debug("seccomp record: could not export a filter");
++                        seccomp_record_broken = true;
++                }
++        }
++
++        r = sym_seccomp_load(seccomp);
++        if (r < 0 || !buf)
++                return r;
++
++        hdr[0] = seccomp_record_segment;
++        hdr[1] = (uint32_t) n;
++        if (loop_write(seccomp_record_fd, hdr, sizeof(hdr)) < 0 || loop_write(seccomp_record_fd, buf, n) < 0)
++                seccomp_record_broken = true;
++        return r;
++}
++
+ int seccomp_init_for_arch(scmp_filter_ctx *ret, uint32_t arch, uint32_t default_action) {
+         _cleanup_(seccomp_releasep) scmp_filter_ctx seccomp = NULL;
+         int r;
+@@ -1188,7 +1239,7 @@ int seccomp_load_syscall_filter_set(uint32_t default_action, const SyscallFilter
+                         log_warning_errno(r, "Failed to set SCMP_FLTATR_CTL_OPTIMIZE, ignoring: %m");
+ #endif
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -1279,7 +1330,7 @@ int seccomp_load_syscall_filter_set_raw(uint32_t default_action, Hashmap* filter
+                         log_warning_errno(r, "Failed to set SCMP_FLTATR_CTL_OPTIMIZE, ignoring: %m");
+ #endif
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -1504,7 +1555,7 @@ int seccomp_restrict_namespaces(unsigned long retain) {
+                 if (r < 0)
+                         continue;
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -1556,7 +1607,7 @@ int seccomp_protect_sysctl(void) {
+                         continue;
+                 }
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -1593,7 +1644,7 @@ int seccomp_protect_syslog(void) {
+                         continue;
+                 }
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -1773,7 +1824,7 @@ int seccomp_restrict_address_families(Set *address_families, bool allow_list) {
+                         }
+                 }
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -1870,7 +1921,7 @@ int seccomp_restrict_realtime_full(int error_code) {
+                         log_debug_errno(r, "Failed to add sched_setattr() rule for %s, ignoring: %m",
+                                         seccomp_arch_to_string(arch));
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -2013,7 +2064,7 @@ int seccomp_memory_deny_write_execute(void) {
+                                 continue;
+                 }
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -2090,7 +2141,7 @@ int seccomp_restrict_archs(Set *archs) {
+         if (r < 0)
+                 return r;
+ 
+-        r = sym_seccomp_load(seccomp);
++        r = seccomp_load_and_record(seccomp);
+         if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                 return r;
+         if (r < 0)
+@@ -2196,7 +2247,7 @@ int seccomp_restrict_ptrace(void) {
+                 if (r < 0)
+                         return r;
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (r < 0) {
+                         if (ERRNO_IS_NEG_SECCOMP_FATAL(r) || arch == sym_seccomp_arch_native())
+                                 return log_debug_errno(r, "Failed to apply ptrace restrictions for architecture %s: %m",
+@@ -2239,7 +2290,7 @@ int seccomp_lock_personality(unsigned long personality) {
+                         continue;
+                 }
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -2287,7 +2338,7 @@ int seccomp_protect_hostname(void) {
+                         continue;
+                 }
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -2494,7 +2545,7 @@ int seccomp_restrict_suid_sgid(void) {
+                 if (r < 0 && k < 0)
+                         continue;
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -2639,7 +2690,7 @@ int seccomp_suppress_sync(void) {
+                 (void) block_open_flag(seccomp, O_DSYNC);
+ #endif
+ 
+-                r = sym_seccomp_load(seccomp);
++                r = seccomp_load_and_record(seccomp);
+                 if (ERRNO_IS_NEG_SECCOMP_FATAL(r))
+                         return r;
+                 if (r < 0)
+@@ -2670,6 +2721,7 @@ int dlopen_libseccomp(int log_level) {
+                         DLSYM_ARG(seccomp_attr_set),
+                         DLSYM_ARG(seccomp_init),
+                         DLSYM_ARG(seccomp_load),
++                        DLSYM_ARG(seccomp_export_bpf),
+                         DLSYM_ARG(seccomp_release),
+                         DLSYM_ARG(seccomp_rule_add_array),
+                         DLSYM_ARG(seccomp_rule_add_exact),
+diff --git a/src/shared/seccomp-util.h b/src/shared/seccomp-util.h
+index 20f30d8..c663bf9 100644
+--- a/src/shared/seccomp-util.h
++++ b/src/shared/seccomp-util.h
+@@ -22,6 +22,7 @@ extern DLSYM_PROTOTYPE(seccomp_arch_remove);
+ extern DLSYM_PROTOTYPE(seccomp_attr_set);
+ extern DLSYM_PROTOTYPE(seccomp_init);
+ extern DLSYM_PROTOTYPE(seccomp_load);
++extern DLSYM_PROTOTYPE(seccomp_export_bpf);
+ extern DLSYM_PROTOTYPE(seccomp_release);
+ extern DLSYM_PROTOTYPE(seccomp_rule_add_array);
+ extern DLSYM_PROTOTYPE(seccomp_rule_add_exact);
+@@ -113,6 +114,11 @@ int seccomp_parse_syscall_filter(
+                 const char *filename, unsigned line);
+ 
+ int seccomp_restrict_archs(Set *archs);
++
++/* spin-machine experiment (#686): every filter loaded while a record fd is set is appended to it as
++ * (u32 segment, u32 length, BPF instructions). */
++void seccomp_record_to(int fd, uint32_t segment);
++bool seccomp_record_ok(void);
+ int seccomp_restrict_namespaces(unsigned long retain);
+ int seccomp_protect_sysctl(void);
+ int seccomp_protect_syslog(void);
