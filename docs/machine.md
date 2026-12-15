@@ -322,7 +322,9 @@ end, said := m.End()             // the last SHUTDOWN QEMU sent: End{Guest, Reas
 - **`End` is QEMU's word, not an explanation.** A guest that powers itself off ends as
   `GuestShutdown`. A panic ends as `GuestReset`, because `panic=1` reboots the guest and
   `-no-reboot` makes the reboot an end. The machine has no panic device, so QEMU never sends
-  `GUEST_PANICKED`, and only the console tells a panic from a reboot.
+  `GUEST_PANICKED`, and only the console tells a panic from a reboot. `PanicLine` reads a
+  console's lines for one, as `Exit.Panic` does from a console Start reads; a caller whose console
+  Start does not read (spin's runner, whose console is a FIFO) calls it on what it kept.
 - **`GuestMemory` turns the reports on at its first call**, one a second, by setting the
   balloon's polling interval. Set on the command line, the interval would put a timer in every
   boot from its first second. The balloon's id (`balloon0`) gives it a path. The record leaves

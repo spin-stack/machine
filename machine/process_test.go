@@ -774,10 +774,49 @@ type failing struct{ n int }
 
 func (f *failing) Write([]byte) (int, error) { f.n++; return 0, errors.New("full") }
 
-func TestThePanicWatchKeepsTheFirstPanicsLine(t *testing.T) {
+// A console says a panic in the line the kernel's panic() starts, "Kernel panic - ", and closes
+// it with "---[ end Kernel panic - ...]---". Read as lines or watched as Start's console, it says
+// the same.
+func TestAConsoleSaysTheLastPanicsLine(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		console []string
+		want    string
+	}{
+		{"a panic and its end", []string{
+			"[    0.870000] sysrq: Trigger a crash",
+			"[    0.877595] Kernel panic - not syncing: sysrq triggered crash",
+			"[    0.884000] ---[ end Kernel panic - not syncing: sysrq triggered crash ]---",
+			"[    0.884249] Rebooting in 1 seconds..",
+		}, "Kernel panic - not syncing: sysrq triggered crash"},
+		{"only the end", []string{"[    0.884000] ---[ end Kernel panic - not syncing: X ]---"}, "Kernel panic - not syncing: X"},
+		{"an older boot's panic before", []string{
+			"[    1.000000] Kernel panic - not syncing: an older panic",
+			"Kernel panic - not syncing: Attempted to kill init!",
+		}, "Kernel panic - not syncing: Attempted to kill init!"},
+		{"the mark without panic()'s dash", []string{"Kernel panic"}, ""},
+		{"a reboot", []string{"[  10.0] reboot: Restarting system"}, ""},
+		{"nothing", nil, ""},
+	} {
+		got, ok := PanicLine(tc.console)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: PanicLine = %q, %v; want %q", tc.name, got, ok, tc.want)
+		}
+		var out bytes.Buffer
+		c := &panicWatch{w: &out}
+		for _, line := range tc.console {
+			_, _ = c.Write([]byte(line + "\n"))
+		}
+		if got := c.panicked(); got != tc.want {
+			t.Errorf("%s: the watched console says %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestThePanicWatchReadsTheConsoleInPieces(t *testing.T) {
 	var out bytes.Buffer
 	c := &panicWatch{w: &out}
-	for _, s := range []string{"boot\n" + strings.Repeat("x", 600) + "Kernel panic hidden past the cut\n", "[1] Kernel panic - one", "\n[2] Kernel panic - two\n"} {
+	for _, s := range []string{"boot\n" + strings.Repeat("x", 600) + "Kernel panic - hidden past the cut\n", "[1] Kernel panic - one", "\n[2] boot\n"} {
 		if n, err := c.Write([]byte(s)); n != len(s) || err != nil {
 			t.Errorf("Write(%d bytes) = %d, %v", len(s), n, err)
 		}
@@ -785,16 +824,16 @@ func TestThePanicWatchKeepsTheFirstPanicsLine(t *testing.T) {
 	if got := c.panicked(); got != "Kernel panic - one" {
 		t.Errorf("the panic is %q", got)
 	}
-	if !strings.HasSuffix(out.String(), "two\n") {
+	if !strings.HasSuffix(out.String(), "boot\n") {
 		t.Error("the console was not passed on whole")
 	}
 	// A line is kept to 512 bytes, which the mark has to end within, from the line's start.
 	for _, tc := range []struct {
 		pad  int
 		want string
-	}{{500, "Kernel panic"}, {501, ""}} {
+	}{{497, "Kernel panic -"}, {498, ""}} {
 		c := &panicWatch{w: &out}
-		_, _ = c.Write([]byte("a\n" + strings.Repeat("x", tc.pad) + "Kernel panic\n"))
+		_, _ = c.Write([]byte("a\n" + strings.Repeat("x", tc.pad) + "Kernel panic - \n"))
 		if got := c.panicked(); got != tc.want {
 			t.Errorf("a mark after %d bytes: %q, want %q", tc.pad, got, tc.want)
 		}
@@ -806,7 +845,7 @@ func TestThePanicWatchKeepsTheFirstPanicsLine(t *testing.T) {
 		want   string
 	}{
 		{[]string{"[1] Kernel panic - one", "\n", "x\n"}, "Kernel panic - one"},
-		{[]string{"a\n" + strings.Repeat("x", 300), strings.Repeat("x", 201) + "Kernel panic\n"}, ""},
+		{[]string{"a\n" + strings.Repeat("x", 300), strings.Repeat("x", 198) + "Kernel panic - \n"}, ""},
 	} {
 		c := &panicWatch{w: &out}
 		for _, w := range tc.writes {
@@ -819,7 +858,7 @@ func TestThePanicWatchKeepsTheFirstPanicsLine(t *testing.T) {
 	f := &failing{}
 	broken := &panicWatch{w: f}
 	_, _ = broken.Write([]byte("boot\n"))
-	if n, _ := broken.Write([]byte("Kernel panic\n")); n != 13 || broken.panicked() != "Kernel panic" || f.n != 1 {
+	if n, _ := broken.Write([]byte("Kernel panic - x\n")); n != 17 || broken.panicked() != "Kernel panic - x" || f.n != 1 {
 		t.Errorf("a failing console stopped the watch: %d %q, or was written %d times, want once", n, broken.panicked(), f.n)
 	}
 }
