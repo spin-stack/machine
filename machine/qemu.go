@@ -15,9 +15,9 @@ import (
 	"github.com/spin-stack/machine/qmp"
 )
 
-// QEMU is a machine running under QEMU, reached through one of its monitors. It is one caller's
-// at a time: Target keeps what it read without a lock, and nothing orders what two callers would
-// do to the machine at once.
+// QEMU is a machine running under QEMU, reached through one of its monitors. Target keeps what it
+// read without a lock, and nothing orders what two callers would do to the machine at once: the
+// fields two callers' goroutines share are atomic or under a lock (polling, then, held, chained).
 type QEMU struct {
 	c *qmp.Client
 	// record is what Target read, once it has.
