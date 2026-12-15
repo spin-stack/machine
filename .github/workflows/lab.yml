@@ -132,6 +132,11 @@ jobs:
         if: inputs.probe == 'bootchart'
         run: task graphviz
 
+      # exp/spin-initrd-unpack: the shirudo workspace's initrd, its uncompressed archive ahead of
+      # the plain one, as spin's guestinitrd.Shirudo lays it out.
+      - name: Assemble the experiment's initrds
+        run: cat lab-initrd/shirudo-prefix.cpio lab-initrd/vminitd-proxy.lz4 > lab-initrd/shirudo-ws.img && ls -l lab-initrd
+
       # Makes the trees, runs the probe, writes result.json and puts the table on the summary.
       - name: Run the experiment
         run: task lab:ci

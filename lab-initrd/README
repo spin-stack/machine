@@ -1,0 +1,8 @@
+exp/spin-initrd-unpack, throwaway (spin-stack/machine#983): spin's workspace initrds on the bench.
+
+vminitd-proxy.lz4  spin v20261214.01's plain initrd (newc, lz4 -l -9, 11,986,432 bytes unpacked) with
+                   /init's 11,985,056 bytes replaced by as many of a public Go binary's (spin-stack/spin
+                   is private): the same archive, headers and length, lz4 decoding within 1% as fast.
+shirudo-prefix.cpio  the uncompressed archive a shirudo workspace boots ahead of it: v20261213.01's
+                   guest/shirudo at /usr/bin/shirudo, /etc/initrd-release and bootstrap stand-ins.
+Booted with rdinit=/nonexistent: the kernel unpacks the archive, then mounts root= and runs init=.
