@@ -147,8 +147,12 @@ fixes are Ubuntu's. What changes is the build:
   -Dbootloader=enabled -Dshared-lib-tag=tpm2`, and copies only what TPM2 adds into the
   package: the pcr and tpm2 tools, units, generator and data, `systemd-measure`, and
   `systemd-analyze` (for `has-tpm2`), with their own private libraries,
-  `libsystemd-shared-tpm2.so` and `libsystemd-core-tpm2.so`. Everything the boot runs is the
-  first build's and loads no libcrypto. Since 262 Debian packages the TPM2 pieces as
+  `libsystemd-shared-tpm2.so` and `libsystemd-core-tpm2.so`. `systemd-pcrextend` is the
+  exception: `-Dstandalone-binaries=systemd-pcrextend` links it statically against the TPM2
+  build's objects with `--gc-sections`, 0.75 MB, and the package carries that binary under its own
+  name. It is the shirudo initrd's one user of `libsystemd-shared-tpm2.so`, so the initrd no longer
+  carries the 5.75 MB library: the first login −10.6 [−15.7, −7.8] (#1066, lab 49525674216).
+  Everything the boot runs is the first build's and loads no libcrypto. Since 262 Debian packages the TPM2 pieces as
   `systemd-tpm`, which stage1 does not build: the Dockerfile takes the package out of stage1's
   exclusion, and the TPM2 build's files land in it. `60-tpm2-id.rules` is not copied: it calls
   udevd's `tpm2_id` builtin, and udevd is the first build's, without TPM2. tpm2-tss is dlopened, never linked

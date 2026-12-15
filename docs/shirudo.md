@@ -131,7 +131,9 @@ are in shirudo's trusted computing base (shirudo's threat model, "Trust boundari
   libbpf and its two BPF objects), the certificate, the bootstrap settings and
   `shirudo-initrd.service`.
 - `systemd-pcrextend` and `systemd-pcrphase-initrd.service`, which extend PCR 11 with
-  `enter-initrd` before init and `leave-initrd` after it, and what `systemd-pcrextend` loads with
+  `enter-initrd` before init and `leave-initrd` after it. `systemd-pcrextend` is linked
+  standalone (docs/image.md, "The rebuilt packages"), so `libsystemd-shared-tpm2.so` stays out,
+  5.03 of the initrd's 50.86 MB unpacked (#1066). With it comes what `systemd-pcrextend` loads with
   `dlopen()`: tpm2-tss's esys, mu, rc, sys and tcti-device, and libcrypto. shirudo's dracut module
   asks dracut for them (spin-stack/shirudo#2), and `shirudo-gen-initrd --check` refuses an
   initrd without them: the unit runs `systemd-pcrextend --graceful`, which without them measures

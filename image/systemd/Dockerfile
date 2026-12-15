@@ -47,7 +47,7 @@ RUN extra="-Dpcre2=enabled -Dzlib=disabled -Dlink-executor-shared=false -Dlink-u
     test "$(dpkg-parsechangelog -SDate)" = "${prev}" && \
     CONFFLAGS_UPSTREAM="${extra}" dpkg-buildpackage -b -uc -us -j"$(nproc)" && \
     meson introspect --buildoptions obj-* | python3 /build/meson-took.py ${extra} -Dtpm2=disabled -Dopenssl=disabled && \
-    meson introspect --buildoptions tpm2-build | python3 /build/meson-took.py ${extra} -Dtpm2=enabled -Dopenssl=enabled -Dbootloader=enabled -Dshared-lib-tag=tpm2
+    meson introspect --buildoptions tpm2-build | python3 /build/meson-took.py ${extra} -Dtpm2=enabled -Dopenssl=enabled -Dbootloader=enabled -Dshared-lib-tag=tpm2 -Dstandalone-binaries=systemd-pcrextend
 
 COPY image/systemd/tests-passed.py /build/tests-passed.py
 RUN tests="test-engine test-load-fragment" && \
@@ -75,9 +75,10 @@ RUN mkdir -p /debs && cp /build/*.deb /debs/ && \
         test -e "/tmp/systemd/$f" || { echo "ERROR: the systemd and systemd-tpm packages have no $f"; exit 1; }; \
     done && \
     ! find /tmp/systemd -path '*/sysinit.target.wants/*' -o -path '*/sockets.target.wants/*' | grep -E 'pcr|tpm2' && \
+    ! ldd /tmp/systemd/usr/lib/systemd/systemd-pcrextend | grep libsystemd && \
     tpm2_out=$(LD_LIBRARY_PATH="$(dirname "$so")" /tmp/systemd/usr/bin/systemd-analyze has-tpm2 2>&1 || true) && \
     case "$tpm2_out" in *"+libraries"*) ;; *) echo "ERROR: systemd-analyze has-tpm2: $tpm2_out"; exit 1 ;; esac && \
-    echo "OK: $(ls /debs | wc -l) packages, libsystemd-shared without the LSMs it was built without, the executor static, journalctl --grep, TPM2 with its libraries"
+    echo "OK: $(ls /debs | wc -l) packages, libsystemd-shared without the LSMs it was built without, the executor static, journalctl --grep, TPM2 with its libraries, systemd-pcrextend standalone"
 
 FROM scratch AS debs
 COPY --from=build /debs/ /

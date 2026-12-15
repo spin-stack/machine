@@ -1,0 +1,17 @@
+{
+  "decision": "carried",
+  "order": 16,
+  "change": "systemd-pcrextend linked standalone (-Dstandalone-binaries=systemd-pcrextend in the TPM2 build, 0.75 MB with --gc-sections), so that the shirudo initrd, whose one user of libsystemd-shared-tpm2.so it is, no longer carries the 5.75 MB library: 50.86 to 45.83 MB unpacked, 18.04 to 16.17 MB of zstd",
+  "where": "image/systemd/tpm2.mk",
+  "issues": [
+    1066,
+    983
+  ],
+  "result": "#1066 (#983): first login −10.6 [−15.7, −7.8], p50/p95 832/849 to 821/835, sshd accepting −12.4 [−15.6, −8.8], QEMU's RSS −5.7 MiB (lab 49525674216, 60 a side, trees on an ext4 disk where spin-machine keeps the initrd's digest, so no boot hashed it on its clock). In the ledger PID 1 −8.5 [−15.4, −2.4], what the kernel's unpack of 5.03 MB fewer at ~0.69 MB/ms predicts, and before QEMU's exec equal on both arms (31.4 and 31.3 ms); both arms extended PCR 11 with enter-initrd and leave-initrd in every boot (lab 49525710822, 3 a side)",
+  "evidence": "measured, 60 a side",
+  "source": "the arm's initrd made by the operator's dracut with the binary this build makes in place of the release's (exp/pcrextend-trim), labs 49525674216, 49525710822",
+  "runs": [
+    49525674216,
+    49525710822
+  ]
+}
