@@ -165,13 +165,7 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 		t.Fatalf("the kernel has tpm_crb and the guest no /dev/tpm0 or /dev/tpmrm0:\n%s", tail([]byte(src.said()), 3000))
 	}
 	measured(t, src, s)
-	// The firmware hands the kernel a TPM whose platform hierarchy it closed (#1051).
-	src.type_(t, "/usr/local/bin/spin-tpmcheck platform || echo TPMCHECK-EXIT-$((5+5))")
-	platform := regexp.MustCompile(`SPIN-TPM-PLATFORM (open|closed)\r?\n|TPMCHECK-EXIT-10`)
-	src.await(t, platform, 60*time.Second)
-	if got := platform.FindStringSubmatch(src.said()); got[1] != "closed" {
-		t.Errorf("the guest holds the TPM's platform authority: %q\n%s", got[0], tail([]byte(src.said()), 2000))
-	}
+	platformClosed(t, src)
 	saved := run(t, src, "write")
 	if saved[1] == strings.Repeat("0", 64) || saved[2] == "none" {
 		t.Fatalf("PCR 16 or the NV index is not written: %v", saved)
@@ -210,6 +204,8 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 		if got := run(t, dst, "read"); strings.Join(got, " ") != strings.Join(saved, " ") {
 			t.Errorf("the restored guest reads %v from its TPM, and saved %v", got, saved)
 		}
+		// Restored, the TPM skips Startup and keeps the hierarchy closed as it was saved.
+		platformClosed(t, dst)
 		dst.Kill()
 		// The disk's lock is on the description QEMU was handed, which this holds until closed.
 		_ = d.Close()
@@ -278,3 +274,19 @@ var tpmcheckSaid = regexp.MustCompile(`SPIN-TPM p256=([0-9a-f]+) pcr16=([0-9a-f]
 // tpmLogSaid is the last line tpmcheck log printed, whole: until it ends, events= and replayed= are
 // what was printed so far (#788). The event and PCR lines come before it.
 var tpmLogSaid = regexp.MustCompile(`SPIN-TPM-LOG events=(\d+) replayed=(\S+)\r?\n`)
+
+// platformClosed holds that g's TPM was handed to the kernel with its platform hierarchy closed by
+// the firmware (#1051).
+func platformClosed(t *testing.T, g *guest) {
+	t.Helper()
+	g.type_(t, "/usr/local/bin/spin-tpmcheck platform || echo TPMCHECK-EXIT-$((5+5))")
+	platform := regexp.MustCompile(`SPIN-TPM-PLATFORM (open|closed)\r?\n|TPMCHECK-EXIT-10`)
+	g.await(t, platform, 60*time.Second)
+	switch got := platform.FindStringSubmatch(g.said()); got[1] {
+	case "closed":
+	case "open":
+		t.Errorf("the guest holds the TPM's platform authority\n%s", tail([]byte(g.said()), 2000))
+	default:
+		t.Errorf("spin-tpmcheck platform failed\n%s", tail([]byte(g.said()), 2000))
+	}
+}
