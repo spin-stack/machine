@@ -133,6 +133,30 @@ func TestACheckpointTellsItsPhasesInOrder(t *testing.T) {
 	}
 }
 
+// spin's runner continues a held guest from its hold's timer, beside whatever else asks the
+// machine: two calls that end a checkpoint's phases at once tell its last phase once, and the race
+// detector sees no write to what the checkpoint left for them.
+func TestTwoCallsEndingACheckpointAtOnceTellItsLastPhaseOnce(t *testing.T) {
+	m := (&fakeQEMU{answer: saving()}).attach(t)
+	p := &phases{}
+	if _, _, err := m.Checkpoint(ctx(t), image(t, "raw").File, SaveOptions{Phases: p.tell}, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var both sync.WaitGroup
+	for _, end := range []func(context.Context) error{m.Hold, m.Continue} {
+		both.Go(func() {
+			if err := end(ctx(t)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	both.Wait()
+	names := p.names()
+	if last := names[len(names)-1]; len(names) != 6 || (last != "GuestHeld" && last != "GuestRunning") {
+		t.Fatalf("phases %v, want the checkpoint's and one last", names)
+	}
+}
+
 // A resume tells its phases: a full load its state loaded before the guest runs, one saved stopped
 // the guest running once it is continued, and a fast one the guest running first, and its state
 // loaded from Loaded.

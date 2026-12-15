@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,9 +27,11 @@ type QEMU struct {
 	polling atomic.Bool
 	// then is the Phases of the checkpoint or fast resume whose last phase another call tells:
 	// Continue or Hold after a checkpoint, Loaded after a fast resume. data is the fast resume's
-	// state's data, for the StateLoaded Loaded tells.
-	then func(Phase)
-	data int64
+	// state's data, for the StateLoaded Loaded tells. Under thenMu, since spin's runner continues
+	// a held guest from its hold's timer, beside whatever else asks the machine (leave, last).
+	thenMu sync.Mutex
+	then   func(Phase)
+	data   int64
 	// held is each disk SetDiskLimit holds, which the probe's watch reads from its own goroutine.
 	held heldDisks
 	// chained is whether QEMU refused query-blockstats' x-flat (DiskUsage). Atomic because spin's
@@ -180,8 +183,8 @@ func (m *QEMU) Hold(ctx context.Context) error {
 	if _, err := qmp.Do(ctx, m.c, blockdevSetActive, activeArgs{Active: true}); err != nil {
 		return fmt.Errorf("taking the machine's disks back: %w", err)
 	}
-	tell(m.then, GuestHeld{At: time.Now()})
-	m.then = nil
+	then, _ := m.last()
+	tell(then, GuestHeld{At: time.Now()})
 	return nil
 }
 
@@ -252,8 +255,8 @@ func (m *QEMU) Continue(ctx context.Context) error {
 	if _, err := qmp.Do(ctx, m.c, qmp.Cont, qmp.None{}); err != nil {
 		return fmt.Errorf("continuing the machine: %w", err)
 	}
-	tell(m.then, GuestRunning{At: time.Now()})
-	m.then = nil
+	then, _ := m.last()
+	tell(then, GuestRunning{At: time.Now()})
 	return nil
 }
 

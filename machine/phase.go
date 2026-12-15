@@ -98,6 +98,22 @@ func tell(p func(Phase), ph Phase) {
 	}
 }
 
+// leave keeps p, and data, for the call that tells its last phase (then).
+func (m *QEMU) leave(p func(Phase), data int64) {
+	m.thenMu.Lock()
+	defer m.thenMu.Unlock()
+	m.then, m.data = p, data
+}
+
+// last takes what leave kept, so that one call tells the last phase and any after it tells nothing.
+func (m *QEMU) last() (func(Phase), int64) {
+	m.thenMu.Lock()
+	defer m.thenMu.Unlock()
+	p, data := m.then, m.data
+	m.then = nil
+	return p, data
+}
+
 // written is how many bytes of data f holds, which a sparse mapped-ram state has fewer of than its
 // length, or 0 where the file system does not say.
 func written(f *os.File) int64 {
