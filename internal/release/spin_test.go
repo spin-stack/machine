@@ -3,10 +3,12 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spin-stack/go-tools/versions"
 )
 
 // registry serves a spin release as ghcr.io does: an anonymous token for repo, the manifest by
@@ -46,7 +50,8 @@ func registry(t *testing.T, repo string, files map[string][]byte, corrupt string
 			_, _ = w.Write([]byte(`{"token":"anonymous"}`))
 		case r.Header.Get("Authorization") != "Bearer anonymous":
 			w.WriteHeader(http.StatusUnauthorized)
-		case r.URL.Path == "/v2/"+repo+"/manifests/"+digest:
+		// as ghcr.io does, an OCI manifest is served only to a client that says it reads one
+		case r.URL.Path == "/v2/"+repo+"/manifests/"+digest && r.Header.Get("Accept") == "application/vnd.oci.image.manifest.v1+json":
 			_, _ = w.Write(manifest)
 		case strings.HasPrefix(r.URL.Path, "/v2/"+repo+"/blobs/") && blobs[strings.TrimPrefix(r.URL.Path, "/v2/"+repo+"/blobs/")] != nil:
 			_, _ = w.Write(blobs[strings.TrimPrefix(r.URL.Path, "/v2/"+repo+"/blobs/")])
@@ -76,6 +81,7 @@ func TestASpinReleaseIsUnpackedOnlyWhenItIsThePinnedSignedOne(t *testing.T) {
 	signed := func(string) error { return nil }
 	for _, tc := range []struct {
 		name, corrupt, pin string
+		pad                bool
 		verify             func(string) error
 		want               string
 	}{
@@ -83,9 +89,18 @@ func TestASpinReleaseIsUnpackedOnlyWhenItIsThePinnedSignedOne(t *testing.T) {
 		{name: "another manifest", pin: "sha256:" + strings.Repeat("0", 64), want: "404"},
 		{name: "a file not its manifest's", corrupt: SpinTarball, want: "the spin release's manifest says"},
 		{name: "a signature not spin's", verify: func(string) error { return fmt.Errorf("not spin's") }, want: "not spin's"},
+		// A manifest is read to its first MiB, and one past it is not the one pinned.
+		{name: "a manifest past a MiB", pad: true, want: "versions.yaml pins"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, digest := registry(t, repo, files, tc.corrupt)
+			served := files
+			if tc.pad {
+				served = map[string][]byte{strings.Repeat("x", 1<<20): []byte("a file named past a MiB")}
+				for name, body := range files {
+					served[name] = body
+				}
+			}
+			s, digest := registry(t, repo, served, tc.corrupt)
 			pin, verify := digest, signed
 			if tc.pin != "" {
 				pin = tc.pin
@@ -107,5 +122,49 @@ func TestASpinReleaseIsUnpackedOnlyWhenItIsThePinnedSignedOne(t *testing.T) {
 				t.Fatalf("fetchSpin = %v (unpacked: %v), want an error saying %q and nothing unpacked", err, unpacked == nil, tc.want)
 			}
 		})
+	}
+}
+
+// A spin release is fetched only when versions.yaml pins one.
+func TestASpinReleaseIsFetchedOnlyWhenOneIsPinned(t *testing.T) {
+	none, err := versions.Parse([]byte("[]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := FetchSpin(context.Background(), none, t.TempDir()); err == nil || !strings.Contains(err.Error(), "there is no spin in") {
+		t.Errorf("FetchSpin with no spin pinned: %v", err)
+	}
+}
+
+// A registry that answers a pull with no token gives none to pull with.
+func TestAnAnswerWithNoTokenIsNoToken(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	t.Cleanup(s.Close)
+	if token, err := pullToken(context.Background(), s.Client(), s.URL, "spin-stack/spin-release"); err == nil || !strings.Contains(err.Error(), "none in the answer") {
+		t.Errorf("pullToken = %q, %v; want none", token, err)
+	}
+}
+
+// brokenAfter yields body, then fails: a download cut after its last byte arrived.
+type brokenAfter struct{ body io.Reader }
+
+func (b brokenAfter) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if err == io.EOF {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+// A download that fails is not written, even when every byte it was to carry arrived.
+func TestADownloadThatFailsIsNotWritten(t *testing.T) {
+	body := []byte("the tarball")
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(body))
+	path := filepath.Join(t.TempDir(), SpinTarball)
+	if err := writeDigested(brokenAfter{bytes.NewReader(body)}, path, digest); err == nil || !strings.Contains(err.Error(), "writing") {
+		t.Errorf("writeDigested of a failed download = %v", err)
+	}
+	if err := writeDigested(bytes.NewReader(body), path, digest); err != nil {
+		t.Errorf("writeDigested of the download = %v", err)
 	}
 }
