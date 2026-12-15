@@ -69,10 +69,11 @@ func NewKey() (*Key, error) {
 const spinOwner = "spin-owner"
 
 // ownerCert is signer certified by ca as spin's control plane certifies a workspace owner's key
-// (spin's sshca): a user certificate for spinOwner, with the extensions spin gives it.
+// (spin's sshca): a user certificate for spinOwner, with the extensions spin gives it and a serial
+// of its own, which sshd logs to tell one login's certificate from another's.
 func ownerCert(ca, signer xssh.Signer) (xssh.Signer, error) {
 	now := time.Now()
-	cert := &xssh.Certificate{Key: signer.PublicKey(), Serial: 1, KeyId: "spin-machine-lab", CertType: xssh.UserCert,
+	cert := &xssh.Certificate{Key: signer.PublicKey(), Serial: rand.Uint64(), KeyId: "spin-machine-lab", CertType: xssh.UserCert,
 		ValidPrincipals: []string{spinOwner}, ValidAfter: uint64(now.Add(-time.Minute).Unix()), ValidBefore: uint64(now.Add(24 * time.Hour).Unix()),
 		Permissions: xssh.Permissions{Extensions: map[string]string{"permit-pty": "", "permit-agent-forwarding": "", "permit-port-forwarding": ""}}}
 	if err := cert.SignCert(crand.Reader, ca); err != nil {

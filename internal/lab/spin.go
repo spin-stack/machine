@@ -256,7 +256,8 @@ var spinBootFlags = []string{"initrd", "init", "root", "lockdown", "cpus", "max-
 func overriding(flags []string) []string {
 	var why []string
 	for _, f := range flags {
-		if name, ok := strings.CutPrefix(strings.SplitN(f, "=", 2)[0], "--"); ok && slices.Contains(spinBootFlags, name) {
+		flag, _, _ := strings.Cut(f, "=")
+		if name, ok := strings.CutPrefix(flag, "--"); ok && slices.Contains(spinBootFlags, name) {
 			why = append(why, fmt.Sprintf("--%s is spin's, and the tree or the run gives its own", name))
 		}
 	}
