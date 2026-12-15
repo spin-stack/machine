@@ -26,6 +26,9 @@ type Experiment struct {
 	// boot: the result's own directory.
 	Keep string
 	Log  io.Writer
+	// Spin fetches the released spin that makes the spin machine, asked only when the options
+	// boot it.
+	Spin func(context.Context) (*Spin, error)
 }
 
 // Run measures every tree, interleaved - repetition after repetition, each tree and row in turn,
@@ -64,6 +67,28 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 			return nil, fmt.Errorf("making tree %s's shirudo machine: %w", t.Name(), err)
 		}
 	}
+	// A tree's spin machine is made by spin for each experiment that boots it, before anything
+	// is measured, and checked against what the lab boots (spinBoot, samePCRs).
+	spins := map[*Tree]*spinMachine{}
+	var spin *Spin
+	for i, t := range e.Trees {
+		if treeOpts[t]["machine"] != machineSpin {
+			continue
+		}
+		if spin == nil {
+			if e.Spin == nil {
+				return nil, fmt.Errorf("tree %s boots spin's machine, and the experiment was given no spin release to make it", t.Name())
+			}
+			if spin, err = e.Spin(ctx); err != nil {
+				return nil, fmt.Errorf("the spin release that makes spin's machine: %w", err)
+			}
+		}
+		sm, err := t.makeSpin(ctx, spin, filepath.Join(e.Scratch, fmt.Sprintf("spin%d", i)), treeOpts[t], e.Log)
+		if err != nil {
+			return nil, fmt.Errorf("making tree %s's spin machine: %w", t.Name(), err)
+		}
+		spins[t] = sm
+	}
 	key, err := NewKey()
 	if err != nil {
 		return nil, err
@@ -99,7 +124,7 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		m := &Measurement{Tree: t, Row: row, Rep: rep, Options: treeOpts[t], Dir: dir, Socks: socks, Keep: e.Keep, Key: key,
+		m := &Measurement{Tree: t, Row: row, Rep: rep, Options: treeOpts[t], Dir: dir, Socks: socks, Keep: e.Keep, Key: key, Spin: spin, spin: spins[t],
 			values: map[string]float64{}, detail: map[string]float64{}, log: e.Log}
 		m.Cleanup(removeAll(dir))
 		m.Cleanup(removeAll(socks))

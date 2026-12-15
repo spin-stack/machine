@@ -4,6 +4,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -220,7 +221,7 @@ func options(pairs []string) (lab.Options, error) {
 func labRun(probes map[string]lab.Probe) *cobra.Command {
 	var specs, opts []string
 	var reps int
-	var out string
+	var out, spin string
 	c := &cobra.Command{
 		Use:   "run PROBE [TREE...]",
 		Short: "Run a probe over trees, interleaved, and write result.json",
@@ -256,7 +257,9 @@ several in one value. Exits 1 when a measurement was lost, 2 when the experiment
 			if err := os.MkdirAll(out, 0o755); err != nil {
 				return couldNot(fmt.Errorf("making %s: %w", out, err))
 			}
-			r, err := lab.Experiment{Probe: p, Trees: ts, Reps: reps, Options: o, Scratch: scratch, Keep: out, Log: c.ErrOrStderr()}.Run(c.Context())
+			src := sources(root, c.ErrOrStderr())
+			r, err := lab.Experiment{Probe: p, Trees: ts, Reps: reps, Options: o, Scratch: scratch, Keep: out, Log: c.ErrOrStderr(),
+				Spin: func(ctx context.Context) (*lab.Spin, error) { return src.Spin(ctx, spin) }}.Run(c.Context())
 			if err != nil {
 				return couldNot(err)
 			}
@@ -267,9 +270,10 @@ several in one value. Exits 1 when a measurement was lost, 2 when the experiment
 		},
 	}
 	c.Flags().StringArrayVar(&specs, "tree", nil, "a tree made for this run, NAME=SPEC")
-	c.Flags().StringArrayVar(&opts, "opt", nil, "a probe option, NAME=VALUE (the shape, spin's on the shirudo machine unless given: machine (shirudo or plain), cpus, max-cpus, memory, max-memory, hotplug-disks, flags; and the probe's own)")
+	c.Flags().StringArrayVar(&opts, "opt", nil, "a probe option, NAME=VALUE (the shape, spin's unless given: machine (spin for ssh-first's default, shirudo or plain), cpus, max-cpus, memory, max-memory, hotplug-disks, flags; and the probe's own)")
 	c.Flags().IntVar(&reps, "reps", 10, "repetitions of each tree")
 	c.Flags().StringVar(&out, "out", "", "where result.json goes (default _output/lab/results/TIME-PROBE)")
+	c.Flags().StringVar(&spin, "spin", "", "a spin-controlplane tarball built by hand, for machine=spin, in place of versions.yaml's spin release; the result names it local")
 	return c
 }
 
@@ -326,7 +330,8 @@ the table. Exits 1 when a measurement was lost, 2 when the ladder could not run.
 			if err != nil {
 				return couldNot(err)
 			}
-			l, err := lab.RunLadder(c.Context(), ts, reps, scratch, c.ErrOrStderr())
+			src := sources(root, c.ErrOrStderr())
+			l, err := lab.RunLadder(c.Context(), ts, reps, scratch, func(ctx context.Context) (*lab.Spin, error) { return src.Spin(ctx, "") }, c.ErrOrStderr())
 			if err != nil {
 				return couldNot(err)
 			}

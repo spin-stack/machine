@@ -70,7 +70,7 @@ func TestAProbeBootsTheShirudoMachineOnlyOnATreeThatCan(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := Probes[tc.probe]
-			o, err := settle(p, nil)
+			o, err := settle(p, Options{"machine": machineShirudo})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +244,7 @@ func TestATreeWhoseShirudoIsBuiltRunsOnlyOnTheShirudoMachine(t *testing.T) {
 	withShirudo(t, tr.Dir, true)
 	tr.Manifest.Parts = map[string]Part{"shirudo": {Source: "built from shirudo 2081a2dc"}}
 	p := Probes["ssh-first"]
-	o, _ := settle(p, nil)
+	o, _ := settle(p, Options{"machine": machineShirudo})
 	if err := CanRun(p, o, tr); err != nil {
 		t.Errorf("CanRun on the shirudo machine = %v", err)
 	}

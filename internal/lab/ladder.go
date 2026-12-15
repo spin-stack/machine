@@ -34,7 +34,7 @@ var ladderProbes = []string{"ssh-first", "restore-first", "prestart", "initcalls
 
 // RunLadder measures trees, oldest release first, with each ladder probe over those whose
 // spin-machine can run it.
-func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, log io.Writer) (*Ladder, error) {
+func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, spin func(context.Context) (*Spin, error), log io.Writer) (*Ladder, error) {
 	l := &Ladder{Cannot: map[string]map[string]string{}}
 	for _, t := range trees {
 		l.Releases = append(l.Releases, t.Name())
@@ -69,7 +69,7 @@ func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, log
 			continue
 		}
 		_, _ = fmt.Fprintf(log, "ladder: %s over %d of %d releases\n", name, len(can), len(trees))
-		r, err := Experiment{Probe: p, Trees: can, Reps: reps, Scratch: scratch, Log: log}.Run(ctx)
+		r, err := Experiment{Probe: p, Trees: can, Reps: reps, Scratch: scratch, Log: log, Spin: spin}.Run(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("the ladder's %s: %w", name, err)
 		}
@@ -112,7 +112,7 @@ const (
 // path. A release whose spin-machine cannot run it is in Cannot, as a ladder probe is.
 func (l *Ladder) MeasureFloor(ctx context.Context, release, floor *Tree, reps int, scratch string, log io.Writer) error {
 	p := Probes["ssh-first"]
-	opts, err := settle(p, Options{"login": "lane"})
+	opts, err := settle(p, Options{"login": "lane", "machine": machineShirudo})
 	if err != nil {
 		return err
 	}

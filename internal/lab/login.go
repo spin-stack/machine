@@ -3,6 +3,7 @@
 package lab
 
 import (
+	crand "crypto/rand"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -26,6 +27,12 @@ type Key struct {
 	// SpinsPath is a login the way spin makes one (the login option's "spin", the default) rather
 	// than the lane's: see spinsPath.
 	SpinsPath bool
+
+	// ca is the experiment's user CA, which spin's machine's sshd trusts in place of the
+	// installation's, and owner the login key certified by it as spin certifies a workspace
+	// owner's (Certified).
+	ca    xssh.PublicKey
+	owner xssh.Signer
 }
 
 // NewKey makes the keys for one experiment.
@@ -40,7 +47,55 @@ func NewKey() (*Key, error) {
 	if err := errors.Join(errLogin, errHost); err != nil {
 		return nil, fmt.Errorf("making the keys: %w", err)
 	}
-	return &Key{Signer: signer, public: xssh.MarshalAuthorizedKey(signer.PublicKey()), hostKey: string(pem.EncodeToMemory(block))}, nil
+	ca, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		return nil, fmt.Errorf("making the keys: %w", err)
+	}
+	caSigner, err := xssh.NewSignerFromKey(ca)
+	if err != nil {
+		return nil, fmt.Errorf("making the keys: %w", err)
+	}
+	owner, err := ownerCert(caSigner, signer)
+	if err != nil {
+		return nil, err
+	}
+	return &Key{Signer: signer, public: xssh.MarshalAuthorizedKey(signer.PublicKey()), hostKey: string(pem.EncodeToMemory(block)),
+		ca: caSigner.PublicKey(), owner: owner}, nil
+}
+
+// spinOwner is the principal spin's handoff lets in (spin's guestpath.OwnerPrincipal, written to
+// the AuthorizedPrincipalsFile of its sshd policy at every launch): its sshd takes a certificate
+// of the installation's CA for it, and no key without one (sshauth.SSHDPolicy).
+const spinOwner = "spin-owner"
+
+// ownerCert is signer certified by ca as spin's control plane certifies a workspace owner's key
+// (spin's sshca): a user certificate for spinOwner, with the extensions spin gives it.
+func ownerCert(ca, signer xssh.Signer) (xssh.Signer, error) {
+	now := time.Now()
+	cert := &xssh.Certificate{Key: signer.PublicKey(), Serial: 1, KeyId: "spin-machine-lab", CertType: xssh.UserCert,
+		ValidPrincipals: []string{spinOwner}, ValidAfter: uint64(now.Add(-time.Minute).Unix()), ValidBefore: uint64(now.Add(24 * time.Hour).Unix()),
+		Permissions: xssh.Permissions{Extensions: map[string]string{"permit-pty": "", "permit-agent-forwarding": "", "permit-port-forwarding": ""}}}
+	if err := cert.SignCert(crand.Reader, ca); err != nil {
+		return nil, fmt.Errorf("certifying the login key: %w", err)
+	}
+	return xssh.NewCertSigner(cert, signer)
+}
+
+// Certified is k logging in with its certificate, as spin's login to spin's machine does.
+func (k *Key) Certified() *Key {
+	c := *k
+	c.Signer = k.owner
+	return &c
+}
+
+// userCAPath is where spin's supervisor installs the installation's user CA, which the image's
+// sshd_config names as TrustedUserCAKeys (spin's supervisor config, UserCAPath).
+const userCAPath = "/etc/ssh/spin_user_ca.pub"
+
+// caEdit is k's CA installed where spin's supervisor installs the installation's: the stand-in
+// daemon then restarts ssh.service as the real one does once it has written it (spinSupervisor).
+func (k *Key) caEdit() Edit {
+	return Edit{Files: map[string]string{userCAPath: string(xssh.MarshalAuthorizedKey(k.ca))}}
 }
 
 // User is who logs in: root on spin's path, whose certificates are issued for root (spin's
@@ -90,11 +145,14 @@ WantedBy=multi-user.target
 		"/etc/systemd/system/multi-user.target.wants/" + supervisorUnit: "/etc/systemd/system/" + supervisorUnit,
 	},
 	Setup: `test -x "$MNT/usr/bin/socat" && test -e "$MNT/usr/lib/systemd/system/ssh.socket"
-install -d -m 700 "$MNT/root/.ssh"
-cp "$MNT/home/spin/.ssh/authorized_keys" "$MNT/root/.ssh/authorized_keys"
-chmod 600 "$MNT/root/.ssh/authorized_keys"
 `,
 }
+
+// rootLogin is root's login on spin's path: the key Edit gives spin, given root as well.
+var rootLogin = Edit{Setup: `install -d -m 700 "$MNT/root/.ssh"
+cp "$MNT/home/spin/.ssh/authorized_keys" "$MNT/root/.ssh/authorized_keys"
+chmod 600 "$MNT/root/.ssh/authorized_keys"
+`}
 
 // GettyEcho is the serial getty replaced by an echo, for a boot whose prompt is timed: agetty
 // sleeps a second before it prints (util-linux's "let the line settle", strace'd 2026-09-10), which
@@ -165,7 +223,7 @@ chmod 0600 "$MNT/usr/local/lib/spin-lab/host-key"
 // spinsPath and spin's handoff after it.
 func (k *Key) Edits() []Edit {
 	if k.SpinsPath {
-		return []Edit{k.Edit(), spinsPath, k.handoff()}
+		return []Edit{k.Edit(), rootLogin, spinsPath, k.handoff()}
 	}
 	return []Edit{k.Edit()}
 }

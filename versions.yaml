@@ -560,3 +560,18 @@
     with it, built by go run (boot:here on the KVM runner; lab; osv and cves), until they hold a
     release to go-tools' sigcheck (spin-stack/spin#2318). Nothing signs with it: go-tools' sign
     does. A bump is checked with task boot:here.
+
+- name: spin
+  kind: image
+  source: ghcr.io/spin-stack/spin-release
+  version: v20261214.01-spin-controlplane-linux-amd64
+  pin: sha256:bc2d9fef6aab33dbaab9a62af3d33529e43bd189c96e13f4813485c586063430
+  track: digest
+  note: >-
+    The spin release whose runner makes the machine the lab's machine=spin boots, the one
+    ssh-first's goal numbers are taken on (internal/lab/spin.go, spin-stack/machine#1148): the
+    initrd, Spec, TPM and handoff a spin start makes, and the shirudo bootstrap and extension its
+    control plane makes. internal/release's FetchSpin checks the manifest against the pin and the
+    tarball's signature against spin's release.yml. Its version is a spin release's tag and the
+    file, which never moves: a bump is a newer spin release (`spin-machine-dev bump spin
+    vYYYYMMDD.NN-spin-controlplane-linux-amd64`), checked with lab ssh-first on the bench.
