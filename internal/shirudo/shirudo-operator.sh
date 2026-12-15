@@ -299,7 +299,10 @@ install() {
 	if [ -e /run/op/spin-stack/pcrextend-standalone ]; then
 		before=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
 			sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
-		command install -m 0755 /run/op/spin-stack/pcrextend-standalone "$initdir/usr/lib/systemd/systemd-pcrextend"
+		rm -f "$initdir/usr/lib/systemd/systemd-pcrextend"
+		inst_binary /run/op/spin-stack/pcrextend-standalone /usr/lib/systemd/systemd-pcrextend
+		inst_libdir_file 'libtss2-esys.so*' 'libtss2-mu.so*' 'libtss2-rc.so*' 'libtss2-sys.so*' 'libtss2-tcti-device.so*'
+		find "$initdir" -name 'libtss2*' -o -name 'libcrypto*' -o -name 'systemd-pcrextend' -o -name 'libsystemd-shared*' | sed 's/^/spin-trim: has /' >&2
 		rm -f "$initdir"/usr/lib/*/systemd/libsystemd-shared-*tpm2*.so "$initdir"/usr/lib/systemd/libsystemd-shared-*tpm2*.so
 		after=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
 			sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
