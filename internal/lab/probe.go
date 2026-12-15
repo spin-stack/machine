@@ -143,8 +143,11 @@ func shapeOf(o Options) string {
 	if o["login"] == "spin" {
 		s += ", spin's login"
 	}
-	if o["machine"] == machineShirudo {
+	switch o["machine"] {
+	case machineShirudo:
 		s += ", a TPM and shirudo"
+	case machineSpin:
+		s += ", spin's machine"
 	}
 	if f := strings.TrimSpace(o["flags"]); f != "" {
 		s += ", " + f
@@ -181,8 +184,13 @@ func settle(p Probe, given Options) (Options, error) {
 	if _, ok := known["machine"]; !ok { // a probe that takes no machine option boots the plain one
 		return out, nil
 	}
-	if m := out["machine"]; m != machineShirudo && m != machinePlain {
-		return nil, fmt.Errorf("%s's option machine is %s or %s, not %q", p.Name(), machineShirudo, machinePlain, m)
+	switch m := out["machine"]; {
+	case m == machineSpin && !slices.ContainsFunc(p.Options(), func(o Option) bool { return o.Name == "machine" && o.Default == machineSpin }):
+		return nil, fmt.Errorf("%s does not boot spin's machine: only a probe whose machine is spin's unless asked boots it", p.Name())
+	case m == machineSpin && out["login"] != "spin":
+		return nil, fmt.Errorf("spin's machine is logged into on spin's path, login=spin, not %q", out["login"])
+	case m != machineShirudo && m != machinePlain && m != machineSpin:
+		return nil, fmt.Errorf("%s's option machine is %s, %s or %s, not %q", p.Name(), machineSpin, machineShirudo, machinePlain, m)
 	}
 	return out, nil
 }
@@ -209,6 +217,11 @@ type Measurement struct {
 	Target string
 	// State is the probe's, from one phase to the next.
 	State any
+	// Spin is the experiment's: the spin release that made the tree's spin machine.
+	Spin *Spin
+
+	// spin is the tree's spin machine, when the options boot it.
+	spin *spinMachine
 
 	values  map[string]float64
 	detail  map[string]float64

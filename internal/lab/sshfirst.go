@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,11 +31,22 @@ func (sshFirst) Name() string { return "ssh-first" }
 func (sshFirst) About() string {
 	return "ms from the moment before QEMU is exec'd to sshd accepting on vsock, and to `true` run over SSH, as spin or, on spin's login, root"
 }
-func (sshFirst) Options() []Option     { return shape }
+
+// Options are the shape's, on spin's machine unless a run asks for another: the goal is measured
+// on what spin boots (spin.go).
+func (sshFirst) Options() []Option {
+	o := slices.Clone(shape)
+	o[slices.IndexFunc(o, func(o Option) bool { return o.Name == "machine" })] = Option{"machine", machineSpin,
+		"spin: the machine a spin host boots a shirudo workspace on, made by versions.yaml's spin; shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"}
+	return o
+}
 func (sshFirst) Rows(Options) []string { return []string{"boot"} }
 func (sshFirst) Phases() int           { return 1 }
 
 func (sshFirst) Needs(o Options) []Need {
+	if o["machine"] == machineSpin {
+		return append(slices.Clone(spinNeeds), plugNeeds(o)...)
+	}
 	return append(append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "console"}, Need{"boot", "append"}), plugNeeds(o)...)
 }
 
@@ -54,19 +66,46 @@ func (sshFirst) Metrics() []Metric {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (sshFirst) Measure(_ context.Context, m *Measurement) error {
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
+	spin := m.Options["machine"] == machineSpin
+	edits := m.Key.Edits()
+	if spin {
+		edits = spinEdits(m.Key)
+		m.Key = m.Key.Certified()
+	}
+	overlay, err := m.Overlay("overlay.qcow2", edits...)
 	if err != nil {
 		return err
 	}
+	tpm := ""
+	if spin {
+		// A start enrolls its workspace's TPM before it launches the machine.
+		if tpm, err = m.spinTPM(); err != nil {
+			return err
+		}
+	}
 	cid := NewCID()
 	console, w := io.Pipe()
+	qmp := filepath.Join(m.Socks, "m.qmp")
 	// t0 before the exec, so QEMU's start and the firmware are inside what is measured.
 	t0 := time.Now()
-	qmp := filepath.Join(m.Socks, "m.qmp")
-	args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--console", "file:/dev/stdout", "--append", m.Tree.Cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
-	mc, err := m.Launch(w, m.BootArgs(overlay, args...)...)
+	var mc *Machine
+	handedOff := func() error { return nil }
+	if spin {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		mc, handedOff, err = m.launchSpin(ctx, w, overlay, tpm, qmp, cid, "--console", "file:/dev/stdout")
+	} else {
+		args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--console", "file:/dev/stdout", "--append", m.Tree.Cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
+		mc, err = m.Launch(w, m.BootArgs(overlay, args...)...)
+	}
 	if err != nil {
+		_ = console.Close()
+		if mc != nil {
+			mc.Stop()
+		}
+		_ = w.Close()
 		return err
 	}
 	plugged := m.Plug(qmp)
@@ -89,6 +128,9 @@ func (sshFirst) Measure(_ context.Context, m *Measurement) error {
 	}
 	login := time.Since(t0)
 	if err := plugged(); err != nil {
+		return err
+	}
+	if err := handedOff(); err != nil {
 		return err
 	}
 	m.RecordMs("sshd_accepts", accepts)

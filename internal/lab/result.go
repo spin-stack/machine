@@ -191,6 +191,9 @@ func (r *Result) Table() string {
 		if t.Shirudo != nil {
 			fmt.Fprintf(&b, " shirudo %s;", t.Shirudo.Source)
 		}
+		if t.Spin != nil {
+			fmt.Fprintf(&b, " machine %s;", t.Spin.Source)
+		}
 		fmt.Fprintln(&b)
 	}
 	return b.String()

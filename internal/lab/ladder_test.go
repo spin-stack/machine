@@ -79,7 +79,7 @@ func testLadder() *Ladder {
 func TestALadderRunsEachProbeOnlyOverTheReleasesThatCan(t *testing.T) {
 	old := treeWith(t, map[string][]string{"boot": {"release"}})
 	old.Manifest.Name = "v0"
-	l, err := RunLadder(t.Context(), []*Tree{old}, 1, t.TempDir(), io.Discard)
+	l, err := RunLadder(t.Context(), []*Tree{old}, 1, t.TempDir(), nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestALadderMeasuresWhatEachReleaseCanAndSaysWhatItCannot(t *testing.T) {
 	t.Cleanup(func() { ladderProbes = saved })
 	old := treeWith(t, map[string][]string{"boot": {"release"}})
 	old.Manifest.Name = "v1"
-	l, err := RunLadder(t.Context(), []*Tree{old}, 2, t.TempDir(), io.Discard)
+	l, err := RunLadder(t.Context(), []*Tree{old}, 2, t.TempDir(), nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestALadderMeasuresWhatEachReleaseCanAndSaysWhatItCannot(t *testing.T) {
 	}
 	// A probe that fails stops the ladder, and says which.
 	Probes["recorder"] = &recorder{phases: 1, rows: []string{"r"}, fail: "v1/r/0/0"}
-	if _, err := RunLadder(t.Context(), []*Tree{old}, 1, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "the ladder's recorder") {
+	if _, err := RunLadder(t.Context(), []*Tree{old}, 1, t.TempDir(), nil, io.Discard); err == nil || !strings.Contains(err.Error(), "the ladder's recorder") {
 		t.Errorf("a probe that fails: %v", err)
 	}
 }
@@ -240,7 +240,7 @@ func TestALadderMeasuresTheOthersWhenAReleasesShirudoMachineCannotBeMade(t *test
 	unmade, _ := shirudoTree(t, "v1", false)
 	made, _ := shirudoTree(t, "v2", true)
 	var log strings.Builder
-	l, err := RunLadder(t.Context(), []*Tree{unmade, made}, 1, t.TempDir(), &log)
+	l, err := RunLadder(t.Context(), []*Tree{unmade, made}, 1, t.TempDir(), nil, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
