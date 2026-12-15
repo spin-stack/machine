@@ -17,7 +17,9 @@ import (
 const pcrextendName = "pcrextend-standalone"
 
 // pcrextendBinary is where the tree at dir keeps the binary the edit built.
-func pcrextendBinary(dir string) string { return filepath.Join(dir, pcrextendName, "systemd-pcrextend") }
+func pcrextendBinary(dir string) string {
+	return filepath.Join(dir, pcrextendName, "systemd-pcrextend")
+}
 
 // buildPcrextend builds systemd as this checkout does and keeps the systemd-tpm package's
 // systemd-pcrextend in the tree at dir.
