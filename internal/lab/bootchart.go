@@ -161,6 +161,17 @@ func chartData(chart string) string { return strings.TrimSuffix(chart, ".svg") +
 // with the bootchart edit.
 const ChartSuffix = "-" + bootchartName
 
+// KernelChartSuffix ends the name of a release's tree that is charted with KernelAppend: the same
+// boot as ChartSuffix's, drawn with the kernel's initcalls before pid1.
+const KernelChartSuffix = "-kernel" + ChartSuffix
+
+// KernelAppend is the command line under which a chart draws the kernel's initcalls: initcall_debug
+// into a ring buffer large enough to keep them, read by the sampler at the chart's end, with the
+// console quiet. It costs the first login +21.2 ms [+16.3, +30.5] and QEMU's RSS +18.5 MiB, twice
+// the sampler's own, inside the initcalls it draws (lab 49445726766), so it is never the chart
+// releases are compared by (docs/measuring.md, "Boot charts").
+const KernelAppend = "initcall_debug printk.time=1 log_buf_len=4M loglevel=0"
+
 // bootchart draws a tree's boot, a tree made with the bootchart edit: systemd-bootchart's chart of
 // every process from PID 1 to the first login, and systemd-analyze plot's of every unit, from the
 // same boot, kept beside result.json with the boot's dependency view (keepDependencies). It is a diagnostic and never a goal number: the sampler runs

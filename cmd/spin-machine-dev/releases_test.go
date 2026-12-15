@@ -191,7 +191,8 @@ func TestAReleasesBootChartsAreKeptBesideItsRecord(t *testing.T) {
 	measured := filepath.Dir(ladder)
 	kept := map[string]string{
 		"v2-bootchart-1.bootchart.svg": "<svg>processes</svg>", "v2-bootchart-1.plot.svg": "<svg>units</svg>",
-		"v2-bootchart-1.chain.txt": "chain", "v2-bootchart-1.order.dot": "digraph {}", "v2-bootchart-1.order.svg": "<svg>order</svg>",
+		"v2-kernel-bootchart-1.bootchart.svg": "<svg>initcalls</svg>",
+		"v2-bootchart-1.chain.txt":            "chain", "v2-bootchart-1.order.dot": "digraph {}", "v2-bootchart-1.order.svg": "<svg>order</svg>",
 		"v2-ledger-1.ledger.txt": "ledger",
 	}
 	for name, body := range kept {
@@ -202,7 +203,8 @@ func TestAReleasesBootChartsAreKeptBesideItsRecord(t *testing.T) {
 	}
 	records := filepath.Join(dir, "docs", "releases")
 	besideRecord := map[string]string{
-		"v2-bootchart.svg": "<svg>processes</svg>", "v2-plot.svg": "<svg>units</svg>", "v2-chain.txt": "chain",
+		"v2-bootchart.svg": "<svg>processes</svg>", "v2-kernel-bootchart.svg": "<svg>initcalls</svg>",
+		"v2-plot.svg": "<svg>units</svg>", "v2-chain.txt": "chain",
 		"v2-order.dot": "digraph {}", "v2-order.svg": "<svg>order</svg>", "v2-ledger.txt": "ledger",
 	}
 	for name, want := range besideRecord {
@@ -211,12 +213,12 @@ func TestAReleasesBootChartsAreKeptBesideItsRecord(t *testing.T) {
 		}
 	}
 	v2, err := lab.ReadRecord(filepath.Join(records, "v2.json"))
-	if err != nil || v2.Bootchart != "v2-bootchart.svg" || v2.Plot != "v2-plot.svg" || v2.Ledger != "v2-ledger.txt" ||
+	if err != nil || v2.Bootchart != "v2-bootchart.svg" || v2.Kernel != "v2-kernel-bootchart.svg" || v2.Plot != "v2-plot.svg" || v2.Ledger != "v2-ledger.txt" ||
 		v2.Chain != "v2-chain.txt" || v2.Order != "v2-order.dot" || v2.Graph != "v2-order.svg" {
 		t.Errorf("v2's record names %+v, %v", v2, err)
 	}
 	page := read(t, records+".md")
-	if !strings.Contains(page, "| [processes](releases/v2-bootchart.svg) | [units](releases/v2-plot.svg) | [ledger](releases/v2-ledger.txt) | "+
+	if !strings.Contains(page, "| [processes](releases/v2-bootchart.svg) | [kernel](releases/v2-kernel-bootchart.svg) | [units](releases/v2-plot.svg) | [ledger](releases/v2-ledger.txt) | "+
 		"[chain](releases/v2-chain.txt) | [order](releases/v2-order.svg) |\n") ||
 		!strings.Contains(page, "| v1 | ") || strings.Contains(page, "v1-bootchart") {
 		t.Errorf("the page's charts:\n%s", page)

@@ -86,6 +86,10 @@ type Record struct {
 	// (docs/measuring.md, "Boot charts").
 	Bootchart string `json:"bootchart,omitempty"`
 	Plot      string `json:"plot,omitempty"`
+	// Kernel is a file beside the record that draws another boot of the release as Bootchart does,
+	// with the kernel's initcalls before pid1 (KernelAppend): read for where the kernel's time
+	// goes, never beside Bootchart's timings, which it costs +21 ms.
+	Kernel string `json:"kernel_bootchart,omitempty"`
 	// Ledger is a file beside the record that accounts for one boot of the release to its first
 	// login, from a scheduler trace, taken in the record's run (the ledger probe): read as the
 	// charts are (docs/measuring.md, "The ledger").
@@ -355,7 +359,7 @@ func tables(records []Record, kept string) []table {
 		}
 	}
 	where := table{Title: "Where each was measured",
-		Head: []string{"release", "measured", "host", "shape", "boots of each probe", "against", "run", "bootchart", "units", "ledger", "chain", "order"}}
+		Head: []string{"release", "measured", "host", "shape", "boots of each probe", "against", "run", "bootchart", "kernel", "units", "ledger", "chain", "order"}}
 	for _, r := range records {
 		named := entry{Text: r.Release}
 		if r.Withdrawn != nil {
@@ -398,11 +402,12 @@ func tables(records []Record, kept string) []table {
 		if r.Run != "" {
 			run = entry{Text: r.Run[strings.LastIndex(r.Run, "/")+1:], Link: r.Run}
 		}
-		chart, plot, ledger := keptFile("processes", r.Bootchart, kept), keptFile("units", r.Plot, kept), keptFile("ledger", r.Ledger, kept)
+		chart, kernel, plot := keptFile("processes", r.Bootchart, kept), keptFile("kernel", r.Kernel, kept), keptFile("units", r.Plot, kept)
+		ledger := keptFile("ledger", r.Ledger, kept)
 		// The drawing when graphviz made one, and the dot it would have drawn when not.
 		chain, order := keptFile("chain", r.Chain, kept), keptFile("order", cmp.Or(r.Graph, r.Order), kept)
 		where.Rows = append(where.Rows, []entry{release, {Text: r.Measured.Format(time.DateOnly)}, {Text: r.Host},
-			{Text: r.shape()}, {Text: itoa(r.Reps)}, against, run, chart, plot, ledger, chain, order})
+			{Text: r.shape()}, {Text: itoa(r.Reps)}, against, run, chart, kernel, plot, ledger, chain, order})
 	}
 	if adopted := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return r.Withdrawn != nil }); len(adopted) > 0 {
 		// The newest release a consumer may adopt: a withdrawn one's gap to the goal is nobody's.
