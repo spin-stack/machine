@@ -56,10 +56,10 @@ index dee0ede..75c5f4c 100644
  	int id = fw_cfg_file_id("etc/table-loader");
 diff --git a/tpm.c b/tpm.c
 new file mode 100644
-index 0000000..7c0c208
+index 0000000..0ca4c02
 --- /dev/null
 +++ b/tpm.c
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,361 @@
 +/*
 + * Measured boot for a TPM 2.0 behind QEMU's tpm-crb.
 + *
@@ -79,6 +79,12 @@ index 0000000..7c0c208
 + *
 + * A TPM that fails a command ends the measuring and the boot goes on: what
 + * was measured until then is in the PCRs and the log alike.
++ *
++ * A started TPM is handed to the kernel with its platform hierarchy closed,
++ * as SeaBIOS and EDK2 hand theirs: platform authority is the firmware's, and
++ * with an empty platformAuth guest root could reallocate the PCR banks of
++ * the state every later boot reads, clear the TPM or leave platform NV
++ * indices in it.  Startup(CLEAR) opens it again at the next boot.
 + */
 +#include "bios.h"
 +#include "string.h"
@@ -361,6 +367,22 @@ index 0000000..7c0c208
 +	return true;
 +}
 +
++/* TPM2_HierarchyControl(TPM_RH_PLATFORM, phEnable, NO).  */
++static void tpm_close_platform(void)
++{
++	uint8_t buf[TPM_BUF + 4];
++
++	put_be16(buf, 0x8002);
++	put_be32(buf + 6, 0x121);		/* TPM2_HierarchyControl */
++	put_be32(buf + 10, 0x4000000c);		/* TPM_RH_PLATFORM */
++	put_be32(buf + 14, 9);			/* the password session's size */
++	put_be32(buf + 18, 0x40000009);		/* TPM_RS_PW, empty */
++	memset(buf + 22, 0, 5);
++	put_be32(buf + 27, 0x4000000c);		/* enable: phEnable */
++	buf[31] = 0;				/* state: NO */
++	tpm_transact(buf, 32);
++}
++
 +void tpm_measure_boot(void)
 +{
 +	int id = fw_cfg_file_id("opt/org.spin-stack/tpm-events");
@@ -381,8 +403,10 @@ index 0000000..7c0c208
 +	events[n] = 0;
 +
 +	*crb(CRB_LOC_CTRL) = 1;			/* locality 0: requestAccess */
-+	if (!tpm_startup() || !tpm_banks() || !log_spec_id())
++	if (!tpm_startup())
 +		goto out;
++	if (!tpm_banks() || !log_spec_id())
++		goto close;
 +	for (s = events; *s;) {
 +		if (!hex_u32(&s, &pcr) || !hex_u32(&s, &type) ||
 +		    hex_bytes(&s, sha256, SHA256_SIZE) != SHA256_SIZE)
@@ -392,6 +416,8 @@ index 0000000..7c0c208
 +			break;
 +		log_event(pcr, type, sha256, data, size);
 +	}
++close:
++	tpm_close_platform();
 +out:
 +	*crb(CRB_LOC_CTRL) = 2;			/* relinquish */
 +}

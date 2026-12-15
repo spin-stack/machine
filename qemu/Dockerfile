@@ -629,7 +629,7 @@ RUN set -eux; \
     grep -q '0x33333330' src/hwsetup.c || { echo "the PAM patch is not in the tree that was compiled" >&2; exit 1; }; \
     grep -q 'setup_mtrr();' src/main.c || { echo "the MTRR patch is not in the tree that was compiled" >&2; exit 1; }; \
     ! grep -q '^	do_setup_pci_bus();$' src/pci.c && grep -q 'spin-machine: no walk of the bus' src/pci.c || { echo "the no-PCI-walk patch is not in the tree that was compiled" >&2; exit 1; }; \
-    grep -q 'tpm_measure_boot();' src/main.c && test -f /build/out/tpm.o || { echo "the TPM patch is not in the tree that was compiled" >&2; exit 1; }; \
+    grep -q 'tpm_measure_boot();' src/main.c && grep -q 'tpm_close_platform();' src/tpm.c && test -f /build/out/tpm.o || { echo "the TPM patch is not in the tree that was compiled" >&2; exit 1; }; \
     sha256sum /build/qboot.bin
 
 # swtpm, the TPM a machine asks for (machine.TPM): one beside each QEMU, which machine.Start runs.
