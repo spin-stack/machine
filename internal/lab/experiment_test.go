@@ -199,8 +199,8 @@ func TestAnOptionIsOneTheProbeTakesAndOfItsKind(t *testing.T) {
 		// A number whose default is 1 is a number, not a boolean.
 		{Options{"cpus": "true"}, "is a number"},
 		// A machine misspelled is refused, not booted as one of the two.
-		{Options{"machine": "plian"}, `recorder's option machine is shirudo or plain, not "plian"`},
-		{Options{"machine": ""}, `machine is shirudo or plain, not ""`},
+		{Options{"machine": "plian"}, `recorder's option machine is spin, shirudo or plain, not "plian"`},
+		{Options{"machine": ""}, `machine is spin, shirudo or plain, not ""`},
 	} {
 		if _, err := settle(p, tc.given); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("settle(%v) = %v, want %q", tc.given, err, tc.want)
@@ -254,7 +254,7 @@ func TestATreesShapeOptionsReplaceTheRunsForItsBoots(t *testing.T) {
 	if r.Options["memory"] != "2048" || !strings.Contains(r.Table(), "plug: kernel release v1; qemu ; image ; spin-machine ; memory=128; n=7; plugged=2048;") {
 		t.Errorf("the run's options %v, table:\n%s", r.Options, r.Table())
 	}
-	for o, says := range map[string]string{"login=lane": "login is the run's", "on=true": "a table compares the trees row by row", "memory=lane": "is a number", "nope=1": "takes no option", "machine=none": "machine is shirudo or plain"} {
+	for o, says := range map[string]string{"login=lane": "login is the run's", "on=true": "a table compares the trees row by row", "memory=lane": "is a number", "nope=1": "takes no option", "machine=none": "machine is spin, shirudo or plain"} {
 		name, value, _ := strings.Cut(o, "=")
 		ts := trees("A")
 		ts[0].Manifest.Options = Options{name: value}
@@ -299,7 +299,7 @@ func TestTheLoginOptionIsHowEveryMachineIsLoggedInto(t *testing.T) {
 // its lockdown and its root under the disk, after every other flag. The plain machine has none of
 // them.
 func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
-	spins, err := settle(Probes["ssh-first"], nil)
+	spins, err := settle(Probes["ssh-first"], Options{"machine": machineShirudo})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +383,7 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 func TestTheTableIsEachTreesP50AndP95AndItsDistanceFromTheFirst(t *testing.T) {
 	r := &Result{Probe: "p", About: "about", Reps: 3, Rows: []string{"x"}, Options: Options{"cpus": "2", "memory": "2048", "flags": "", "top": "5"},
 		Metrics: []Metric{{"a", "ms", ""}, {"curve25519_in", "count", ""}},
-		Trees:   []Manifest{{Name: "release", Parts: map[string]Part{"kernel": {Source: "release v1"}}, Edits: []NamedEdit{{Name: "lane"}}, Append: "q"}, {Name: "kaslr", Boot: []string{"--cpu=Cascadelake-Server-v5"}, Shirudo: &Part{Source: "made on d"}}},
+		Trees:   []Manifest{{Name: "release", Parts: map[string]Part{"kernel": {Source: "release v1"}}, Edits: []NamedEdit{{Name: "lane"}}, Append: "q"}, {Name: "kaslr", Boot: []string{"--cpu=Cascadelake-Server-v5"}, Shirudo: &Part{Source: "made on d"}, Spin: &Part{Source: "made by spin v1"}}},
 		Host:    Host{Name: "h", Instance: "c8id.4xlarge", CPU: "Xeon", CPUs: 16, Nested: true, ScratchDevice: "/dev/nvme1n1"}}
 	for i, v := range []float64{100, 110, 300} {
 		r.Samples = append(r.Samples, Sample{Tree: "release", Row: "x", Rep: i + 1, Values: map[string]float64{"a": v, "curve25519_in": 1}})
@@ -403,7 +403,7 @@ func TestTheTableIsEachTreesP50AndP95AndItsDistanceFromTheFirst(t *testing.T) {
 		"  kaslr      curve25519_in count -1.0, no interval from one boot\n",
 		"    release: kernel release v1; qemu ; image ; spin-machine ; edit lane; append \"q\";\n",
 		// A tree's own boot flag is said, even one alone: two trees of one release differ by it.
-		"; boot \"--cpu=Cascadelake-Server-v5\"; shirudo made on d;\n",
+		"; boot \"--cpu=Cascadelake-Server-v5\"; shirudo made on d; machine made by spin v1;\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the table has no %q:\n%s", want, got)
@@ -619,16 +619,16 @@ func TestSpinsLoginIsRootThroughAForwarderToSSHService(t *testing.T) {
 	}
 	k.SpinsPath = true
 	e := k.Edits()
-	if k.User() != "root" || len(e) != 3 || k.Init() != spinHandoffInit || e[2].Files[spinHandoffInit] == "" {
+	if k.User() != "root" || len(e) != 4 || k.Init() != spinHandoffInit || e[3].Files[spinHandoffInit] == "" {
 		t.Fatalf("spin's login: %s, %d edits, init %s", k.User(), len(e), k.Init())
 	}
-	fwd := e[1].Files["/etc/systemd/system/spin-supervisor.service"]
-	if !slices.Equal(e[1].Mask, []string{"sshd-vsock.socket"}) || !strings.Contains(fwd, "TCP:127.0.0.1:22,nodelay") ||
+	fwd := e[2].Files["/etc/systemd/system/spin-supervisor.service"]
+	if !slices.Equal(e[2].Mask, []string{"sshd-vsock.socket"}) || !strings.Contains(fwd, "TCP:127.0.0.1:22,nodelay") ||
 		!strings.Contains(fwd, "After=ssh.service") || !strings.Contains(e[1].Setup, "/root/.ssh/authorized_keys") ||
-		e[1].Links["/etc/systemd/system/multi-user.target.wants/spin-supervisor.service"] == "" {
-		t.Errorf("spin's path: %+v", e[1])
+		e[2].Links["/etc/systemd/system/multi-user.target.wants/spin-supervisor.service"] == "" {
+		t.Errorf("spin's path: %+v %+v", e[1], e[2])
 	}
-	o, err := settle(Probes["ssh-first"], Options{"plugged": "4096", "login": "spin"})
+	o, err := settle(Probes["ssh-first"], Options{"plugged": "4096", "login": "spin", "machine": machineShirudo})
 	if err != nil {
 		t.Fatal(err)
 	}

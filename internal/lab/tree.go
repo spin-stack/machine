@@ -61,6 +61,9 @@ type Manifest struct {
 	// Shirudo is the tree's shirudo machine (shirudo.go), from the first experiment that booted it
 	// on: where it came from, and its initrd's SHA256.
 	Shirudo *Part `json:"shirudo,omitempty"`
+	// Spin is the tree's spin machine (spin.go), made for the experiment that booted it: the spin
+	// release that made it, and its initrd's SHA256.
+	Spin *Part `json:"spin,omitempty"`
 }
 
 // Part is one part of a tree and where it came from.

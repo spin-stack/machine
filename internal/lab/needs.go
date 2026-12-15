@@ -28,6 +28,9 @@ func CanRun(p Probe, o Options, t *Tree) error {
 	if err := lacks(t, needs); err != nil {
 		return err
 	}
+	if o["machine"] == machineSpin { // spin's machine boots the release's shirudo, with spin's initrd
+		return nil
+	}
 	if !bootsShirudo(needs, o) {
 		if p, ok := t.Manifest.Parts["shirudo"]; ok {
 			return fmt.Errorf("its shirudo is %s, and this run boots no shirudo machine to measure it on", p.Source)

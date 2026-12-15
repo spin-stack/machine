@@ -39,6 +39,12 @@ stand, where their time goes, and what was kept, rejected and is open are in
 2. **Measure spin's shape.** Boot the CPUs, memory, ceilings, disks and login that spin gives a
    workspace (the probes' defaults), and name the shape on every table. A gain in another shape is
    a lead.
+   **Boot what spin boots.** `ssh-first`'s default is `machine=spin`: the machine made by the spin
+   release versions.yaml pins (`spin`), with its vminitd initrd, its Spec, its TPM and its Handoff,
+   all by spin's own `runner lab` (internal/lab/spin.go, #1148). A win on machine's own dracut or
+   plain machine is a lead until it moves `machine=spin`: #1067, #1066 and #686 won there and did
+   not reach a workspace. What the lab still does not boot as spin does is each an issue (#1150,
+   #1151, #1152, #1153, #1155).
 3. **Compare only inside one interleaved run.** The arms of a comparison boot in turn on one
    host, 20 boots or more each, in one lab run. Two runs are two machines: never subtract a
    number in one run from a number in another. Runs may go at once, each on its own bench

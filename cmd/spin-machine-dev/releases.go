@@ -220,7 +220,8 @@ fleet: report.yml runs this there. Exits 1 when a measurement was lost (the ladd
 				if err != nil {
 					return couldNot(err)
 				}
-				l, err := lab.RunLadder(c.Context(), ts, reps, scratch, c.ErrOrStderr())
+				src := sources(root, c.ErrOrStderr())
+				l, err := lab.RunLadder(c.Context(), ts, reps, scratch, func(ctx context.Context) (*lab.Spin, error) { return src.Spin(ctx, "") }, c.ErrOrStderr())
 				if err != nil {
 					return couldNot(err)
 				}

@@ -568,3 +568,63 @@ func isBzImage(path string) error {
 	}
 	return nil
 }
+
+// Spin is the spin release versions.yaml pins (spin), downloaded, verified and unpacked the first
+// time it is asked for, in Cache/spin/VERSION, with its runner given CAP_NET_BIND_SERVICE: what
+// makes and hands off machineSpin. local, when given, is a spin tarball built by hand instead,
+// unpacked beside the releases and named local in every result, for a run that needs a spin not
+// yet released; a goal is never measured on one.
+//
+// mutate-lane: TestTheLabTalksToGitHub
+func (s Sources) Spin(ctx context.Context, local string) (*Spin, error) {
+	var sp Spin
+	if local != "" {
+		sum, err := build.FileSHA256(local)
+		if err != nil {
+			return nil, err
+		}
+		sp = Spin{Version: "local " + sum[:12], Dir: filepath.Join(s.Cache, "spin", "local-"+sum[:12])}
+	} else {
+		pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
+		if err != nil {
+			return nil, fmt.Errorf("reading the spin release's pin: %w", err)
+		}
+		pin, err := pins.Get("spin")
+		if err != nil {
+			return nil, err
+		}
+		sp = Spin{Version: pin.Version, Dir: filepath.Join(s.Cache, "spin", pin.Version)}
+	}
+	if fileExists(sp.Runner()) {
+		return &sp, nil
+	}
+	part := sp.Dir + ".part"
+	if err := os.RemoveAll(part); err != nil {
+		return nil, fmt.Errorf("clearing %s: %w", part, err)
+	}
+	if err := os.MkdirAll(part, 0o755); err != nil {
+		return nil, fmt.Errorf("making %s: %w", part, err)
+	}
+	if local != "" {
+		if err := run("tar", "-xzf", local, "-C", part); err != nil {
+			return nil, err
+		}
+	} else {
+		pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
+		if err != nil {
+			return nil, err
+		}
+		if err := release.FetchSpin(ctx, pins, part); err != nil {
+			return nil, err
+		}
+	}
+	// A handoff is dialled from a reserved port, the only one vminitd answers. Given before the
+	// cache keeps it, so a cached runner always has it.
+	if err := run("sudo", "setcap", "cap_net_bind_service+ep", filepath.Join(part, strings.TrimPrefix(sp.Runner(), sp.Dir))); err != nil {
+		return nil, fmt.Errorf("letting spin's runner dial from a reserved port: %w", err)
+	}
+	if err := os.Rename(part, sp.Dir); err != nil {
+		return nil, fmt.Errorf("keeping spin %s: %w", sp.Version, err)
+	}
+	return &sp, nil
+}

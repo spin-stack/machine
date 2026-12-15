@@ -124,14 +124,19 @@ func download(ctx context.Context, tag, dir string, names ...string) error {
 // versions.yaml pins, built by go run: one pin for a laptop and a runner alike, and nothing on the
 // PATH to drift from it.
 func verify(ctx context.Context, pins *versions.Versions, file string) error {
+	return verifyBy(ctx, pins, file, Identity)
+}
+
+// verifyBy is verify, as signed by identity.
+func verifyBy(ctx context.Context, pins *versions.Versions, file, identity string) error {
 	cosign, err := pins.Get("cosign")
 	if err != nil {
 		return fmt.Errorf("verifying %s: %w", filepath.Base(file), err)
 	}
 	cmd := exec.CommandContext(ctx, "go", "run", cosign.Source+"@"+cosign.Version, "verify-blob",
-		"--bundle", file+".sigstore.json", "--certificate-identity-regexp", Identity, "--certificate-oidc-issuer", OIDCIssuer, file)
+		"--bundle", file+".sigstore.json", "--certificate-identity-regexp", identity, "--certificate-oidc-issuer", OIDCIssuer, file)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s's signature is not %s's: %w: %s", filepath.Base(file), Identity, err, bytes.TrimSpace(out))
+		return fmt.Errorf("%s's signature is not %s's: %w: %s", filepath.Base(file), identity, err, bytes.TrimSpace(out))
 	}
 	return nil
 }
