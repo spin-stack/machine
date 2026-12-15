@@ -254,9 +254,9 @@ machine says them. spin keeps building the root and applying the cgroup.
 
 ```go
 files := spec.Files()           // QEMU, kernel, initrd, firmware/{BIOS, linuxboot_dma.bin, kvmvapic.bin}
-o, err := spec.Overhead()       // Overhead{Memory, Tasks}: beyond the guest's RAM at its ceiling
+o, err := spec.Overhead()       // Overhead{Guest, Memory, Tasks}: beyond the guest's RAM at its ceiling
 n, err := disk.Overhead()       // each disk's qcow2 caches, beyond spec's
-// memory.max = ceiling + o.Memory + Σ n, pids.max = o.Tasks
+b := o.Bound(n...)              // Bound{Memory, Tasks}: memory.max in whole pages, pids.max
 ```
 
 - **The root is `Files` and `/dev/null`.** Start hands QEMU every other file as a descriptor. QEMU

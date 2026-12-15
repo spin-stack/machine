@@ -55,7 +55,7 @@ func TestASpecsOverheadIsWhatItsQEMUUsesAtMost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Overhead{Memory: 128<<20 + 223*64<<10, Tasks: 223}); base != want {
+	if want := (Overhead{Guest: 8 << 30, Memory: 128<<20 + 223*64<<10, Tasks: 223}); base != want {
 		t.Errorf("spin's shape: Overhead() = %+v, want %+v", base, want)
 	}
 	for _, tc := range []struct {
@@ -83,6 +83,27 @@ func TestASpecsOverheadIsWhatItsQEMUUsesAtMost(t *testing.T) {
 	for _, s := range []Spec{{Kernel: filepath.Join(dir, "none")}, {Kernel: spin.Kernel, Initrd: filepath.Join(dir, "none")}} {
 		if _, err := s.Overhead(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "none")) {
 			t.Errorf("Overhead() of a Spec whose file is missing returned %v, want an error naming it", err)
+		}
+	}
+}
+
+// A machine's cgroup holds its guest's RAM at the ceiling, its QEMU's overhead and each disk's,
+// in whole pages, which the kernel keeps memory.max in, rounded down.
+func TestAMachinesBoundIsItsGuestItsOverheadAndItsDisksInWholePages(t *testing.T) {
+	page := int64(os.Getpagesize())
+	o := Overhead{Guest: 8 << 30, Memory: 100 << 20, Tasks: 223}
+	for _, tc := range []struct {
+		name  string
+		disks []int64
+		want  int64
+	}{
+		{"no disk", nil, 8<<30 + 100<<20},
+		{"two disks", []int64{3 << 20, 5 << 20}, 8<<30 + 108<<20},
+		{"a page and a byte", []int64{page + 1}, 8<<30 + 100<<20 + 2*page},
+		{"a page less a byte", []int64{page - 1}, 8<<30 + 100<<20 + page},
+	} {
+		if got := o.Bound(tc.disks...); got != (Bound{Memory: tc.want, Tasks: 223}) {
+			t.Errorf("%s: Bound = %+v, want memory.max %d and pids.max 223", tc.name, got, tc.want)
 		}
 	}
 }

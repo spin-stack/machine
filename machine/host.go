@@ -42,6 +42,9 @@ const vapicROM = "kvmvapic.bin"
 
 // Overhead is what a machine's QEMU uses beyond its guest's RAM, at most.
 type Overhead struct {
+	// Guest is the guest's RAM at its ceiling (Memory.CeilingMB, or BaseMB without one), which
+	// Memory is beyond.
+	Guest int64
 	// Memory is the bytes QEMU's cgroup holds beyond the guest's RAM at its ceiling
 	// (Memory.CeilingMB, or BaseMB without one), counting nothing the host can reclaim: QEMU's
 	// own anonymous memory, and the kernel's memory charged to it, its page tables and KVM's
@@ -52,9 +55,8 @@ type Overhead struct {
 	Tasks int
 }
 
-// Overhead is what a machine of s uses beyond its guest's RAM, for a cgroup to bound it by:
-// memory.max at the guest's ceiling plus Overhead.Memory and each disk's Disk.Overhead, pids.max
-// at Overhead.Tasks. It reads the sizes of the kernel and the initrd, which QEMU keeps a copy of
+// Overhead is what a machine of s uses beyond its guest's RAM, for a cgroup to bound it by
+// (Overhead.Bound). It reads the sizes of the kernel and the initrd, which QEMU keeps a copy of
 // in its own memory.
 //
 // Measured with task boot:overhead (laptop, KVM, v20261121.01, 2026-11-21), spin's shape with a
@@ -84,9 +86,30 @@ func (s Spec) Overhead() (Overhead, error) {
 	}
 	ceiling := int64(max(s.Memory.BaseMB, s.Memory.CeilingMB)) << 20
 	return Overhead{
+		Guest:  ceiling,
 		Memory: qemuMemory + loaded + int64(cpus)*cpuMemory + int64(tasks)*taskMemory + ceiling/pageTableShare,
 		Tasks:  tasks,
 	}, nil
+}
+
+// Bound is what a cgroup holds a machine's QEMU to.
+type Bound struct {
+	// Memory is memory.max, in whole pages: the kernel rounds memory.max down to one, which would
+	// bound QEMU below what Overhead says it holds.
+	Memory int64
+	// Tasks is pids.max.
+	Tasks int
+}
+
+// Bound is the bound of a machine o is the Overhead of, with disks, each a disk's Disk.Overhead:
+// memory.max at its guest's RAM at the ceiling, o.Memory and its disks', pids.max at o.Tasks.
+func (o Overhead) Bound(disks ...int64) Bound {
+	memory := o.Guest + o.Memory
+	for _, d := range disks {
+		memory += d
+	}
+	page := int64(os.Getpagesize())
+	return Bound{Memory: (memory + page - 1) / page * page, Tasks: o.Tasks}
 }
 
 // Overhead is the memory QEMU holds for d's images beyond what Spec.Overhead counts: each qcow2
