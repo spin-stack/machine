@@ -507,7 +507,7 @@ func (m *QEMU) Checkpoint(ctx context.Context, to *os.File, save SaveOptions, se
 		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", err)
 	}
 	tell(save.Phases, SaveCompleted{At: completedAt, Cost: cost})
-	m.then = save.Phases
+	m.leave(save.Phases, 0)
 	return Saved{Format: FormatMappedRAM, From: from, Added: again, Length: st.Size()}, cost, nil
 }
 
@@ -875,7 +875,7 @@ func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Tar
 	}
 	tell(load.Phases, GuestRunning{At: time.Now()})
 	if fast {
-		m.then, m.data = load.Phases, data
+		m.leave(load.Phases, data)
 	}
 	return nil
 }
@@ -1007,7 +1007,7 @@ func (m *QEMU) Loaded(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("finishing the load: %w", err)
 	}
-	tell(m.then, StateLoaded{At: time.Now(), Bytes: m.data})
-	m.then = nil
+	then, data := m.last()
+	tell(then, StateLoaded{At: time.Now(), Bytes: data})
 	return nil
 }
