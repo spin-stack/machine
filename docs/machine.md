@@ -303,10 +303,13 @@ needs of a QEMU, so that the runner reaches QEMU through `machine.QEMU` alone:
 n, err := m.CPUs(ctx)            // vCPUs now; SetCPUs(ctx, n) plugs and unplugs, also before Boot
 size, err := m.Memory(ctx)       // MemorySize{Now, Base, Ceiling, Block} in MiB; SetMemory(ctx, mb)
 mem, err := m.GuestMemory(ctx)   // the guest's last balloon report; machine.ErrNoGuestStats until one
-st, err := m.Status(ctx)         // machine.Prelaunch, Inmigrate, Running, Paused, Postmigrate, …
+st, err := m.Status(ctx)         // machine.Prelaunch, Inmigrate, Running, Paused, Postmigrate, PoweredOff, …
 saved, cost, err := m.Checkpoint(ctx, f, machine.SaveOptions{}, seal) // cost: Paused, Total, RAM
+info, err := m.Migration(ctx)    // query-migrate: Status (machine.PostcopyActive a fast load reading), RAM, …
 err = m.Hold(ctx)                // a checkpointed machine takes its disks back and stays stopped
-err = m.Continue(ctx)            // and runs
+err = m.Pause(ctx)               // stops the guest where it is, its disks still its own
+err = m.Continue(ctx)            // and runs, after either
+err = m.SetPowerOff(ctx, machine.StopAtPowerOff) // the guest's power-off leaves QEMU PoweredOff; EndAtPowerOff ends it
 err = m.SetDiskLimit(ctx, "home", machine.DiskLimit{WriteBytes: 50 << 20}) // DiskLimit{} clears it
 l, err := m.DiskLimit(ctx, "home") // DiskLimit{ReadBytes, WriteBytes, Reads, Writes} a second, 0 none
 err = m.Shutdown(ctx)            // presses the ACPI power button
