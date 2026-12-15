@@ -97,6 +97,10 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 	}
+	// #686's experiment: a lab tree's systemd-executor that records and loads seccomp filters.
+	if exe := filepath.Join(out, "seccomp-cache", "systemd-executor"); fileExists(exe) {
+		copies = append(copies, []string{"cp", "-L", exe, filepath.Join(stage, "spin-stack", "seccomp-executor")})
+	}
 	for _, c := range copies {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
@@ -181,6 +185,24 @@ func (w Work) Install(root *rawroot.Root) error {
 	if err := put("keys/cert.der", "/var/lib/shirudo/keys/cert.der"); err != nil {
 		return err
 	}
+	// #686's experiment: the executor and the filters the operator's guest recorded with it.
+	if exe, err := os.ReadFile(filepath.Join(w.dir, "seccomp-cache", "systemd-executor")); err == nil {
+		if err := root.Replace("/usr/lib/systemd/systemd-executor", exe); err != nil {
+			return err
+		}
+		if err := root.Edit("sif /usr/lib/systemd/systemd-executor mode 0100755"); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(filepath.Join(w.dir, "seccomp-cache", "cache"))
+		if err != nil {
+			return fmt.Errorf("the operator recorded no seccomp cache: %w", err)
+		}
+		for _, e := range entries {
+			if err := put("seccomp-cache/cache/"+e.Name(), "/usr/lib/systemd/seccomp-cache/"+e.Name()); err != nil {
+				return err
+			}
+		}
+	}
 	// Started from the root file system, shirudo has no runtime authority without the drop-in.
 	unit := func(name, wantedBy string) error {
 		if err := put(name, "/etc/systemd/system/"+name); err != nil {
@@ -216,4 +238,9 @@ func (w Work) Install(root *rawroot.Root) error {
 		return fmt.Errorf("reading what the operator made: %w", err)
 	}
 	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

@@ -254,6 +254,19 @@ fi
 for unit in $units; do
 	sed 's|@bindir@|/usr/bin|g' "$share/systemd/$unit.in" >"$work/$unit"
 done
+# #686's experiment: the lab's systemd-executor, which records each unit's seccomp filters where
+# /run/systemd/seccomp-record exists. The units with filters are restarted to record theirs, and
+# the initrd and the root carry the executor and what it recorded.
+if [ -e "$release/seccomp-executor" ]; then
+	install -m 0755 "$release/seccomp-executor" /usr/lib/systemd/systemd-executor
+	mkdir -p /run/systemd/seccomp-record
+	systemctl restart systemd-journald.service systemd-udevd.service systemd-logind.service
+	ls -l /run/systemd/seccomp-record
+	mkdir -p "$work/initrd-include/usr/lib/systemd/seccomp-cache" "$work/seccomp-cache/cache"
+	cp /run/systemd/seccomp-record/* "$work/initrd-include/usr/lib/systemd/seccomp-cache/"
+	cp /run/systemd/seccomp-record/* "$work/seccomp-cache/cache/"
+	install -m 0755 "$release/seccomp-executor" "$work/seccomp-cache/systemd-executor"
+fi
 # The initrd's coldplug replays the block devices alone. sysroot.mount waits for the root's device
 # unit, which only udev announces, and nothing else in the initrd waits for a device; the root's own
 # coldplug replays its subsystems after the switch (docs/shirudo.md, "The initrd").
