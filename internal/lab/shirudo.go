@@ -99,10 +99,10 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 		source += ", with systemd-bootchart as its initrd's /init"
 	}
 	if erofsTree(t) {
-		if err := erofsInitrd(work.Initrd(), dir); err != nil {
+		if err := erofsInitrd(work.Initrd(), usrInit(t.Dir), dir); err != nil {
 			return err
 		}
-		source += ", its initrd an EROFS image"
+		source += ", its initrd's /usr an EROFS image on a disk"
 	}
 	root, err := rawroot.New(t.Dir, t.Rootfs(), dir)
 	if err != nil {
@@ -120,6 +120,11 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 	}
 	if err := replace(work.Initrd(), filepath.Join(made, "initrd.img"), 0o444); err != nil {
 		return err
+	}
+	if erofsTree(t) {
+		if err := replace(work.Initrd()+".usr", filepath.Join(made, "usr.erofs"), 0o444); err != nil {
+			return err
+		}
 	}
 	rootfs := filepath.Join(made, "rootfs.qcow2")
 	if err := run(t.QEMUImg(), "convert", "-f", "raw", "-O", "qcow2", root.Path, rootfs); err != nil {
@@ -159,7 +164,11 @@ func (m *Measurement) shirudoFlags() []string {
 	}
 	m.tpms++
 	tpm := filepath.Join(m.Dir, fmt.Sprintf("tpm%d", m.tpms))
-	return append([]string{"--initrd", m.Tree.ShirudoInitrd(), "--tpm", tpm, "--lockdown", machineShirudo}, m.diskUnder()...)
+	flags := []string{"--initrd", m.Tree.ShirudoInitrd(), "--tpm", tpm, "--lockdown", machineShirudo}
+	if erofsTree(m.Tree) {
+		flags = append(flags, "--usr-image", filepath.Join(m.Tree.Dir, "shirudo", "usr.erofs"))
+	}
+	return append(flags, m.diskUnder()...)
 }
 
 // diskUnder is the flag that lets a command of the tree's spin-machine open a disk of the shirudo

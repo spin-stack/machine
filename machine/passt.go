@@ -81,12 +81,6 @@ func (s Spec) cmdline() Cmdline {
 	if s.TPM.on() {
 		c.Extra = append([]string{"systemd.tpm2_measured_os=1"}, c.Extra...)
 	}
-	// The kernel mounts the initrd's disk as its root, and keeps the last root= it reads. The
-	// initrd's systemd reads the same root= and is pointed back at the workspace's by a drop-in
-	// of sysroot.mount inside the image.
-	if s.InitrdDisk && s.Initrd != "" {
-		c.Extra = append(c.Extra, "root="+s.initrdRoot(), "rootfstype=erofs")
-	}
 	return c
 }
 

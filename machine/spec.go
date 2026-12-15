@@ -228,11 +228,11 @@ type Spec struct {
 	Kernel string
 	Initrd string
 
-	// InitrdDisk hands Initrd to the guest as a read-only virtio-blk disk the kernel mounts as its
-	// root, an EROFS image read on demand, instead of a cpio archive QEMU loads into guest memory
-	// and the kernel unpacks into a tmpfs (#1067, an experiment). The firmware measures the image's
-	// digest where it measured the archive's.
-	InitrdDisk bool
+	// UsrImage is an EROFS image of the initrd's /usr, handed to the guest as a read-only
+	// virtio-blk disk of serial "usr" that the initrd's /init mounts, so the boot reads only the
+	// pages it touches where the kernel would unpack them all before PID 1 (#1067, an experiment).
+	// The firmware measures its digest (TPM.UsrImage) after the initrd's.
+	UsrImage string
 
 	// Firmware is the directory QEMU loads option ROMs and BIOS blobs from. It
 	// is the `qemu/` directory of a release; without it the machine cannot find
@@ -511,6 +511,10 @@ func (s Spec) validate() error {
 		return errors.New("a TPM with no digest of the initrd to measure: TPM.Initrd is FileSHA256 of Spec.Initrd")
 	case s.TPM.Initrd != [sha256.Size]byte{} && s.Initrd == "":
 		return errors.New("a digest of an initrd for a machine that boots none")
+	case s.TPM.on() && !s.Restore && s.UsrImage != "" && s.TPM.UsrImage == [sha256.Size]byte{}:
+		return errors.New("a TPM with no digest of the /usr image to measure: TPM.UsrImage is FileSHA256 of Spec.UsrImage")
+	case s.UsrImage != "" && s.Initrd == "":
+		return errors.New("a /usr image for a machine with no initrd to mount it")
 	}
 	for i, n := range s.NICs {
 		if err := n.validate(); err != nil {
@@ -615,7 +619,7 @@ func (s Spec) Args() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if args, err = s.appendInitrdDisk(args); err != nil {
+	if args, err = s.appendUsrImage(args); err != nil {
 		return nil, err
 	}
 	args = s.appendNICs(args)
@@ -652,6 +656,28 @@ func appendChipset(args []string) []string {
 	return append(args, "-no-reboot")
 }
 
+// slotUsr is the initrd's /usr image when there is one: after every place.
+const slotUsr = 0x1b
+
+// usrSerial is the serial the initrd's /init finds its /usr disk by.
+const usrSerial = "usr"
+
+// appendUsrImage is UsrImage's disk: the file read-only, raw.
+func (s Spec) appendUsrImage(args []string) ([]string, error) {
+	if s.UsrImage == "" {
+		return args, nil
+	}
+	node, err := json.Marshal(map[string]any{
+		"driver": "raw", "node-name": "usr", "read-only": true,
+		"file": map[string]any{"driver": "file", "filename": s.UsrImage, "aio": "io_uring", "read-only": true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encoding the /usr image's disk: %w", err)
+	}
+	return append(args, "-blockdev", string(node), "-device",
+		fmt.Sprintf("virtio-blk-pci,id=usr-disk,drive=usr,serial=%s,%s,addr=0x%x", usrSerial, virtioModern, slotUsr)), nil
+}
+
 // appendBoot is what the machine boots: the kernel, the initrd, and its command line.
 //
 // QEMU copies the kernel's loaded segments into guest memory at every reset, 6.7 ms of a
@@ -661,34 +687,10 @@ func appendChipset(args []string) []string {
 // pays a copy-on-write fault for most of them. What stays unwritten is .rodata, ORC and .BTF.
 func (s Spec) appendBoot(args []string) []string {
 	args = append(args, "-kernel", s.Kernel)
-	if s.Initrd != "" && !s.InitrdDisk {
+	if s.Initrd != "" {
 		args = append(args, "-initrd", s.Initrd)
 	}
 	return append(args, "-append", s.cmdline().String())
-}
-
-// slotInitrd is the initrd's disk when InitrdDisk hands it over as one: after every place, so the
-// guest names it after them.
-const slotInitrd = 0x1b
-
-// initrdRoot is the name the guest gives the initrd's disk: virtio-blk names its disks in the
-// order their slots are probed, and every place's slot is below slotInitrd.
-func (s Spec) initrdRoot() string { return fmt.Sprintf("/dev/vd%c", 'a'+len(s.Places)) }
-
-// appendInitrdDisk is the initrd's disk when InitrdDisk asks for one: the file read-only, raw.
-func (s Spec) appendInitrdDisk(args []string) ([]string, error) {
-	if !s.InitrdDisk || s.Initrd == "" {
-		return args, nil
-	}
-	node, err := json.Marshal(map[string]any{
-		"driver": "raw", "node-name": "initrd", "read-only": true,
-		"file": map[string]any{"driver": "file", "filename": s.Initrd, "aio": "io_uring", "read-only": true},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encoding the initrd's disk: %w", err)
-	}
-	return append(args, "-blockdev", string(node), "-device",
-		fmt.Sprintf("virtio-blk-pci,id=initrd-disk,drive=initrd,serial=initrd,%s,addr=0x%x", virtioModern, slotInitrd)), nil
 }
 
 // appendDevices is every device this machine has whatever it is given: vmgenid, the

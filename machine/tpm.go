@@ -53,6 +53,9 @@ type TPM struct {
 	// on the first login's clock, and qboot cannot see the vmlinux QEMU loads for PVH at all. A
 	// machine started to restore (Spec.Restore) needs neither: its firmware never runs.
 	Kernel, Initrd [sha256.Size]byte
+
+	// UsrImage is the SHA-256 digest of Spec.UsrImage, measured into PCR 9 after the initrd's.
+	UsrImage [sha256.Size]byte
 }
 
 // TPMDevice is the TPM's interface to the guest, the one QEMU is built with (qemu/devices.mak, which
@@ -347,6 +350,9 @@ func (s Spec) TPMEvents() []TPMEvent {
 	events = append(events, tagged(sha256.Sum256([]byte(s.cmdline().String())), 0x8f3b22ed, "LOADED_IMAGE::LoadOptions"))
 	if s.Initrd != "" {
 		events = append(events, tagged(s.TPM.Initrd, 0x8f3b22ec, "Linux initrd"))
+	}
+	if s.UsrImage != "" {
+		events = append(events, tagged(s.TPM.UsrImage, 0x8f3b22ec, "Linux initrd /usr"))
 	}
 	return events
 }
