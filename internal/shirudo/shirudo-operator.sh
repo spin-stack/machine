@@ -299,7 +299,7 @@ install() {
 	if [ -e /run/op/spin-stack/pcrextend-standalone ]; then
 		before=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
 			sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
-		install -m 0755 /run/op/spin-stack/pcrextend-standalone "$initdir/usr/lib/systemd/systemd-pcrextend"
+		command install -m 0755 /run/op/spin-stack/pcrextend-standalone "$initdir/usr/lib/systemd/systemd-pcrextend"
 		rm -f "$initdir"/usr/lib/*/systemd/libsystemd-shared-*tpm2*.so "$initdir"/usr/lib/systemd/libsystemd-shared-*tpm2*.so
 		after=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
 			sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
