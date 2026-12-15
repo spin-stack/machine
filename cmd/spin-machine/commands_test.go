@@ -182,6 +182,13 @@ func TestFlagsAreTheSpec(t *testing.T) {
 	restoredTPM.Monitors = []machine.Monitor{{Socket: "/qmp"}}
 	restoredTPM.TPM = machine.TPM{SWTPM: filepath.Join(dir, "bin/swtpm"), State: "/tpm"}
 
+	// A /usr image is its file and its root hash, under a TPM or none.
+	usr, root := usrImage(t)
+	withUsr := defaults
+	withUsr.Initrd, withUsr.UsrImage = bz, machine.UsrImage{Path: usr, RootHash: root}
+	measuredUsr := withInitrd
+	measuredUsr.UsrImage = withUsr.UsrImage
+
 	withNet := defaults
 	withNet.NICs = []machine.NIC{{Passt: filepath.Join(dir, "bin/passt"), MAC: "52:54:00:12:34:56"}}
 
@@ -206,6 +213,8 @@ func TestFlagsAreTheSpec(t *testing.T) {
 		{"a TPM is its state, emulated by the release's swtpm", []string{"--tpm", "/tpm"}, withTPM},
 		{"a TPM measures the initrd", []string{"--tpm", "/tpm", "--initrd", bz}, withInitrd},
 		{"a restore's TPM measures nothing", []string{"--tpm", "/tpm", "--restore", "--qmp", "/qmp"}, restoredTPM},
+		{"a /usr image is its root hash", []string{"--initrd", bz, "--usr-image", usr}, withUsr},
+		{"a TPM measures a /usr image by its root hash", []string{"--tpm", "/tpm", "--initrd", bz, "--usr-image", usr}, measuredUsr},
 		{"a network is a NIC on the release's passt", []string{"--net"}, withNet},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -340,6 +349,11 @@ func TestRunBuildsTheMachineOrSaysWhyNot(t *testing.T) {
 	if err := os.Remove(filepath.Join(noPasst, "bin/passt")); err != nil {
 		t.Fatal(err)
 	}
+	usr, _ := usrImage(t)
+	notUsr := filepath.Join(t.TempDir(), "zeroes")
+	if err := os.WriteFile(notUsr, make([]byte, 3*4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	noSWTPM := release(t)
 	if err := os.Remove(filepath.Join(noSWTPM, "bin/swtpm")); err != nil {
 		t.Fatal(err)
@@ -356,6 +370,8 @@ func TestRunBuildsTheMachineOrSaysWhyNot(t *testing.T) {
 		{"a profile for a release that is not whole", []string{"apparmor", "--release", t.TempDir()}, "is not a whole machine"},
 		{"a TPM from a release without swtpm", []string{"args", "--release", noSWTPM, "--tpm", "/tpm"}, "swtpm, the TPM's emulator"},
 		{"a release that is not whole", []string{"args", "--release", t.TempDir()}, "is not a whole machine"},
+		{"a /usr image that is not one", []string{"args", "--release", dir, "--initrd", usr, "--usr-image", notUsr}, "zeroes: not an EROFS image"},
+		{"a /usr image with no initrd", []string{"args", "--release", dir, "--usr-image", usr}, "no initrd to mount it"},
 		{"a machine that cannot be", []string{"args", "--release", dir, "--memory", "0"}, "memory is 0"},
 		{"a flag args does not take", []string{"args", "--nope"}, "flag provided but not defined"},
 		{"a command there is no more", []string{"fingerprint"}, `unknown command "fingerprint"`},

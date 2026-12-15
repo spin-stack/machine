@@ -232,6 +232,7 @@ type machineFlags struct {
 	qemu     string
 	kernel   string
 	initrd   string
+	usrImage string
 	firmware string
 	bios     string
 
@@ -265,6 +266,7 @@ func (o *machineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.qemu, "qemu", "", "QEMU binary (default: <release>/bin/qemu-system-x86_64)")
 	fs.StringVar(&o.kernel, "kernel", "", "kernel image, a vmlinux entered through PVH or a bzImage (default: the one the release boots, its vmlinux when it randomizes itself)")
 	fs.StringVar(&o.initrd, "initrd", "", "initrd (default: none)")
+	fs.StringVar(&o.usrImage, "usr-image", "", "the initrd's /usr, an EROFS image with its dm-verity tree after it: a read-only disk of serial usr, for a boot and a restore alike, and with --tpm measured into PCR 9; its root hash is kept like a kernel's digest (default: none)")
 	fs.StringVar(&o.firmware, "firmware", "", "firmware directory (default: <release>/qemu)")
 	fs.StringVar(&o.bios, "bios", "", "the BIOS, a file in the firmware directory (default: "+machine.DefaultBIOS+"; bios-256k.bin is SeaBIOS)")
 
@@ -337,6 +339,13 @@ func (o *machineFlags) spec() (machine.Spec, error) {
 	s.Firmware = or(o.firmware, s.Firmware)
 	s.BIOS = o.bios
 	s.Initrd = o.initrd
+	if o.usrImage != "" {
+		root, err := fileDigest(o.usrImage, machine.VerityTree, digestDir(), time.Now())
+		if err != nil {
+			return machine.Spec{}, err
+		}
+		s.UsrImage = machine.UsrImage{Path: o.usrImage, RootHash: root}
+	}
 	s.CPU = o.cpuModel
 	s.BootCPUs = o.cpus
 	s.MaxCPUs = o.maxCPUs

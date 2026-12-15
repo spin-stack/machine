@@ -8,6 +8,7 @@ kernel argument that stopped working fails here first.
 rel, err := machine.OpenRelease("/usr/share/spin-stack")  // says which file is missing, if one is
 spec, err := rel.Spec("kvm")                              // QEMU, Kernel, Firmware, Accel; "tcg" takes the TCG build
 spec.Initrd = …                                           // the caller's: a release carries none
+spec.UsrImage = machine.UsrImage{Path: …, RootHash: …}    // the initrd's /usr, if it mounts one from a disk
 spec.BootCPUs = 2
 spec.Memory = machine.Memory{BaseMB: 2048}
 spec.Places = []machine.Place{{Serial: "root"}}           // a place: the images come at Boot
@@ -172,6 +173,43 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{})
 - **The record leaves the backend out.** A NIC on passt reads as a TAP's does: ReadTarget holds
   each NIC on a hub port and runs no passt.
 
+## The initrd's /usr
+
+An initrd that mounts its `/usr` from a disk names it with `Spec.UsrImage`, and the zero value is
+a machine without one (#1067). The kernel then unpacks a small archive, and the boot reads only the
+pages of `/usr` it touches.
+
+```go
+root, err := machine.UsrImageRootHash(path) // once a file, as a TPM's digests are (Kept)
+spec.UsrImage = machine.UsrImage{Path: path, RootHash: root}
+```
+
+- **The image is EROFS and its dm-verity tree.** It is an EROFS image of 4096-byte blocks, and
+  directly after its last block is the tree `veritysetup format --format=1 --hash=sha256 --salt=-
+  --no-superblock --data-block-size=4096 --hash-block-size=4096 --hash-offset=<its size>` writes.
+  There is no sidecar and no verity superblock. The initrd carries the root hash, and `/init` maps
+  the disk through dm-verity before it mounts it, so the guest reads no block that does not hash to
+  that root.
+- **The root hash is computed, never read beside the image.** `UsrImageRootHash` takes the block
+  count from the EROFS superblock, hashes the data, builds the tree and compares it with the stored
+  one. It refuses an image whose size is not the data plus its tree, and a tree that is not of its
+  data, since either would read EIO in the guest. A test holds it to `veritysetup format` where
+  the host has veritysetup, and to roots veritysetup 2.8.9 wrote where it has none. The caller
+  hashes once per file, as for a TPM's digests: `Kept.SHA256(path, machine.VerityTree)` keeps the
+  root hash by the file's identity, and `spin-machine` keeps it under the user's cache directory,
+  in `dm-verity/` beside the `sha256/` of whole files.
+- **The disk is read-only and raw, at a slot of its own.** It is a virtio-blk device at 0x1b with
+  serial `usr`, which `/init` finds it by. QEMU opens the file read-only with drop-cache off, so a
+  restore does not drop from the host's page cache an image that every machine on the host reads.
+  The disk is on the command line, so a restore has it as a boot does. `Args` refuses an image
+  with no initrd, an image with no root hash, a root hash with no image, and a place beside an
+  image whose serial is `usr`.
+- **The record names the image.** The disk's drive is a node named `usr-` and the first 27 hex
+  digits of the root hash, as much as a node name holds. A checkpoint therefore resumes only onto
+  the image it was taken with: `device 1b.0 drive: checkpoint usr-…, here usr-… (same)`. A machine
+  without an image refuses a checkpoint that has one by the device itself.
+- **A TPM measures the root hash into PCR 9**, after the initrd ("A TPM").
+
 ## A TPM
 
 A machine asks for a TPM 2.0 with `Spec.TPM`, and the zero value is a machine without one.
@@ -237,6 +275,13 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{
   they stand when the kernel starts (`machine.Spec.PCRs`), which is what shirudo's operator pins
   with `--expect-pcr`; boot:tpm holds a guest's TPM to them. The command line is the whole one the
   machine is booted with, so a PCR 9 is the release's, the initrd's and the caller's flags'.
+  A machine with a /usr image (`Spec.UsrImage`) adds a third `EV_EVENT_TAG` to PCR 9, after the
+  initrd's. Its tag is 0x270ac2a6, the first four bytes, read little-endian, of the SHA-256 of
+  `org.spin-stack/usr-image`, so no parser takes it for an initrd. Its description is `Linux initrd
+  /usr dm-verity root hash` and its digest is the image's root hash. The initrd carries the root
+  hash, so the initrd's digest already commits to the image, and the event names the image without
+  the initrd being taken apart. `pcrs` takes `--usr-image` as `boot` does. A machine without an
+  image measures what it did before, PCR for PCR, and a test pins those values.
   Only the SHA-256 bank holds those digests: the other banks are extended with the same 32 bytes,
   cut or zero-padded, so none is left at zero.
 - **systemd measures the phases into PCR 11.** A machine with a TPM boots with
@@ -253,7 +298,7 @@ What goes in the root and how far the bounds reach depend on the machine and its
 machine says them. spin keeps building the root and applying the cgroup.
 
 ```go
-files := spec.Files()           // QEMU, kernel, initrd, firmware/{BIOS, linuxboot_dma.bin, kvmvapic.bin}
+files := spec.Files()           // QEMU, kernel, initrd, /usr image, firmware/{BIOS, linuxboot_dma.bin, kvmvapic.bin}
 o, err := spec.Overhead()       // Overhead{Memory, Tasks}: beyond the guest's RAM at its ceiling
 n, err := disk.Overhead()       // each disk's qcow2 caches, beyond spec's
 // memory.max = ceiling + o.Memory + Σ n, pids.max = o.Tasks
@@ -743,7 +788,8 @@ such as a NIC's MTU or `ICH9-LPC.disable_s3`. The record names each of them. It 
   vsock context id, vmgenid's GUID, backends, descriptors) and what changes while it runs
   (`runTime`: the balloon's statistics, the memory plugged, the clock). A disk's place and a
   hot-plugged device are not the machine: `Saved.Added` adds the hot-plugged ones again before
-  the state loads.
+  the state loads. The /usr image's disk is part of the machine, and its drive names the image
+  ("The initrd's /usr").
 - every RAM block by its maximum length, except fw_cfg's `/rom@` blocks, which QEMU builds and
   resizes on a load.
 
