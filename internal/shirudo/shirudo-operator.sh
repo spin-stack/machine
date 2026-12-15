@@ -294,6 +294,22 @@ install() {
 		usr/lib/udev/fido_id usr/lib/udev/dmi_memory_id usr/lib/udev/mtd_probe usr/lib/udev/v4l_id; do
 		rm -f "$initdir/$f"
 	done
+	# #1066's experiment: a systemd-pcrextend that links no libsystemd-shared-tpm2, and the
+	# libraries only the replaced one needed.
+	if [ -e /run/op/spin-stack/pcrextend-standalone ]; then
+		before=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
+			sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
+		install -m 0755 /run/op/spin-stack/pcrextend-standalone "$initdir/usr/lib/systemd/systemd-pcrextend"
+		rm -f "$initdir"/usr/lib/*/systemd/libsystemd-shared-*tpm2*.so "$initdir"/usr/lib/systemd/libsystemd-shared-*tpm2*.so
+		after=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
+			sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
+		for lib in $(comm -23 <(echo "$before") <(echo "$after")); do
+			case $lib in libcrypto* | libssl* | libtss2*) continue ;; esac
+			echo "spin-trim: $lib no longer needed" >&2
+			rm -f "$initdir"/usr/lib/x86_64-linux-gnu/"$lib"*
+		done
+		echo "spin-trim: pcrextend-standalone in place" >&2
+	fi
 	needed=$(find "$initdir" -type f -print0 | xargs -0 readelf -d 2>/dev/null |
 		sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u)
 	[ -n "$needed" ] || return 1

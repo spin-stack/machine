@@ -342,11 +342,21 @@ tasks:
       AppArmor profile loaded, as the runner refuses passt a user namespace without it.
     cmds:
       - go build -o {{.OUTPUT_ABS}}/bin/spin-machine-dev ./cmd/spin-machine-dev
+      # Trees on /dev/md0, a disk, where spin-machine keeps the digests it measures: on the
+      # checkout's overlayfs it keeps none and hashes the kernel and initrd before every boot.
+      - |
+        md=$(findmnt -n -o TARGET --source /dev/md0 | head -1)
+        if [ -n "$md" ] && [ ! -e {{.OUTPUT_ABS}}/trees ]; then
+          sudo mkdir -p "$md/lab-trees" && sudo chown "$(id -u):$(id -g)" "$md/lab-trees"
+          mkdir -p {{.OUTPUT_ABS}} && ln -s "$md/lab-trees" {{.OUTPUT_ABS}}/trees
+        fi
+        echo "trees on $(findmnt -n -o SOURCE,FSTYPE -T {{.OUTPUT_ABS}}/trees/.)"
       - |
         case "$PROBE" in
           check:*) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab check "${PROBE#check:}" --apparmor --tree "$TREES" ;;
           *) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab run "$PROBE" --tree "$TREES" --reps "$REPS" --opt "$OPTIONS" --out _output/lab/result ;;
         esac
+      - 'echo "digests kept: $(ls ~/.cache/spin-machine/sha256 2>/dev/null | wc -l)"; for f in _output/trees/*/shirudo/initrd.img; do stat -L -c "%n %s" "$f"; done'
 
   # A pull request opened with a workflow run's own token starts no checks; one the release app
   # (spin-stack-release) opens does, and parts.yml is the check a kernel bump needs.

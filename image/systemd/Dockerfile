@@ -47,7 +47,7 @@ RUN extra="-Dpcre2=enabled -Dzlib=disabled -Dlink-executor-shared=false -Dlink-u
     test "$(dpkg-parsechangelog -SDate)" = "${prev}" && \
     CONFFLAGS_UPSTREAM="${extra}" dpkg-buildpackage -b -uc -us -j"$(nproc)" && \
     meson introspect --buildoptions obj-* | python3 /build/meson-took.py ${extra} -Dtpm2=disabled -Dopenssl=disabled && \
-    meson introspect --buildoptions tpm2-build | python3 /build/meson-took.py ${extra} -Dtpm2=enabled -Dopenssl=enabled -Dbootloader=enabled -Dshared-lib-tag=tpm2
+    meson introspect --buildoptions tpm2-build | python3 /build/meson-took.py ${extra} -Dtpm2=enabled -Dopenssl=enabled -Dbootloader=enabled -Dshared-lib-tag=tpm2 -Dstandalone-binaries=systemd-pcrextend
 
 COPY image/systemd/tests-passed.py /build/tests-passed.py
 RUN tests="test-engine test-load-fragment" && \

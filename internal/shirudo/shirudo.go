@@ -97,6 +97,10 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 	}
+	// #1066's experiment: a lab tree's systemd-pcrextend for the initrd, in place of the image's.
+	if pcr := filepath.Join(out, "pcrextend-standalone", "systemd-pcrextend"); fileExists(pcr) {
+		copies = append(copies, []string{"cp", "-L", pcr, filepath.Join(stage, "spin-stack", "pcrextend-standalone")})
+	}
 	for _, c := range copies {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
@@ -216,4 +220,9 @@ func (w Work) Install(root *rawroot.Root) error {
 		return fmt.Errorf("reading what the operator made: %w", err)
 	}
 	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
