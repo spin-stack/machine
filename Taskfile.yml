@@ -342,6 +342,15 @@ tasks:
       AppArmor profile loaded, as the runner refuses passt a user namespace without it.
     cmds:
       - go build -o {{.OUTPUT_ABS}}/bin/spin-machine-dev ./cmd/spin-machine-dev
+      # Trees on /dev/md0, a disk, where spin-machine keeps the digests it measures: on the
+      # checkout's overlayfs it keeps none and hashes the kernel and initrd before every boot.
+      - |
+        md=$(findmnt -n -o TARGET --source /dev/md0 | head -1)
+        if [ -n "$md" ] && [ ! -e {{.OUTPUT_ABS}}/trees ]; then
+          sudo mkdir -p "$md/lab-trees" && sudo chown "$(id -u):$(id -g)" "$md/lab-trees"
+          mkdir -p {{.OUTPUT_ABS}} && ln -s "$md/lab-trees" {{.OUTPUT_ABS}}/trees
+        fi
+        echo "trees on $(findmnt -n -o SOURCE,FSTYPE -T {{.OUTPUT_ABS}}/trees/.)"
       - |
         case "$TREES" in
           *erofs-initrd*) command -v mkfs.erofs >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q erofs-utils cpio zstd; } ;;
@@ -351,7 +360,7 @@ tasks:
           check:*) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab check "${PROBE#check:}" --apparmor --tree "$TREES" ;;
           *) {{.OUTPUT_ABS}}/bin/spin-machine-dev lab run "$PROBE" --tree "$TREES" --reps "$REPS" --opt "$OPTIONS" --out _output/lab/result ;;
         esac
-      - 'echo "leases-enable: $(cat /proc/sys/fs/leases-enable)"; ls -la --time-style=full-iso "$(go env GOCACHE)/../spin-machine/sha256" ~/.cache/spin-machine/sha256 2>&1 | head -20; mount | grep -E " / | /home| md0" || true; for f in _output/trees/*/shirudo/*; do stat -c "%n %z %s" "$f"; done 2>/dev/null || true'
+      - 'echo "digests kept: $(ls ~/.cache/spin-machine/sha256 2>/dev/null | wc -l)"'
 
   # A pull request opened with a workflow run's own token starts no checks; one the release app
   # (spin-stack-release) opens does, and parts.yml is the check a kernel bump needs.
