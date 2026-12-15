@@ -507,7 +507,7 @@ func (m *QEMU) Checkpoint(ctx context.Context, to *os.File, save SaveOptions, se
 		return Saved{}, Cost{}, fmt.Errorf("checkpointing: %w", err)
 	}
 	tell(save.Phases, SaveCompleted{At: completedAt, Cost: cost})
-	m.leave(save.Phases, 0)
+	m.leave(save.Phases, 0) // mutate-exempt: Hold and Continue end a checkpoint's phases, and neither tells the data
 	return Saved{Format: FormatMappedRAM, From: from, Added: again, Length: st.Size()}, cost, nil
 }
 
