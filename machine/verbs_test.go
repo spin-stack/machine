@@ -4,6 +4,7 @@ package machine
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,6 +52,48 @@ func TestHold(t *testing.T) {
 	f = &fakeQEMU{answer: func(call) string { return refused("no") }}
 	if err := f.attach(t).Hold(ctx(t)); err == nil || !strings.Contains(err.Error(), "taking the machine's disks back") {
 		t.Errorf("Hold = %v, want QEMU's refusal", err)
+	}
+}
+
+// Pause, SetPowerOff and Migration each send their one command, and say QEMU's refusal.
+func TestTheVerbsSpinsRunnerAsks(t *testing.T) {
+	answers := func(c call) string {
+		if c.Command == "query-migrate" {
+			return ret(`{"status": "postcopy-active", "error-desc": "", "ram": {"transferred": 4096, "total": 8192}}`)
+		}
+		return ok
+	}
+	for _, tc := range []struct {
+		name    string
+		do      func(m *QEMU) error
+		command string
+		args    map[string]any
+		refused string
+	}{
+		{"Pause", func(m *QEMU) error { return m.Pause(ctx(t)) }, "stop", nil, "pausing the machine"},
+		{"SetPowerOff", func(m *QEMU) error { return m.SetPowerOff(ctx(t), StopAtPowerOff) },
+			"set-action", map[string]any{"shutdown": "pause"}, "setting what the machine does at its power-off"},
+		{"Migration", func(m *QEMU) error {
+			info, err := m.Migration(ctx(t))
+			if err == nil && (info.Status != PostcopyActive || info.RAM.Transferred != 4096 || info.RAM.Total != 8192) {
+				return fmt.Errorf("Migration = %+v, want what query-migrate said", info)
+			}
+			return err
+		}, "query-migrate", nil, "asking the machine's migration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeQEMU{answer: answers}
+			if err := tc.do(f.attach(t)); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.recorded(); len(got) != 1 || got[0].Command != tc.command || (tc.args != nil && !reflect.DeepEqual(got[0].Args, tc.args)) {
+				t.Errorf("sent %+v, want %s with %v", got, tc.command, tc.args)
+			}
+			f = &fakeQEMU{answer: func(call) string { return refused("no") }}
+			if err := tc.do(f.attach(t)); err == nil || !strings.Contains(err.Error(), tc.refused) {
+				t.Errorf("= %v, want QEMU's refusal, saying %q", err, tc.refused)
+			}
+		})
 	}
 }
 

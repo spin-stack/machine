@@ -119,7 +119,7 @@ func TestEachQEMUPatchDoesItsJob(t *testing.T) {
 			if _, err := qmp.Do(ctx, m.c, migrateOut, migrateArgs{URI: "file:" + filepath.Join(t.TempDir(), "state")}); err != nil {
 				t.Fatal(err)
 			}
-			var info migrationInfo
+			var info Migration
 			for info.Status != completed && info.Status != failed {
 				if info, err = qmp.Do(ctx, m.c, queryMigrate, qmp.None{}); err != nil {
 					t.Fatal(err)

@@ -234,7 +234,7 @@ var (
 	migrateSetParameters     = qmpdef.Define[migrationParameters, qmp.None]("migrate-set-parameters")
 	migrateContinue          = qmpdef.Define[migrationState, qmp.None]("migrate-continue")
 	migrateCancel            = qmpdef.Define[qmp.None, qmp.None]("migrate_cancel")
-	queryMigrate             = qmpdef.Define[qmp.None, migrationInfo]("query-migrate")
+	queryMigrate             = qmpdef.Define[qmp.None, Migration]("query-migrate")
 	// migrationEvent is sent at each change of a migration's state, either direction, once the
 	// events capability is on: every wait on a migration waits on it.
 	migrationEvent = qmpdef.DefineEvent[migrationNews]("MIGRATION")
@@ -274,15 +274,17 @@ type migrationParameters struct {
 	MultifdChannels int   `json:"multifd-channels,omitempty"`
 }
 
-// migrationStatus is a state of a migration, of the ones the machine waits on or refuses.
-type migrationStatus string
+// MigrationStatus is a state of a migration, of the ones the machine waits on or refuses. The one
+// exported is the one its callers tell apart. QEMU has others, which are passed on as they are.
+type MigrationStatus string
 
 const (
-	preSwitchover  migrationStatus = "pre-switchover"
-	postcopyActive migrationStatus = "postcopy-active"
-	completed      migrationStatus = "completed"
-	failed         migrationStatus = "failed"
-	cancelled      migrationStatus = "cancelled"
+	preSwitchover MigrationStatus = "pre-switchover"
+	// PostcopyActive is a fast resume whose guest runs while QEMU still reads its state.
+	PostcopyActive MigrationStatus = "postcopy-active"
+	completed      MigrationStatus = "completed"
+	failed         MigrationStatus = "failed"
+	cancelled      MigrationStatus = "cancelled"
 )
 
 func init() {
@@ -290,16 +292,19 @@ func init() {
 	// Asked for only when query-migrate-capabilities lists it (Checkpoint): a released QEMU may
 	// not have it.
 	qmpdef.Probed(deferDiskFlush)
-	qmpdef.Enum(preSwitchover, postcopyActive, completed, failed, cancelled)
+	qmpdef.Enum(preSwitchover, PostcopyActive, completed, failed, cancelled)
 }
 
 type migrationState struct {
-	State migrationStatus `json:"state"`
+	State MigrationStatus `json:"state"`
 }
 
-type migrationInfo struct {
-	Status    migrationStatus `json:"status"`
-	ErrorDesc string          `json:"error-desc"`
+// Migration is what QEMU says of the machine's migration: a checkpoint it writes, or a state it
+// loads.
+type Migration struct {
+	Status MigrationStatus `json:"status"`
+	// ErrorDesc is why a migration failed.
+	ErrorDesc string `json:"error-desc"`
 	// Downtime and TotalTime are in milliseconds.
 	Downtime  int64 `json:"downtime"`
 	TotalTime int64 `json:"total-time"`
@@ -307,6 +312,17 @@ type migrationInfo struct {
 		Transferred int64 `json:"transferred"`
 		Total       int64 `json:"total"`
 	} `json:"ram"`
+}
+
+// Migration is what QEMU says of the machine's migration now. A caller that adopts a machine it
+// did not resume asks it whether a fast load still reads its state (PostcopyActive), which Loaded
+// does not know of a load another client started.
+func (m *QEMU) Migration(ctx context.Context) (Migration, error) {
+	info, err := qmp.Do(ctx, m.c, queryMigrate, qmp.None{})
+	if err != nil {
+		return Migration{}, fmt.Errorf("asking the machine's migration: %w", err)
+	}
+	return info, nil
 }
 
 // Cost is what a checkpoint cost the guest.
@@ -323,16 +339,16 @@ type Cost struct {
 
 // migrationNews is MIGRATION's data.
 type migrationNews struct {
-	Status migrationStatus `json:"status"`
+	Status MigrationStatus `json:"status"`
 }
 
 // ended is whether a migration in st has ended without completing.
-func ended(st migrationStatus) bool { return st == failed || st == cancelled }
+func ended(st MigrationStatus) bool { return st == failed || st == cancelled }
 
 // expectMigration starts listening for the migration reaching one of states, or ending without
 // completing. Armed before the command that moves the migration, it misses no state: QEMU can
 // send one before its answer.
-func (m *QEMU) expectMigration(states ...migrationStatus) *qmp.Expected[migrationNews] {
+func (m *QEMU) expectMigration(states ...MigrationStatus) *qmp.Expected[migrationNews] {
 	return qmp.Expect(m.c, migrationEvent, func(n migrationNews) bool {
 		return slices.Contains(states, n.Status) || ended(n.Status)
 	})
@@ -341,7 +357,7 @@ func (m *QEMU) expectMigration(states ...migrationStatus) *qmp.Expected[migratio
 // saving is the state x waited for in a save, or an error for a save that ended without
 // completing, with QEMU's reason: the event carries the state alone, and query-migrate the reason,
 // which a saving QEMU keeps.
-func (m *QEMU) saving(ctx context.Context, x *qmp.Expected[migrationNews]) (migrationStatus, error) {
+func (m *QEMU) saving(ctx context.Context, x *qmp.Expected[migrationNews]) (MigrationStatus, error) {
 	n, err := x.Wait(ctx)
 	if err != nil || !ended(n.Status) {
 		return n.Status, err
@@ -375,7 +391,7 @@ func loading(ctx context.Context, x *qmp.Expected[migrationNews]) error {
 // label, process_incoming_migration_co's fail, whose reason goes only to stderr: a section QEMU
 // rejects, the file ending early and the host's read failing (qemu_fill_buffer makes both -EIO),
 // and userfaultfd refused to a fast load's postcopy setup (QEMU 11.2.0-rc0).
-func loadEnded(st migrationStatus) error {
+func loadEnded(st MigrationStatus) error {
 	if ended(st) {
 		return fmt.Errorf("the load %s; QEMU exits on a failed load and says why on its stderr", st)
 	}
@@ -812,9 +828,9 @@ func (m *QEMU) Resume(ctx context.Context, state *os.File, saved Saved, here Tar
 			return fmt.Errorf("resuming: %w", err)
 		}
 	}
-	until := []migrationStatus{completed}
+	until := []MigrationStatus{completed}
 	if fast {
-		until = append(until, postcopyActive)
+		until = append(until, PostcopyActive)
 	}
 	running := m.expectMigration(until...)
 	defer running.Stop()

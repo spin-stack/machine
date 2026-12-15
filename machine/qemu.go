@@ -82,6 +82,7 @@ var (
 	deviceDeleted     = qmpdef.DefineEvent[deviceGone]("DEVICE_DELETED")
 	blockdevSetActive = qmpdef.Define[activeArgs, qmp.None]("blockdev-set-active")
 	systemPowerdown   = qmpdef.Define[qmp.None, qmp.None]("system_powerdown")
+	setAction         = qmpdef.Define[actions, qmp.None]("set-action")
 	shutdownEvent     = qmpdef.DefineEvent[End]("SHUTDOWN")
 )
 
@@ -111,12 +112,17 @@ const (
 	// Postmigrate is a machine a completed checkpoint left stopped, its disks let go until Hold
 	// or Continue takes them back.
 	Postmigrate Status = "postmigrate"
+	// PoweredOff is a machine whose guest powered itself off under StopAtPowerOff: stopped, with
+	// its disks open, and refused by cont.
+	PoweredOff Status = "shutdown"
 	// finishMigrate is a machine stopped for a checkpoint that QEMU has not yet left Postmigrate.
 	// Checkpoint returns only once it is past.
 	finishMigrate Status = "finish-migrate"
 )
 
-func init() { qmpdef.Enum(Prelaunch, Inmigrate, Running, Paused, Postmigrate, finishMigrate) }
+func init() {
+	qmpdef.Enum(Prelaunch, Inmigrate, Running, Paused, Postmigrate, PoweredOff, finishMigrate)
+}
 
 type deviceID struct {
 	ID string `json:"id"`
@@ -247,7 +253,40 @@ func (m *QEMU) Boot(ctx context.Context, disks ...Disk) error {
 	return nil
 }
 
-// Continue runs a machine a checkpoint left stopped.
+// Pause stops the guest's vCPUs where they are, its disks still its own. Continue runs it again.
+func (m *QEMU) Pause(ctx context.Context) error {
+	if _, err := qmp.Do(ctx, m.c, qmp.Stop, qmp.None{}); err != nil {
+		return fmt.Errorf("pausing the machine: %w", err)
+	}
+	return nil
+}
+
+// PowerOff is what QEMU does when its guest powers itself off.
+type PowerOff string
+
+const (
+	// EndAtPowerOff ends QEMU, which is how a machine runs unless told otherwise.
+	EndAtPowerOff PowerOff = "poweroff"
+	// StopAtPowerOff leaves the machine PoweredOff, its disks open, for a caller that reads them
+	// before the machine ends.
+	StopAtPowerOff PowerOff = "pause"
+)
+
+func init() { qmpdef.Enum(EndAtPowerOff, StopAtPowerOff) }
+
+type actions struct {
+	Shutdown PowerOff `json:"shutdown"`
+}
+
+// SetPowerOff sets what QEMU does when the guest powers itself off, from then on.
+func (m *QEMU) SetPowerOff(ctx context.Context, p PowerOff) error {
+	if _, err := qmp.Do(ctx, m.c, setAction, actions{Shutdown: p}); err != nil {
+		return fmt.Errorf("setting what the machine does at its power-off: %w", err)
+	}
+	return nil
+}
+
+// Continue runs a machine a checkpoint or Pause left stopped.
 func (m *QEMU) Continue(ctx context.Context) error {
 	if _, err := qmp.Do(ctx, m.c, qmp.Cont, qmp.None{}); err != nil {
 		return fmt.Errorf("continuing the machine: %w", err)
