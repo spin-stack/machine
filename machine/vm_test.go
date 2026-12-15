@@ -720,14 +720,20 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 				<-ctx.Done()
 				return ctx.Err()
 			}
-			returned := make(chan error, 1)
+			type checkpointed struct {
+				saved Saved
+				err   error
+			}
+			returned := make(chan checkpointed, 1)
 			go func() {
-				_, _, err := m.Checkpoint(c, image(t, "raw").File, SaveOptions{}, seal)
-				returned <- err
+				saved, _, err := m.Checkpoint(c, image(t, "raw").File, SaveOptions{}, seal)
+				returned <- checkpointed{saved, err}
 			}()
+			var saved Saved
 			var err error
 			select {
-			case err = <-returned:
+			case got := <-returned:
+				saved, err = got.saved, got.err
 			case <-time.After(5 * answerWait):
 				t.Fatalf("Checkpoint had not returned %s after its context ended, QEMU not answering", 5*answerWait)
 			}
@@ -737,6 +743,9 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 			if errors.Is(err, ErrNoAnswer) != tc.noAnswer {
 				t.Errorf("Checkpoint = %v, saying QEMU did not answer: %t, want %t", err, !tc.noAnswer, tc.noAnswer)
 			}
+			if saved.Format != "" {
+				t.Errorf("format %q of a migration that did not complete, want none", saved.Format)
+			}
 			// The caller's context was cancelled, never past a deadline: one in the error is the
 			// unwind's own bound, which is ErrNoAnswer and not the caller's deadline.
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -745,6 +754,108 @@ func TestACheckpointOutOfTimeCancelsWithinABoundOfItsOwn(t *testing.T) {
 			cmds := f.commands()
 			if i := slices.Index(cmds, "migrate_cancel"); i < 0 || !slices.Equal(cmds[i:], tc.unwound) {
 				t.Errorf("commands after the seal %v, want %v", cmds, tc.unwound)
+			}
+		})
+	}
+}
+
+// A checkpoint whose migration completed returns its state's Saved though what follows fails: the
+// state is whole, and since its guest has not run since it stopped, the last copy of its memory
+// (spin-stack/spin#3350). A QEMU that does not let go of the state's set is asked nothing more,
+// and the error says it did not answer, for the caller to stop it.
+func TestACheckpointThatCompletedReturnsItsStateWhateverFollows(t *testing.T) {
+	paid := Cost{Paused: 12 * time.Millisecond, Total: 345 * time.Millisecond, RAM: 100 << 20}
+	for _, tc := range []struct {
+		name     string
+		fails    string
+		noAnswer bool
+		cost     Cost
+		// after is what QEMU is asked after the command that fails.
+		after []string
+		// unrecorded is a machine whose record QEMU refused while the state was written: its
+		// state cannot be shown to resume anywhere, and is not returned.
+		unrecorded bool
+	}{
+		{name: "QEMU gave no record and does not answer the release", fails: "remove-fd", noAnswer: true, unrecorded: true},
+		{name: "QEMU does not answer the release of the state's set", fails: "remove-fd", noAnswer: true},
+		{name: "QEMU refuses the release of the state's set", fails: "remove-fd", cost: paid, after: []string{"query-migrate", "query-status"}},
+		{name: "QEMU refuses to say what it cost", fails: "query-migrate", after: []string{"query-status"}},
+		{name: "QEMU refuses to say it left finish-migrate", fails: "query-status", cost: paid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			silent := make(chan struct{})
+			answers := migrations(func(c call) string {
+				if r, ok := recordAnswers(c); ok {
+					return r
+				}
+				switch c.Command {
+				case "query-hotpluggable-cpus", "qom-list":
+					return ret(`[]`)
+				case "add-fd":
+					return ret(`{"fdset-id": 3}`)
+				}
+				return ok
+			}, "active", "pre-switchover", "completed")
+			f := &fakeQEMU{answer: func(c call) string {
+				if tc.unrecorded && c.Command == "query-cpus-fast" {
+					return refused("not during a migration")
+				}
+				if c.Command == tc.fails {
+					if !tc.noAnswer {
+						return refused("no")
+					}
+					<-silent
+				}
+				return answers(c)
+			}}
+			m := f.attach(t)
+			var once sync.Once
+			answer := func() { once.Do(func() { close(silent) }) }
+			t.Cleanup(answer)                                     // before the fake's own, which waits on its answer
+			c, cancel := context.WithCancel(context.Background()) // no deadline: the release's bound is answerWait
+			t.Cleanup(cancel)
+			type checkpointed struct {
+				saved Saved
+				cost  Cost
+				err   error
+			}
+			returned := make(chan checkpointed, 1)
+			go func() {
+				saved, cost, err := m.Checkpoint(c, image(t, "raw").File, SaveOptions{}, func(context.Context) error { return nil })
+				returned <- checkpointed{saved, cost, err}
+			}()
+			var got checkpointed
+			select {
+			case got = <-returned:
+			case <-time.After(5 * answerWait):
+				t.Fatalf("Checkpoint had not returned %s after it began, QEMU not answering %s", 5*answerWait, tc.fails)
+			}
+			if got.err == nil {
+				t.Fatalf("Checkpoint = <nil>, want %s's failure", tc.fails)
+			}
+			if errors.Is(got.err, ErrNoAnswer) != tc.noAnswer {
+				t.Errorf("Checkpoint = %v, saying QEMU did not answer: %t, want %t", got.err, !tc.noAnswer, tc.noAnswer)
+			}
+			switch want := fakeTarget(t); {
+			case tc.unrecorded:
+				if got.saved.Format != "" {
+					t.Errorf("format %q of a state with no record, want none", got.saved.Format)
+				}
+			case got.saved.Format != FormatMappedRAM:
+				t.Errorf("format %q, want %q: a completed checkpoint's state was thrown away", got.saved.Format, FormatMappedRAM)
+			case !reflect.DeepEqual(got.saved.From, want):
+				t.Errorf("taken on %+v, want %+v", got.saved.From, want)
+			}
+			if got.cost != tc.cost {
+				t.Errorf("cost %+v, want %+v", got.cost, tc.cost)
+			}
+			// The fake reads the next command only once it has answered: answered now, it reads
+			// whatever Checkpoint sent after the silent one.
+			answer()
+			time.Sleep(50 * time.Millisecond)
+			cmds := f.commands()
+			if i := slices.Index(cmds, tc.fails); i < 0 || !slices.Equal(cmds[i+1:], tc.after) {
+				t.Errorf("commands %v, want %v after %s", cmds, tc.after, tc.fails)
 			}
 		})
 	}
