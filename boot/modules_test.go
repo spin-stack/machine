@@ -16,7 +16,7 @@ import (
 
 // The guest kernel loads the modules the release signed and nothing else (#736). Its features load
 // when they are asked for, with the image's own modules: fuse when /dev/fuse is opened, wireguard
-// when a link of its type is added, squashfs and erofs by modprobe. A module whose signature is
+// when a link of its type is added, squashfs by modprobe. A module whose signature is
 // taken off is refused, and so is one signed by a key that is not spin-stack's, as a tenant's would
 // be: made here and signed by modsign, the code a release signs with. One guest at confidentiality,
 // which the command line raises every machine to, and one at shirudo's integrity, the kernel's

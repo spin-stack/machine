@@ -229,9 +229,9 @@ wall-clock date made two builds of one commit two different systemd binaries and
 `build.sh` turns the tree into a partitionless ext4 wrapped in a read-only qcow2.
 
 - **ext4 and not something denser.** The guest kernel builds in `EXT4_FS` and `OVERLAY_FS`, and
-  not `XFS_FS` or `BTRFS_FS` (`kernel/config-7.4-x86_64`). `SQUASHFS` and `EROFS_FS` are modules
-  ("Kernel modules"), which a root filesystem cannot be. Another root filesystem starts with a
-  kernel config change.
+  not `XFS_FS` or `BTRFS_FS` (`kernel/config-7.4-x86_64`). `SQUASHFS` is a module ("Kernel
+  modules"), which a root filesystem cannot be. `EROFS_FS` is built in for the shirudo initrd's
+  `/usr` (#1067). Another root filesystem starts with a kernel config change.
 - **`SOURCE_DATE_EPOCH=0`** normalises timestamps, so the build's wall clock is not in every file,
   and the build's own logs and caches are removed ("Files removed"), so it is in none. Two builds
   of one commit against the same archive make the same image. The userland comes from a live
@@ -303,16 +303,16 @@ wall-clock date made two builds of one commit two different systemd binaries and
 ### Kernel modules
 
 The kernel builds in what a workspace boots with and has a few modules for what it may load
-later: wireguard, fuse, squashfs and erofs, and the crypto library wireguard brings
-(#736). It loads a module only when spin-stack signed it: `MODULE_SIG_FORCE`, against the one
-certificate it builds in (kernel/README.md, "Modules"). `build.sh` copies the kernel build's
-`/lib/modules/<release>`, the modules and depmod's files, into `/usr/lib/modules`, and reads back
-`modules.dep`, `modules.alias.bin`, `modules.devname` and `fuse.ko` from the finished filesystem.
-A release signs the modules before the image is built (`spin-machine-dev release`), and a pull
-request's or a laptop's image holds them unsigned, which no kernel loads.
+later: wireguard, fuse and squashfs, and the crypto library wireguard brings (#736). erofs is
+built in since #1067. It loads a module only when spin-stack signed it: `MODULE_SIG_FORCE`,
+against the one certificate it builds in (kernel/README.md, "Modules"). `build.sh` copies the
+kernel build's `/lib/modules/<release>`, the modules and depmod's files, into `/usr/lib/modules`,
+and reads back `modules.dep`, `modules.alias.bin`, `modules.devname` and `fuse.ko` from the
+finished filesystem. A release signs the modules before the image is built (`spin-machine-dev
+release`), and a pull request's or a laptop's image holds them unsigned, which no kernel loads.
 
 Nothing loads at boot. A module loads when its feature is first asked for, through `kmod`, which
-the image has from Ubuntu: a mount of squashfs or erofs, `ip link add type wireguard`, or an open
+the image has from Ubuntu: a mount of squashfs, `ip link add type wireguard`, or an open
 of `/dev/fuse`. That node is there before fuse is loaded because depmod's `modules.devname` names
 it, and `spin-machine-static-nodes.service` creates what that file names, in `multi-user.target`,
 which the boot's rest starts after the first login's units. Ubuntu's `kmod-static-nodes.service`

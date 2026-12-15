@@ -319,6 +319,11 @@ RUN <<EOT
     # kernel has no such kfunc and the upatch does not load (spin-stack/spin#1714).
     grep -q "^CONFIG_FS_VERITY=y" .config || { echo "ERROR: CONFIG_FS_VERITY not enabled (spin's guard cannot name its supervisor)!"; exit 1; }
 
+    # The shirudo machine's initrd keeps its /usr in an EROFS image on a disk, which its /init maps
+    # through dm-verity (BLK_DEV_DM, DM_VERITY above) and mounts before anything else runs (#1067).
+    # A module could not be loaded then: the modules are in that /usr.
+    grep -q "^CONFIG_EROFS_FS=y" .config || { echo "ERROR: CONFIG_EROFS_FS not built in (the shirudo initrd cannot mount its /usr)!"; exit 1; }
+
     for opt in BOOTPARAM_HUNG_TASK_PANIC BOOTPARAM_SOFTLOCKUP_PANIC; do
         ! grep -q "^CONFIG_${opt}=y" .config || { echo "ERROR: CONFIG_${opt} would turn a report into a panic!"; exit 1; }
     done
@@ -506,7 +511,7 @@ RUN <<EOT
     # each guest's RAM.
     #
     # That is why the modules (above) are only what a workspace may load and does not boot with:
-    # wireguard, fuse, squashfs and erofs, and the crypto library wireguard brings.
+    # wireguard, fuse and squashfs, and the crypto library wireguard brings.
 
     echo "Virtio configuration:"
     grep "CONFIG_VIRTIO" .config | grep -v "^#" || echo "No VIRTIO options enabled!"
@@ -558,7 +563,7 @@ RUN <<EOT
     release=$(make -s kernelrelease)
     dir=/build/modules/lib/modules/$release
     rm -f "$dir/build" "$dir/source"
-    for m in fs/fuse/fuse.ko drivers/net/wireguard/wireguard.ko fs/squashfs/squashfs.ko fs/erofs/erofs.ko; do
+    for m in fs/fuse/fuse.ko drivers/net/wireguard/wireguard.ko fs/squashfs/squashfs.ko; do
         [ -s "$dir/kernel/$m" ] || { echo "ERROR: no $m in $dir"; exit 1; }
     done
     [ -s "$dir/modules.dep" ] && [ -s "$dir/modules.alias" ] && [ -s "$dir/modules.devname" ] || {

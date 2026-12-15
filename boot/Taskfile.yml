@@ -370,7 +370,7 @@ tasks:
   modules:
     desc: >-
       Check the guest kernel loads the modules the release signed and nothing else (#736): fuse,
-      wireguard, squashfs and erofs load when asked for, and a module unsigned or signed by another
+      wireguard and squashfs load when asked for, and a module unsigned or signed by another
       key is refused, at confidentiality and at shirudo's integrity, in a disposable guest. Needs a
       release's image, whose modules a release signed; uses KVM when available, otherwise TCG.
     deps: [':tools']

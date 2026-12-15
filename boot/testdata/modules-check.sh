@@ -37,9 +37,9 @@ grep -qw fuse /proc/filesystems
 ip link add spin0 type wireguard
 ip link del spin0
 modprobe squashfs
-modprobe erofs
 grep -qw squashfs /proc/filesystems
-grep -qw erofs /proc/filesystems
+# erofs is built in, for the shirudo initrd's /usr (#1067): there with no module loaded.
+grep -qw erofs /proc/filesystems || { echo "erofs is not built in"; exit 1; }
 echo "loaded: $(cut -d' ' -f1 /proc/modules | sort | tr '\n' ' ')"
 dmesg | grep -q 'module verification failed' && { echo "a module loaded unverified: $(dmesg | grep -m1 'module verification failed')"; exit 1; }
 

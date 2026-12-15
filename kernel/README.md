@@ -187,8 +187,11 @@ load 6-10, where the p95 was 342 ms.
 
 A workspace can load more of the kernel than it boots with, but only what spin-stack signed (#736).
 Everything a workspace boots with is built in. The modules are what it may ask for later:
-wireguard, fuse, squashfs and erofs, and the crypto library wireguard brings. Each
+wireguard, fuse and squashfs, and the crypto library wireguard brings. Each
 loads when its feature is asked for, never at boot (docs/image.md, "Kernel modules").
+`CONFIG_EROFS_FS` is built in, a module until #1067: the shirudo machine's initrd keeps its `/usr`
+in an EROFS image on a read-only disk, checked by dm-verity, and its `/init` mounts it before
+anything else runs, when the modules, which are in that `/usr`, cannot be loaded.
 `CONFIG_VIRTIO_FS` is off, built in until #736: the machine has no virtio-fs device, and as a
 module systemd's PID 1 loads it, and fuse with it, in every boot of a guest with a virtio PCI
 device (systemd 259's `src/core/kmod-setup.c`, `may_have_virtio`), on the first login's clock.
