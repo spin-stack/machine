@@ -197,10 +197,18 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{
 - **swtpm runs beside QEMU, one for each machine.** Start runs it before QEMU, on one end of a
   socket pair, and hands QEMU the other end for its `tpm-emulator` backend. Nothing is bound at a
   path, so there is no socket to fit in 108 bytes, to find or to remove, and no wait for swtpm to
-  listen. QEMU's exit closes its end and swtpm follows it out. `Exited` closes once both have
-  gone, so the next machine of the workspace can take the directory, and a swtpm that failed puts
-  what it said after QEMU's stderr in `Exit.Stderr`. swtpm is not in QEMU's root (`Spec.Files`):
-  it is a process of its own, which `TPMCmd` shapes.
+  listen. QEMU's clean exit ends swtpm, and a swtpm still running 5 s after QEMU has gone, as
+  after a kill, is killed. `Exited` closes once both have gone, so the next machine of the
+  workspace can take the directory, and a swtpm that failed puts what it said after QEMU's stderr
+  in `Exit.Stderr`. swtpm is not in QEMU's root (`Spec.Files`): it is a process of its own, which
+  `TPMCmd` shapes.
+- **A stop leaves the next boot a TPM reset.** swtpm runs with `--flags disable-auto-shutdown`, so
+  a guest that did not shut its TPM down, one deaf to `Stop`'s power button or paused for a
+  checkpoint, boots next on a TPM reset after a shutdown that was not orderly, as after a kill, and
+  not on the restart that swtpm's own TPM2_Shutdown(STATE) would make, which shirudo's init
+  refuses. Such a reset costs a dictionary-attack try only if, since the TPM2_Startup before it,
+  the TPM checked the authValue of an object without noDA or an NV index without
+  `TPMA_NV_NO_DA`. shirudo's keys and its register have them, so a shirudo boot costs none (#982).
 - **A checkpoint carries the TPM.** QEMU asks swtpm for its state blobs as it saves and hands them
   to the new swtpm as it loads, in the migration stream with the guest's memory. A machine resumed
   onto any state directory, an empty one included, has the TPM the guest saw at the save, and

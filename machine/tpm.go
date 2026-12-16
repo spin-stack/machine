@@ -430,8 +430,18 @@ const (
 // startSWTPM starts swtpm on t.State, its control channel one end of a socket pair whose other
 // end it returns, for QEMU. shape is StartOptions.TPMCmd.
 //
-// swtpm takes the connected end (clientfd=), so there is no wait for it to listen. QEMU asks swtpm
-// for the data channel over it, a second pair swtpm makes and passes back.
+// swtpm takes the connected end (clientfd=), so there is no wait for it to listen. QEMU makes the
+// data channel, a second pair, and hands swtpm its end over the first (CMD_SET_DATAFD).
+//
+// swtpm does not exit when QEMU's end closes: QEMU's clean exit tells it to (CMD_SHUTDOWN), and
+// beside.end kills it after any other end of QEMU's. At CMD_SHUTDOWN swtpm would send the TPM a
+// TPM2_Shutdown(STATE) of its own when the guest sent no TPM2_Shutdown, as when Stop quits a guest
+// deaf to its button or paused for a checkpoint, and the next TPM2_Startup(CLEAR) would be a TPM
+// restart, which shirudo's init refuses (shirudo-dev/shirudo#525). --flags disable-auto-shutdown
+// stops it: that boot is a TPM reset after a shutdown that was not orderly, as after a kill. Such
+// a reset costs a dictionary-attack try only if, since the TPM2_Startup before it, the TPM checked
+// the authValue of an object without noDA or an NV index without TPMA_NV_NO_DA. shirudo's keys and
+// its register have them, so a shirudo boot costs none (#982).
 func startSWTPM(t TPM, shape func(*exec.Cmd)) (*beside, *os.File, error) {
 	if err := os.MkdirAll(t.State, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("making the TPM's state directory: %w", err)
@@ -439,6 +449,7 @@ func startSWTPM(t TPM, shape func(*exec.Cmd)) (*beside, *os.File, error) {
 	// #nosec G204 -- the caller's swtpm and its state directory
 	cmd := exec.Command(t.SWTPM, "socket", "--tpm2",
 		"--tpmstate", "dir="+t.State+",mode=0600",
-		"--ctrl", "type=unixio,clientfd=3")
+		"--ctrl", "type=unixio,clientfd=3",
+		"--flags", "disable-auto-shutdown")
 	return startBeside("swtpm", "the TPM's control channel", cmd, shape)
 }

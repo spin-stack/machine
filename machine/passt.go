@@ -36,10 +36,10 @@ const (
 // startPasst starts passt for one NIC, on one end of a socket pair whose other end it returns, for
 // QEMU's stream netdev.
 //
-// --fd is the connected end, and implies --one-off: passt exits once QEMU's end closes, as swtpm
-// does. --foreground keeps it Start's child to reap instead of a daemon nobody ends. IPv4 only, so
-// that the guest's whole configuration is the one route and nameserver passtGuest gives it,
-// whatever the host has. passt forwards no port to the guest unless asked, and it is not asked.
+// --fd is the connected end, and implies --one-off: passt exits once QEMU's end closes.
+// --foreground keeps it Start's child to reap instead of a daemon nobody ends. IPv4 only, so that
+// the guest's whole configuration is the one route and nameserver passtGuest gives it, whatever
+// the host has. passt forwards no port to the guest unless asked, and it is not asked.
 func startPasst(passt string) (*beside, *os.File, error) {
 	// #nosec G204 -- the caller's passt, and constant arguments
 	cmd := exec.Command(passt, "--foreground", "--fd", "3", "--ipv4-only",
