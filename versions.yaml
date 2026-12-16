@@ -564,8 +564,8 @@
 - name: spin
   kind: image
   source: ghcr.io/spin-stack/spin-release
-  version: v20261214.01-spin-controlplane-linux-amd64
-  pin: sha256:bc2d9fef6aab33dbaab9a62af3d33529e43bd189c96e13f4813485c586063430
+  version: v20261216.01-spin-controlplane-linux-amd64
+  pin: sha256:9fecc64822d79cf5a4e2b3a3b98121f5f6158729490108ed164bd42447f4f539
   track: digest
   note: >-
     The spin release whose runner makes the machine the lab's machine=spin boots, the one
