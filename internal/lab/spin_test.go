@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -409,6 +410,51 @@ func TestSpinsControlPlaneMakesTheBootstrapWithTheTreesE2fsprogs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(binds, want) {
 		t.Errorf("spin's control plane runs with %v bound, want %v", binds, want)
+	}
+}
+
+// spin's control plane makes the shirudo bootstrap with the llvm-strip shirudo-gen-runtime runs,
+// which a bench host has none of, from the tree's own LLVM: added to its unit's /usr as a system
+// extension any host takes, which holds that and nothing else, so no directory of the host's /usr is
+// hidden (lab.yml 49824187813).
+func TestSpinsControlPlaneMakesTheBootstrapWithTheTreesStrip(t *testing.T) {
+	spin, tree := spinMakes(t), spinTree(t, "A", true)
+	if _, err := tree.makeSpin(t.Context(), spin, t.TempDir(), spinShape(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var extensions []string
+	for _, arg := range strings.Split(read(t, filepath.Join(spin.Dir, "sudo.args")), "\n") {
+		if dir, ok := strings.CutPrefix(arg, "ExtensionDirectories="); ok {
+			extensions = append(extensions, dir)
+		}
+	}
+	if len(extensions) != 1 {
+		t.Fatalf("spin's control plane runs with the extensions %q, want one", extensions)
+	}
+	ext := extensions[0]
+	files := map[string]string{}
+	err := filepath.WalkDir(ext, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(ext, path)
+		if d.Type()&fs.ModeSymlink != 0 {
+			to, err := os.Readlink(path)
+			files[rel] = "-> " + to
+			return err
+		}
+		files[rel] = read(t, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"usr/bin/llvm-strip": "-> " + filepath.Join(tree.Dir, "shirudo-operator", "libexec", "shirudo", "llvm", "bin", "llvm-strip"),
+		"usr/lib/extension-release.d/extension-release." + filepath.Base(ext): "ID=_any\n",
+	}
+	if !reflect.DeepEqual(files, want) {
+		t.Errorf("the extension holds %q, want %q", files, want)
 	}
 }
 
