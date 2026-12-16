@@ -5,6 +5,7 @@ package lab
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -33,67 +34,67 @@ type Ladder struct {
 var ladderProbes = []string{"ssh-first", "restore-first", "prestart", "initcalls"}
 
 // RunLadder measures trees, oldest release first, with each ladder probe over those whose
-// spin-machine can run it.
+// spin-machine can run it and whose machine can be made.
 func RunLadder(ctx context.Context, trees []*Tree, reps int, scratch string, spin func(context.Context) (*Spin, error), log io.Writer) (*Ladder, error) {
 	l := &Ladder{Cannot: map[string]map[string]string{}}
 	for _, t := range trees {
 		l.Releases = append(l.Releases, t.Name())
 	}
-	// unmade is why a tree's shirudo machine could not be made, so that no later probe makes it
-	// again: one cut short leaves a tree that would make it again, for up to a quarter of an hour.
-	unmade := map[*Tree]string{}
+	// unmade is why a tree's machine could not be made, so that no later probe makes it again: a
+	// shirudo machine cut short leaves a tree that would make it again, for up to a quarter of an
+	// hour, and spin's is made again by every experiment that boots it.
+	unmade := map[treeMachine]string{}
 	for _, name := range ladderProbes {
 		p := Probes[name]
 		opts, err := settle(p, nil)
 		if err != nil {
 			return nil, err
 		}
+		machine := madeMachine(p.Needs(opts), opts)
 		var can []*Tree
 		for _, t := range trees {
-			why := ""
+			why, ok := unmade[treeMachine{t, machine}]
 			if err := CanRun(p, opts, t); err != nil {
-				why = err.Error()
-			} else if bootsShirudo(p.Needs(opts), opts) {
-				why = l.makeShirudo(ctx, t, unmade, scratch, log)
+				why, ok = err.Error(), true
 			}
-			if why != "" {
-				if l.Cannot[name] == nil {
-					l.Cannot[name] = map[string]string{}
-				}
-				l.Cannot[name][t.Name()] = why
+			if ok {
+				l.cannot(name, t.Name(), why)
 				continue
 			}
 			can = append(can, t)
 		}
-		if len(can) == 0 {
-			continue
+		// A release whose machine cannot be made is a cell, as one whose spin-machine lacks a flag
+		// is, and never a ladder lost with it (#882, #1154): the refusal's first line, with the whole
+		// of it, the guest's console, in log once, and the others measured without it. Each
+		// experiment measures the releases left or leaves one out, so there are at most as many.
+		for range len(can) {
+			_, _ = fmt.Fprintf(log, "ladder: %s over %d of %d releases\n", name, len(can), len(trees))
+			r, err := Experiment{Probe: p, Trees: can, Reps: reps, Scratch: scratch, Log: log, Spin: spin}.Run(ctx)
+			var u *unmadeError
+			if errors.As(err, &u) {
+				_, _ = fmt.Fprintf(log, "ladder: %s's %s machine could not be made: %v\n", u.tree.Name(), u.machine, u.err)
+				first, _, _ := strings.Cut(u.err.Error(), "\n")
+				unmade[u.treeMachine] = "its " + u.machine + " machine could not be made: " + first
+				l.cannot(name, u.tree.Name(), unmade[u.treeMachine])
+				can = slices.DeleteFunc(can, func(t *Tree) bool { return t == u.tree })
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("the ladder's %s: %w", name, err)
+			}
+			l.Results = append(l.Results, r)
+			break
 		}
-		_, _ = fmt.Fprintf(log, "ladder: %s over %d of %d releases\n", name, len(can), len(trees))
-		r, err := Experiment{Probe: p, Trees: can, Reps: reps, Scratch: scratch, Log: log, Spin: spin}.Run(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("the ladder's %s: %w", name, err)
-		}
-		l.Results = append(l.Results, r)
 	}
 	return l, nil
 }
 
-// makeShirudo makes t's shirudo machine before an experiment boots it, and is why it could not, as
-// a cell says it: the refusal's first line, with the whole of it, the guest's console, in log once.
-// A release whose machine cannot be made is a cell, as one whose spin-machine lacks a flag is, and
-// never a ladder lost with it (#882).
-func (l *Ladder) makeShirudo(ctx context.Context, t *Tree, unmade map[*Tree]string, scratch string, log io.Writer) string {
-	if why, ok := unmade[t]; ok {
-		return why
+// cannot says release cannot run probe, and why.
+func (l *Ladder) cannot(probe, release, why string) {
+	if l.Cannot[probe] == nil {
+		l.Cannot[probe] = map[string]string{}
 	}
-	err := t.makeShirudo(ctx, scratch, log)
-	if err == nil {
-		return ""
-	}
-	_, _ = fmt.Fprintf(log, "ladder: %s's shirudo machine could not be made: %v\n", t.Name(), err)
-	first, _, _ := strings.Cut(err.Error(), "\n")
-	unmade[t] = "its shirudo machine could not be made: " + first
-	return unmade[t]
+	l.Cannot[probe][release] = why
 }
 
 // FloorSuffix names the no-systemd floor's tree after the release it is made of: the release with no
@@ -118,10 +119,7 @@ func (l *Ladder) MeasureFloor(ctx context.Context, release, floor *Tree, reps in
 	}
 	for _, t := range []*Tree{release, floor} {
 		if err := CanRun(p, opts, t); err != nil {
-			if l.Cannot[floorProbe] == nil {
-				l.Cannot[floorProbe] = map[string]string{}
-			}
-			l.Cannot[floorProbe][release.Name()] = err.Error()
+			l.cannot(floorProbe, release.Name(), err.Error())
 			return nil
 		}
 	}
