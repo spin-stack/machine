@@ -3,6 +3,7 @@
 package lab
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -227,35 +228,49 @@ func TestAWithdrawnReleaseIsNeverTheOneMeasuredAgainst(t *testing.T) {
 	}
 }
 
-// A release whose shirudo machine cannot be made is a cell that says why, in every probe that
-// boots it, and the ladder measures the others: v20261129.01's report lost its whole ladder to
-// v20261127.03's (#882).
-func TestALadderMeasuresTheOthersWhenAReleasesShirudoMachineCannotBeMade(t *testing.T) {
-	Probes["booter"] = booter{&recorder{phases: 1, rows: []string{"r"}}}
-	Probes["booter2"] = booter{&recorder{phases: 1, rows: []string{"r"}}}
-	t.Cleanup(func() { delete(Probes, "booter"); delete(Probes, "booter2") })
+// A release whose machine cannot be made - its shirudo machine, or spin's, made by spin - is a cell
+// that says why, in every probe that boots it, and the ladder measures the others: v20261129.01's
+// report lost its whole ladder to v20261127.03's shirudo machine (#882), and a release whose spin
+// machine spin's runner refuses, or the lab would boot otherwise, lost one the same way (#1154).
+func TestALadderMeasuresTheOthersWhenAReleasesMachineCannotBeMade(t *testing.T) {
 	saved := ladderProbes
 	ladderProbes = []string{"booter", "booter2"}
-	t.Cleanup(func() { ladderProbes = saved })
-	unmade, _ := shirudoTree(t, "v1", false)
-	made, _ := shirudoTree(t, "v2", true)
-	var log strings.Builder
-	l, err := RunLadder(t.Context(), []*Tree{unmade, made}, 1, t.TempDir(), nil, &log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(l.Results) != 2 {
-		t.Fatalf("results %+v", l.Results)
-	}
-	for i, p := range ladderProbes {
-		if r := l.Results[i]; len(r.Samples) != 1 || r.Samples[0].Tree != "v2" {
-			t.Errorf("%s measured %+v", p, r.Samples)
-		}
-		if why := l.Cannot[p]["v1"]; !strings.HasPrefix(why, "its shirudo machine could not be made: ") || strings.Contains(why, "\n") {
-			t.Errorf("%s: why %q", p, why)
-		}
-	}
-	if n := strings.Count(log.String(), "ladder: v1's shirudo machine could not be made: "); n != 1 {
-		t.Errorf("the log says the whole refusal %d times:\n%s", n, log.String())
+	t.Cleanup(func() { ladderProbes = saved; delete(Probes, "booter"); delete(Probes, "booter2") })
+	for machine, tc := range map[string]struct {
+		probe func() Probe
+		trees func(t *testing.T) (unmade, made *Tree, spin *Spin)
+	}{
+		machineShirudo: {func() Probe { return booter{&recorder{phases: 1, rows: []string{"r"}}} }, func(t *testing.T) (*Tree, *Tree, *Spin) {
+			unmade, _ := shirudoTree(t, "v1", false)
+			made, _ := shirudoTree(t, "v2", true)
+			return unmade, made, nil
+		}},
+		machineSpin: {func() Probe { return &spinProbe{recorder{phases: 1, rows: []string{"r"}}} }, func(t *testing.T) (*Tree, *Tree, *Spin) {
+			return spinTree(t, "v1", false), spinTree(t, "v2", true), spinMakes(t)
+		}},
+	} {
+		t.Run(machine, func(t *testing.T) {
+			Probes["booter"], Probes["booter2"] = tc.probe(), tc.probe()
+			unmade, made, spin := tc.trees(t)
+			var log strings.Builder
+			l, err := RunLadder(t.Context(), []*Tree{unmade, made}, 1, t.TempDir(), func(context.Context) (*Spin, error) { return spin, nil }, &log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(l.Results) != 2 {
+				t.Fatalf("results %+v", l.Results)
+			}
+			for i, p := range ladderProbes {
+				if r := l.Results[i]; len(r.Samples) != 1 || r.Samples[0].Tree != "v2" {
+					t.Errorf("%s measured %+v", p, r.Samples)
+				}
+				if why := l.Cannot[p]["v1"]; !strings.HasPrefix(why, "its "+machine+" machine could not be made: ") || strings.Contains(why, "\n") {
+					t.Errorf("%s: why %q", p, why)
+				}
+			}
+			if n := strings.Count(log.String(), "ladder: v1's "+machine+" machine could not be made: "); n != 1 {
+				t.Errorf("the log says the whole refusal %d times:\n%s", n, log.String())
+			}
+		})
 	}
 }

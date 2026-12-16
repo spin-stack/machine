@@ -5,6 +5,7 @@ package lab
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -169,6 +170,44 @@ func spinRelease(t *testing.T) (*Tree, *spinMachine) {
 	return &Tree{Dir: dir, Manifest: Manifest{Name: "A", Append: "lab.b=2"}}, &spinMachine{Guest: machineShirudo, Spec: s, Root: "root"}
 }
 
+// spinMakes is a spin whose runner makes of a tree the machine the tree's spin.json says
+// (spinTree), its control plane under a sudo that runs nothing.
+func spinMakes(t *testing.T) *Spin {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nexit 0\n"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	spin := &Spin{Version: "v1", Dir: t.TempDir()}
+	write(t, spin.Supervisor(), []byte("spin's supervisor"))
+	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$1 $2 $3\" = 'lab machine --machine' ] && exec cat \"$4/spin.json\"\n"))
+	return spin
+}
+
+// spinTree is a tree named name, of spinRelease's release, of which spinMakes's spin makes
+// spinRelease's machine: one the firmware measures as the lab's boot of it when made is true, and
+// otherwise not, which spin's machine cannot be made with (samePCRs).
+func spinTree(t *testing.T, name string, made bool) *Tree {
+	t.Helper()
+	tree, sm := spinRelease(t)
+	tree.Manifest.Name = name
+	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck"} {
+		write(t, filepath.Join(tree.Dir, "bin", tool), []byte("#!/bin/sh\nfor a; do last=$a; done\n: > \"$last\"\n"))
+	}
+	sm.Spec.Initrd = filepath.Join(tree.Dir, "spin", "initrd")
+	write(t, sm.Spec.Initrd, nil)
+	b, err := json.Marshal(sm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tree.Dir, "spin.json"), b)
+	measured := ""
+	if made {
+		measured = measures(sm.Spec, tree.Manifest.Append)
+	}
+	write(t, pcrsSay(t, tree), []byte(measured))
+	return tree
+}
+
 // spinShape is the run's shape spinRelease's machine is in.
 func spinShape() Options {
 	return Options{"cpus": "1", "max-cpus": "16", "memory": "2048", "max-memory": "8192", "hotplug-disks": "16"}
@@ -223,33 +262,39 @@ func pcrsSay(t *testing.T, tree *Tree) (said string) {
 	return said
 }
 
+// measures is what the firmware measures of a boot of s with a TPM, the parameters appended after
+// spin's, as `spin-machine pcrs` prints it.
+func measures(s machine.Spec, appended string) string {
+	s.Cmdline.Extra = append(slices.Clone(s.Cmdline.Extra), strings.Fields(appended)...)
+	s.TPM.State = "/a/tpm"
+	var b strings.Builder
+	for _, bank := range machine.PCRBanks {
+		pcrs := s.PCRs(bank)
+		for _, pcr := range slices.Sorted(maps.Keys(pcrs)) {
+			fmt.Fprintf(&b, "%s %d %x\n", bank.Name, pcr, pcrs[pcr])
+		}
+	}
+	return b.String()
+}
+
 // The lab boots spin's machine only when what the firmware measures of its boot, the tree's own
 // parameters added, is what it measures of spin's machine with a TPM: a boot measured otherwise,
 // or not measured at all, is refused.
 func TestSpinsMachineIsMeasuredAsTheLabBootsIt(t *testing.T) {
 	tree, sm := spinRelease(t)
 	said := pcrsSay(t, tree)
-	measured := sm.Spec
-	measured.Cmdline.Extra = []string{"spin.a=1", "lab.b=2"}
-	measured.TPM.State = "/a/tpm"
-	var want strings.Builder
-	for _, bank := range machine.PCRBanks {
-		pcrs := measured.PCRs(bank)
-		for _, pcr := range slices.Sorted(maps.Keys(pcrs)) {
-			fmt.Fprintf(&want, "%s %d %x\n", bank.Name, pcr, pcrs[pcr])
-		}
-	}
-	if want.Len() == 0 {
+	want := measures(sm.Spec, "lab.b=2")
+	if want == "" {
 		t.Fatal("a machine with a TPM measures nothing")
 	}
-	write(t, said, []byte(want.String()))
+	write(t, said, []byte(want))
 	if err := tree.samePCRs(sm); err != nil {
 		t.Errorf("the boot measured as spin's machine: %v", err)
 	}
 	if sm.Spec.TPM.State != "" || len(sm.Spec.Cmdline.Extra) != 1 {
 		t.Errorf("measuring changed spin's machine: %+v", sm.Spec)
 	}
-	write(t, said, []byte(strings.Replace(want.String(), "sha256 4 ", "sha256 4 00", 1)))
+	write(t, said, []byte(strings.Replace(want, "sha256 4 ", "sha256 4 00", 1)))
 	if err := tree.samePCRs(sm); err == nil || !strings.Contains(err.Error(), "spin's machine measures") {
 		t.Errorf("a boot measured otherwise: %v", err)
 	}
