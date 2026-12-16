@@ -284,7 +284,14 @@ wire 2503 0x54
 
 echo "An agent cannot have root's container daemons run anything for it, even given the access."
 docker ps >/dev/null && echo "root's docker ps works"
-daemon_refused() { $shirudo upatch map spin-seal seal_refused | awk '/-> / { n++; if (n == 6) print $2 }'; }
+# seal MAP KEY: the seal's count at KEY of MAP, from `upatch get --json`, which every shirudo the
+# ladder boots prints alike: `upatch map`'s text is laid out anew by each, and its JSON of a map
+# without a decoder is newer than some.
+seal() {
+	$shirudo upatch get spin-seal --json --show-full |
+		jq -r --arg m "$1" --arg k "$2" '.upatch.maps[] | select(.name == $m) | .entries[] | select(.key == $k) | .value'
+}
+daemon_refused() { seal seal_refused 5; }
 was=$(daemon_refused)
 docker_gid=$(getent group docker | cut -d: -f3)
 if said=$(setpriv --reuid 61000 --regid 61000 --groups "$docker_gid" docker ps 2>&1); then
@@ -334,9 +341,9 @@ cat /sys/class/net/eth0/ifindex
 # Each refusal above is the seal's, not another policy's: its counters, by enum seal_refusal (tc,
 # qdisc bypass, AF_XDP, socket chown, device rebind, daemon connect), are the attempts this check
 # made. docker's own count of connects it tried is taken as it is: four of the daemons' are perl's.
-counts=$($shirudo upatch map spin-seal seal_refused | awk '/-> / { printf "%s ", $2 }')
+counts=$(for k in 0 1 2 3 4 5; do seal seal_refused $k; done | xargs)
 echo "seal_refused: $counts"
-test "$counts" = "6 1 1 1 4 $daemons "
+test "$counts" = "6 1 1 1 4 $daemons"
 test "$daemons" -ge 5
 
 # spin's guard is in the seal (spin-stack/spin#1876). guard_refused counts each hook's refusals,
@@ -344,7 +351,7 @@ test "$daemons" -ge 5
 hooks="socket_create uring_allowed perf_event_open file_ioctl ptrace_access_check"
 refusals() {
 	key=$(echo $hooks | tr ' ' '\n' | grep -nx "$1" | cut -d: -f1)
-	$shirudo upatch map spin-seal guard_refused | awk -v k=$((key - 1)) '$1 == "key" && $3 == k { getline; print $2 }'
+	seal guard_refused $((key - 1))
 }
 # perl $hatches NAME tries one of the hatches the guard closes to an agent and says "open", or what
 # the kernel said: a vsock or packet socket, TIOCSTI or TIOCLINUX on a pty its session holds as

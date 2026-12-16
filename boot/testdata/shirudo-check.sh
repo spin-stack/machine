@@ -55,13 +55,20 @@ fi
 shirudo=/run/shirudo/runtime/usr/bin/shirudo
 echo "$SHIRUDO_SHA256  $shirudo" | sha256sum -c -
 
-# At integrity, the level a shirudo machine runs at, the pre-flight passes the lockdown level.
-preflight=$($shirudo init --check-only 2>&1) || true
-echo "$preflight"
-# A shirudo from before shirudo-dev/shirudo#420 has no such check.
-case $preflight in
-*kernel_lockdown*) echo "$preflight" | grep -Eq '^[[:space:]]+OK[[:space:]]+kernel_lockdown$' ;;
-esac
+# At integrity, the level a shirudo machine runs at, the pre-flight passes the lockdown level. A
+# shirudo that names its checks only in --json says so there; an earlier one names them in its
+# text, and one from before shirudo-dev/shirudo#420 has no such check.
+preflight=$($shirudo init --check-only --json 2>/dev/null) || true
+if lockdown=$(echo "$preflight" | jq -er '.checks[] | select(.name == "kernel_lockdown") | .result' 2>/dev/null); then
+	echo "$preflight" | jq -c '.checks[]'
+	test "$lockdown" = ok
+else
+	preflight=$($shirudo init --check-only 2>&1) || true
+	echo "$preflight"
+	case $preflight in
+	*kernel_lockdown*) echo "$preflight" | grep -Eq '^[[:space:]]+OK[[:space:]]+kernel_lockdown$' ;;
+	esac
+fi
 
 status=$($shirudo status --show-full) || { echo "$status"; exit 1; }
 echo "$status"
