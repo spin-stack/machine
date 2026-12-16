@@ -1,0 +1,68 @@
+{
+  "release": "v20261216.01",
+  "measured": "2026-12-16T13:22:53Z",
+  "host": "c8id.4xlarge, nested",
+  "shape": "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo",
+  "reps": 20,
+  "run": "https://github.com/spin-stack/machine/actions/runs/49800845762",
+  "numbers": {
+    "cold": {
+      "p50": 862.5,
+      "p95": 884.7
+    },
+    "cold-ahead": {
+      "p50": 806.9,
+      "p95": 821
+    },
+    "floor": {
+      "p50": 700.2,
+      "p95": 708.1
+    },
+    "floor-lane": {
+      "p50": 864.9,
+      "p95": 892.8
+    },
+    "kernel-ms": {
+      "p50": 168.3,
+      "p95": 171.6
+    },
+    "qemu-rss-mib": {
+      "p50": 311.3,
+      "p95": 315.2
+    },
+    "restore": {
+      "p50": 78.6,
+      "p95": 82.7
+    },
+    "restore-ahead": {
+      "p50": 81.3,
+      "p95": 85.4
+    },
+    "save-ms": {
+      "p50": 157.9,
+      "p95": 164.8
+    },
+    "state-mib": {
+      "p50": 250.6,
+      "p95": 253.4
+    }
+  },
+  "against": {
+    "release": "v20261214.03",
+    "numbers": {}
+  },
+  "bounds": {
+    "floor": {
+      "p50": -164.7,
+      "lo": -171.4,
+      "hi": -158.3
+    }
+  },
+  "bootchart": "v20261216.01-bootchart.svg",
+  "plot": "v20261216.01-plot.svg",
+  "kernel_bootchart": "v20261216.01-kernel-bootchart.svg",
+  "ledger": "v20261216.01-ledger.txt",
+  "chain": "v20261216.01-chain.txt",
+  "order": "v20261216.01-order.dot",
+  "graph": "v20261216.01-order.svg"
+}
