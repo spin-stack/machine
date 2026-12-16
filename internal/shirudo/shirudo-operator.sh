@@ -234,12 +234,13 @@ ls -ln "$work" "$work/images"
 # programs (#734): the pre-flight names the lockdown level, and fails, before an init would.
 # init reads the runtime image's settings from /etc/shirudo/shirudo.conf before its checks.
 echo "lockdown: $(cat /sys/kernel/security/lockdown)"
-# A shirudo that names its checks only in --json says so there; an earlier one names them in its
-# text, and one from before shirudo-dev/shirudo#420 has no such check: a later ladder makes an
-# earlier release's machine with this script.
+# A shirudo that names its checks only in --json says so there, under "result". An earlier one,
+# whose --json says "ok" instead (v20261214.03's pin), names them in its text, and one from before
+# shirudo-dev/shirudo#420 has no such check: a later ladder makes an earlier release's machine
+# with this script.
 install -D -m 0644 "$work/uki-bootstrap.conf" /etc/shirudo/shirudo.conf
 preflight=$(shirudo init --check-only --json 2>/dev/null) || true
-if lockdown=$(echo "$preflight" | jq -er '.checks[] | select(.name == "kernel_lockdown") | "\(.result): \(.detail)"' 2>/dev/null); then
+if lockdown=$(echo "$preflight" | jq -er '.checks[] | select(.name == "kernel_lockdown" and .result) | "\(.result): \(.detail)"' 2>/dev/null); then
 	echo "$preflight" | jq -c '.checks[]'
 	case $lockdown in "fail: lockdown is at confidentiality"*) ;; *) echo "kernel_lockdown: $lockdown"; exit 1 ;; esac
 else
