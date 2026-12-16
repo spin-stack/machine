@@ -182,7 +182,7 @@ func Start(ctx context.Context, s Spec, o StartOptions) (*Process, error) {
 		_ = own.Close()
 		_ = console.Close() // a nil *os.File refuses the close, and there is nothing to close
 		h.removeSockets()
-		h.close() // QEMU's ends of the besides' sockets, which ends them
+		h.close() // QEMU's ends of the besides' sockets, which ends passt; swtpm is killed (beside.end)
 		for _, b := range besides {
 			_ = b.end()
 		}

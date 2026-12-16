@@ -11,11 +11,12 @@ import (
 )
 
 // besideWait is how long a machine's end waits for a process beside QEMU to follow QEMU out, once
-// QEMU's end of their socket is closed, before it kills it.
+// QEMU has exited, before it kills it.
 const besideWait = 5 * time.Second
 
 // beside is a process Start runs beside QEMU for one machine, on one end of a socket pair whose
-// other end is QEMU's, and which QEMU's end closing ends: swtpm for a TPM, passt for a NIC.
+// other end is QEMU's: swtpm for a TPM, which QEMU's clean exit ends, and passt for a NIC, which
+// QEMU's end closing ends.
 type beside struct {
 	name   string
 	cmd    *exec.Cmd
@@ -53,8 +54,9 @@ func startBeside(name, channel string, cmd *exec.Cmd, shape func(*exec.Cmd)) (*b
 	return b, qemu, nil
 }
 
-// end waits for the process to exit, as it does once QEMU's end of its socket is closed, and kills
-// it after besideWait. What it said is returned when it ended otherwise than with 0.
+// end waits for the process to exit, and kills it after besideWait: swtpm, unless QEMU ended by its
+// clean exit, the one end of QEMU's that ends swtpm (startSWTPM). What it said is returned when it
+// ended otherwise than with 0.
 func (b *beside) end() string {
 	select {
 	case <-b.exited:
