@@ -171,13 +171,14 @@ func spinRelease(t *testing.T) (*Tree, *spinMachine) {
 }
 
 // spinMakes is a spin whose runner makes of a tree the machine the tree's spin.json says
-// (spinTree), its control plane under a sudo that runs nothing.
+// (spinTree), its control plane under a sudo that runs nothing and keeps what it was asked, one
+// argument a line, in sudo.args beside the spin.
 func spinMakes(t *testing.T) *Spin {
 	t.Helper()
 	bin := t.TempDir()
-	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nexit 0\n"))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	spin := &Spin{Version: "v1", Dir: t.TempDir()}
+	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+filepath.Join(spin.Dir, "sudo.args")+"\n"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write(t, spin.Supervisor(), []byte("spin's supervisor"))
 	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$1 $2 $3\" = 'lab machine --machine' ] && exec cat \"$4/spin.json\"\n"))
 	return spin
@@ -383,6 +384,31 @@ func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T
 		if ext, err := standInSupervisor(tree, spin, dir); err == nil || !strings.Contains(err.Error(), "writing") {
 			t.Errorf("with no %s written, the stand-in is %q, %v", f, ext, err)
 		}
+	}
+}
+
+// spin's control plane makes the shirudo bootstrap with the tree's e2fsprogs, where its signer
+// finds e2fsprogs and the config mkfs.ext4 reads, never the host's: a bench host's mkfs.ext4 is
+// 1.47.0, which shirudo-gen-image refuses (lab.yml 49821435475).
+func TestSpinsControlPlaneMakesTheBootstrapWithTheTreesE2fsprogs(t *testing.T) {
+	spin, tree := spinMakes(t), spinTree(t, "A", true)
+	if _, err := tree.makeSpin(t.Context(), spin, t.TempDir(), spinShape(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	binds := map[string]string{}
+	for _, arg := range strings.Split(read(t, filepath.Join(spin.Dir, "sudo.args")), "\n") {
+		if bind, ok := strings.CutPrefix(arg, "BindReadOnlyPaths="); ok {
+			from, at, _ := strings.Cut(bind, ":")
+			binds[at] = from
+		}
+	}
+	want := map[string]string{
+		"/usr/sbin/mkfs.ext4": filepath.Join(tree.Dir, "bin", "mkfs.ext4"),
+		"/usr/sbin/debugfs":   filepath.Join(tree.Dir, "bin", "debugfs"),
+		"/etc/mke2fs.conf":    filepath.Join(tree.Dir, "e2fsprogs", "mke2fs.conf"),
+	}
+	if !reflect.DeepEqual(binds, want) {
+		t.Errorf("spin's control plane runs with %v bound, want %v", binds, want)
 	}
 }
 
