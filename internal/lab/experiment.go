@@ -57,37 +57,30 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		}
 		treeOpts[t] = o
 	}
-	// A tree's shirudo machine is made the first time an experiment boots it, before anything is
-	// measured, and its manifest says so in the result.
-	for _, t := range e.Trees {
-		if !bootsShirudo(e.Probe.Needs(treeOpts[t]), treeOpts[t]) {
-			continue
-		}
-		if err := t.makeShirudo(ctx, e.Scratch, e.Log); err != nil {
-			return nil, fmt.Errorf("making tree %s's shirudo machine: %w", t.Name(), err)
-		}
-	}
-	// A tree's spin machine is made by spin for each experiment that boots it, before anything
-	// is measured, and checked against what the lab boots (spinBoot, samePCRs).
+	// A tree's machine is made before anything is measured: its shirudo machine the first time an
+	// experiment boots it, its manifest saying so in the result, and spin's by spin for each
+	// experiment that boots it, checked against what the lab boots (spinBoot, samePCRs).
 	spins := map[*Tree]*spinMachine{}
 	var spin *Spin
 	for i, t := range e.Trees {
-		if treeOpts[t]["machine"] != machineSpin {
-			continue
-		}
-		if spin == nil {
-			if e.Spin == nil {
-				return nil, fmt.Errorf("tree %s boots spin's machine, and the experiment was given no spin release to make it", t.Name())
+		machine := madeMachine(e.Probe.Needs(treeOpts[t]), treeOpts[t])
+		switch machine {
+		case machineShirudo:
+			err = t.makeShirudo(ctx, e.Scratch, e.Log)
+		case machineSpin:
+			if spin == nil {
+				if e.Spin == nil {
+					return nil, fmt.Errorf("tree %s boots spin's machine, and the experiment was given no spin release to make it", t.Name())
+				}
+				if spin, err = e.Spin(ctx); err != nil {
+					return nil, fmt.Errorf("the spin release that makes spin's machine: %w", err)
+				}
 			}
-			if spin, err = e.Spin(ctx); err != nil {
-				return nil, fmt.Errorf("the spin release that makes spin's machine: %w", err)
-			}
+			spins[t], err = t.makeSpin(ctx, spin, filepath.Join(e.Scratch, fmt.Sprintf("spin%d", i)), treeOpts[t], e.Log)
 		}
-		sm, err := t.makeSpin(ctx, spin, filepath.Join(e.Scratch, fmt.Sprintf("spin%d", i)), treeOpts[t], e.Log)
 		if err != nil {
-			return nil, fmt.Errorf("making tree %s's spin machine: %w", t.Name(), err)
+			return nil, &unmadeError{treeMachine{t, machine}, err}
 		}
-		spins[t] = sm
 	}
 	key, err := NewKey()
 	if err != nil {
@@ -222,6 +215,36 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 	}
 	r.Finished = time.Now().UTC()
 	return r, nil
+}
+
+// madeMachine is the machine a probe whose needs are needs, run with options o, makes of a tree
+// before it measures it: the shirudo machine, spin's, or none, for the plain machine or a probe
+// that boots nothing.
+func madeMachine(needs []Need, o Options) string {
+	if bootsShirudo(needs, o) {
+		return machineShirudo
+	}
+	if o["machine"] == machineSpin {
+		return machineSpin
+	}
+	return ""
+}
+
+// treeMachine is a tree's machine of one kind, which an experiment makes of it (madeMachine).
+type treeMachine struct {
+	tree    *Tree
+	machine string
+}
+
+// unmadeError is a tree's machine an experiment could not make, which stops it before anything is
+// measured, and why: a ladder's cell (RunLadder).
+type unmadeError struct {
+	treeMachine
+	err error
+}
+
+func (e *unmadeError) Error() string {
+	return fmt.Sprintf("making tree %s's %s machine: %v", e.tree.Name(), e.machine, e.err)
 }
 
 // optionsOf is the options tree t boots with: those the run was given, with the tree's own in their
