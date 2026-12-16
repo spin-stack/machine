@@ -394,8 +394,8 @@
 - name: systemd-bootchart
   kind: download
   source: https://github.com/spin-stack/systemd-bootchart/releases/download/v{version}/systemd-bootchart-linux-amd64
-  version: '20261214.01'
-  pin: 1e8dd1b6ee3797e1d816ab0744d69830d4acd7210d6ae0d95d60b99db709f67e
+  version: '20261216.01'
+  pin: 43a0c367494b3df1c79976bc44e2b3fdaf61b912e2e5f7b285872874dc79881b
   track: github-release https://github.com/spin-stack/systemd-bootchart
   note: >-
     internal/lab's bootchart edit: spin-stack's fork of systemd-bootchart, the static amd64 binary
