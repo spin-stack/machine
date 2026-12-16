@@ -89,9 +89,9 @@ esac
 `
 
 // makeSpin makes t's spin machine in dir with spin: the shirudo bootstrap and root extension by
-// spin's control plane (as root only for the key's locked memory, run as the caller), spin's
-// supervisor extension with spinSupervisor in place of its binary, and the machine by spin's
-// runner, checked against what the lab can boot (spinBoot).
+// spin's control plane (as root only for the key's locked memory and the tree's e2fsprogs bound in
+// its unit, run as the caller), spin's supervisor extension with spinSupervisor in place of its
+// binary, and the machine by spin's runner, checked against what the lab can boot (spinBoot).
 // mutate-lane: TestEveryProbeMeasuresATree
 func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, log io.Writer) (*spinMachine, error) {
 	t0 := time.Now()
@@ -103,9 +103,16 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 		return nil, fmt.Errorf("making %s: %w", dir, err)
 	}
 	keys := "spin-lab-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	// The control plane's signer runs shirudo-gen-image with a PATH of its own, the release's tools
+	// and then the host's /usr/sbin, where a spin host's image keeps e2fsprogs 1.47.4; its mkfs.ext4
+	// reads /etc/mke2fs.conf. The tree's pinned e2fsprogs is bound there, the same version: a bench
+	// host's is 1.47.0, which shirudo-gen-image refuses (lab.yml 49821435475).
 	if err := run("sudo", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
 		"--uid="+strconv.Itoa(os.Getuid()), "--gid="+strconv.Itoa(os.Getgid()),
 		"-p", "LimitMEMLOCK=infinity", "-p", "RuntimeDirectory="+keys,
+		"-p", "BindReadOnlyPaths="+filepath.Join(t.Dir, "bin", "mkfs.ext4")+":/usr/sbin/mkfs.ext4",
+		"-p", "BindReadOnlyPaths="+filepath.Join(t.Dir, "bin", "debugfs")+":/usr/sbin/debugfs",
+		"-p", "BindReadOnlyPaths="+filepath.Join(t.Dir, "e2fsprogs", "mke2fs.conf")+":/etc/mke2fs.conf",
 		spin.ControlPlane(), "lab-shirudo", "--machine", t.Dir, "--keys", "/run/"+keys, "--out", dir); err != nil {
 		return nil, fmt.Errorf("spin's control plane making the shirudo bootstrap: %w", err)
 	}
