@@ -74,10 +74,14 @@ func fakeQEMUMain(mode string, args []string) int {
 		}
 		switch args[i-1] {
 		case "-chardev":
-			// The TPM's control channel: what swtpm reads first is QEMU's, and QEMU's exit closes it.
+			// The TPM's control channel, and its data channel with it: what swtpm reads first is
+			// QEMU's, and QEMU's exit closes it.
 			if m := regexp.MustCompile(`^socket,id=tpm,fd=(\d+)$`).FindStringSubmatch(a); m != nil {
 				n, _ := strconv.Atoi(m[1])
-				_, _ = os.NewFile(uintptr(n), "tpm").WriteString("TPM2_Startup\n")
+				f.mu.Lock()
+				f.tpm = os.NewFile(uintptr(n), "tpm")
+				f.tpmSays("TPM2_Startup")
+				f.mu.Unlock()
 			}
 			// A QEMU that panics never serves its monitors: one served first would answer the
 			// handshake before the console is written.
@@ -110,11 +114,15 @@ func fakeQEMUMain(mode string, args []string) int {
 }
 
 // fakeSWTPMMain is swtpm as Start runs it: its state directory and its control channel, descriptor 3,
-// from its command line. It writes into the directory the line QEMU sent on the channel, and exits
-// once QEMU's end is closed, as swtpm does: 0, or, as swtpm-fails, 1 having said why.
+// from its command line, and its --flags. It writes into the directory the lines QEMU sent on the
+// channel. At CMD_SHUTDOWN, QEMU's clean exit, it also writes the TPM2_Shutdown(STATE) that swtpm
+// sends its TPM when the TPM's last command was not a TPM2_Shutdown, unless its --flags have
+// disable-auto-shutdown (swtpm 0.10.2, #982). It exits once QEMU's end is closed: 0, or, as
+// swtpm-fails, 1 having said why. swtpm waits for CMD_SHUTDOWN instead, and after a QEMU killed it
+// runs until beside.end kills it, besideWait later, which no test here waits for.
 func fakeSWTPMMain(mode string, args []string) int {
 	want := []string{"socket", "--tpm2", "--tpmstate", "", "--ctrl", "type=unixio,clientfd=3"}
-	if len(args) != len(want) || !strings.HasPrefix(args[3], "dir=") || !strings.HasSuffix(args[3], ",mode=0600") {
+	if len(args) < len(want) || !strings.HasPrefix(args[3], "dir=") || !strings.HasSuffix(args[3], ",mode=0600") {
 		fmt.Fprintf(os.Stderr, "fake swtpm: a command line swtpm would not be given: %q\n", args)
 		return 2
 	}
@@ -124,9 +132,27 @@ func fakeSWTPMMain(mode string, args []string) int {
 			return 2
 		}
 	}
+	var flags []string
+	switch more := args[len(want):]; {
+	case len(more) == 2 && more[0] == "--flags":
+		flags = strings.Split(more[1], ",")
+	case len(more) != 0:
+		fmt.Fprintf(os.Stderr, "fake swtpm: a command line swtpm would not be given: %q\n", args)
+		return 2
+	}
 	dir := strings.TrimSuffix(strings.TrimPrefix(args[3], "dir="), ",mode=0600")
-	said, err := io.ReadAll(os.NewFile(3, "control"))
-	if err != nil {
+	var said []byte
+	last := ""
+	in := bufio.NewScanner(os.NewFile(3, "control"))
+	for in.Scan() {
+		line := in.Text()
+		if line == "CMD_SHUTDOWN" && !strings.HasPrefix(last, "TPM2_Shutdown") && !slices.Contains(flags, "disable-auto-shutdown") {
+			said = append(said, "TPM2_Shutdown(STATE)\n"...)
+		}
+		said = append(said, line+"\n"...)
+		last = line
+	}
+	if in.Err() != nil {
 		return 2
 	}
 	// Slower than the QEMU it follows out, so that a Start that did not wait for swtpm returns
@@ -175,6 +201,16 @@ type fake struct {
 	exit         chan int
 	mu           sync.Mutex
 	clients      []*bufio.Writer
+	// tpm is swtpm's channel, when the machine has a TPM.
+	tpm *os.File
+}
+
+// tpmSays sends swtpm a line, as QEMU does on the TPM's channels: a TPM command of the guest's or a
+// control command of QEMU's. f.mu is held.
+func (f *fake) tpmSays(line string) {
+	if f.tpm != nil {
+		_, _ = f.tpm.WriteString(line + "\n")
+	}
 }
 
 func (f *fake) accept(l net.Listener) {
@@ -187,13 +223,15 @@ func (f *fake) accept(l net.Listener) {
 	}
 }
 
-// broadcast sends an event to every monitor, and ends QEMU with code.
+// broadcast sends an event to every monitor, and ends QEMU with code, telling swtpm to end as QEMU
+// does on its way out.
 func (f *fake) end(event string, code int) {
 	f.mu.Lock()
 	for _, w := range f.clients {
 		_, _ = w.WriteString(event + "\n")
 		_ = w.Flush()
 	}
+	f.tpmSays("CMD_SHUTDOWN")
 	f.mu.Unlock()
 	f.exit <- code
 }
@@ -231,6 +269,9 @@ func (f *fake) serve(c net.Conn) {
 		f.mu.Unlock()
 		switch {
 		case req.Execute == "system_powerdown" && f.mode == "obeys":
+			f.mu.Lock()
+			f.tpmSays("TPM2_Shutdown(CLEAR)") // the guest's kernel, powering off
+			f.mu.Unlock()
 			f.end(`{"event": "SHUTDOWN", "data": {"guest": true, "reason": "guest-shutdown"}}`, 0)
 		case req.Execute == "quit" && (f.mode == "obeys" || f.mode == "ignores-button"):
 			fmt.Fprintln(os.Stderr, "qemu-system-x86_64: terminating on signal from QMP")
@@ -896,13 +937,35 @@ func TestStartRunsTheTPMBesideQEMUAndEndsItWithQEMU(t *testing.T) {
 			default:
 				t.Fatal("Stop returned before Exited closed")
 			}
-			if b, err := os.ReadFile(filepath.Join(dir, "said")); err != nil || string(b) != "TPM2_Startup\n" {
-				t.Errorf("swtpm read %q from its control channel (%v), and QEMU wrote TPM2_Startup", b, err)
+			if b, err := os.ReadFile(filepath.Join(dir, "said")); err != nil || string(b) != "TPM2_Startup\nTPM2_Shutdown(CLEAR)\nCMD_SHUTDOWN\n" {
+				t.Errorf("swtpm read %q from its channel (%v), and QEMU wrote TPM2_Startup, the guest's TPM2_Shutdown and CMD_SHUTDOWN", b, err)
 			}
 			if got := e.Stderr; (tc.said == "") != !strings.Contains(got, "swtpm") || !strings.Contains(got, tc.said) {
 				t.Errorf("Exit.Stderr is %q, want it to say %q", got, tc.said)
 			}
 		})
+	}
+}
+
+// A guest deaf to its button, which Stop quits, leaves its TPM to boot next on a reset, as a guest
+// that shut it down does, and not on the TPM restart swtpm's own TPM2_Shutdown(STATE) would make:
+// shirudo's init refuses one (shirudo-dev/shirudo#525, #982).
+func TestAGuestQuitBeforeItsTPMShutDownBootsNextOnAReset(t *testing.T) {
+	t.Setenv("FAKE_STATUS", "running")
+	s, o, dir := tpmSpec(t, "swtpm")
+	p, err := startFake(t, ctx(t), "ignores-button", s, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := p.Stop(ctx(t)); e.End == nil || e.End.Reason != HostQuit {
+		t.Fatalf("Stop ended the machine with %s, want quit", e)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "said"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "TPM2_Startup\nCMD_SHUTDOWN\n"; string(b) != want {
+		t.Errorf("swtpm's TPM was told:\n%swant:\n%s(a TPM2_Shutdown(STATE) of swtpm's own leaves a state the next boot restarts from)", b, want)
 	}
 }
 
