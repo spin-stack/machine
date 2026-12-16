@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -89,9 +90,9 @@ esac
 `
 
 // makeSpin makes t's spin machine in dir with spin: the shirudo bootstrap and root extension by
-// spin's control plane (as root only for the key's locked memory and the tree's e2fsprogs bound in
-// its unit, run as the caller), spin's supervisor extension with spinSupervisor in place of its
-// binary, and the machine by spin's runner, checked against what the lab can boot (spinBoot).
+// spin's control plane (as root only for the key's locked memory and the tree's tools in its unit,
+// run as the caller), spin's supervisor extension with spinSupervisor in place of its binary, and
+// the machine by spin's runner, checked against what the lab can boot (spinBoot).
 // mutate-lane: TestEveryProbeMeasuresATree
 func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, log io.Writer) (*spinMachine, error) {
 	t0 := time.Now()
@@ -103,16 +104,29 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 		return nil, fmt.Errorf("making %s: %w", dir, err)
 	}
 	keys := "spin-lab-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	// The control plane's signer runs shirudo-gen-image with a PATH of its own, the release's tools
-	// and then the host's /usr/sbin, where a spin host's image keeps e2fsprogs 1.47.4; its mkfs.ext4
-	// reads /etc/mke2fs.conf. The tree's pinned e2fsprogs is bound there, the same version: a bench
-	// host's is 1.47.0, which shirudo-gen-image refuses (lab.yml 49821435475).
+	// The control plane's signer runs the gen scripts with a PATH of its own: the release's tools,
+	// then the host's /usr/sbin and /usr/bin, where a spin host's image keeps what they run. Two of
+	// a bench host's tools fail them, so the tree's own stand in, and nothing is written to the host.
+	// The tree's e2fsprogs is bound over the host's, with the mke2fs.conf its mkfs.ext4 reads: a spin
+	// host's is 1.47.4, as the tree's is, and a bench host's 1.47.0 is one shirudo-gen-image refuses
+	// (lab.yml 49821435475). The llvm-strip of the tree's operator half, which shirudo-gen-runtime
+	// runs and a bench host has none of (lab.yml 49824187813), is added to /usr by a system
+	// extension that adds nothing else: an extension's usr/sbin hides a /usr/sbin linked to bin.
+	ext := filepath.Join(dir, "spin-host")
+	strip := filepath.Join(ext, "usr", "bin", "llvm-strip")
+	about := filepath.Join(ext, "usr", "lib", "extension-release.d", "extension-release.spin-host")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(strip), 0o755), os.MkdirAll(filepath.Dir(about), 0o755),
+		os.WriteFile(about, []byte("ID=_any\n"), 0o644), //nolint:gosec // systemd reads it, as any extension's
+		os.Symlink(filepath.Join(t.Dir, build.ShirudoOperator, filepath.Dir(build.ShirudoClang), "llvm-strip"), strip)); err != nil {
+		return nil, fmt.Errorf("making the control plane's extension: %w", err)
+	}
 	if err := run("sudo", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
 		"--uid="+strconv.Itoa(os.Getuid()), "--gid="+strconv.Itoa(os.Getgid()),
 		"-p", "LimitMEMLOCK=infinity", "-p", "RuntimeDirectory="+keys,
 		"-p", "BindReadOnlyPaths="+filepath.Join(t.Dir, "bin", "mkfs.ext4")+":/usr/sbin/mkfs.ext4",
 		"-p", "BindReadOnlyPaths="+filepath.Join(t.Dir, "bin", "debugfs")+":/usr/sbin/debugfs",
 		"-p", "BindReadOnlyPaths="+filepath.Join(t.Dir, "e2fsprogs", "mke2fs.conf")+":/etc/mke2fs.conf",
+		"-p", "ExtensionDirectories="+ext,
 		spin.ControlPlane(), "lab-shirudo", "--machine", t.Dir, "--keys", "/run/"+keys, "--out", dir); err != nil {
 		return nil, fmt.Errorf("spin's control plane making the shirudo bootstrap: %w", err)
 	}
