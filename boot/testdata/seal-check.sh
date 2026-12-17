@@ -18,8 +18,11 @@ for _ in $(seq 100); do
 done
 ip route
 
-# capture [command prefix...]: from now on, one line per IPv4 UDP datagram to $dst going out of
-# eth0 in the prefix's namespace, "<port> <TOS>", appended to $seen.
+# capture [command prefix...]: from now on, one line per IPv4 packet to $dst, and per IGMP packet,
+# going out of eth0 in the prefix's namespace, appended to $seen: "<what> <TOS> <checksum> <IP id>",
+# where what is a UDP datagram's port, "frag" for a fragment after a datagram's first,
+# "tcp-<port>-<flags>" for TCP, by its destination port and flags (S, SA, or A for anything
+# else), and "igmp" for IGMP.
 capture=
 capture() {
 	[ -z "$capture" ] || kill "$capture" 2>/dev/null || true
@@ -34,12 +37,27 @@ capture() {
 			next unless $idx == $if && $type == 4 && length($f) >= 42;
 			next unless unpack("n", substr($f, 12, 2)) == 0x0800;
 			my $ihl = (ord(substr($f, 14, 1)) & 15) * 4;
-			next unless ord(substr($f, 23, 1)) == 17 && inet_ntoa(substr($f, 30, 4)) eq $ARGV[0];
+			my $l4 = 14 + $ihl;
+			my $p = ord(substr($f, 23, 1));
+			next unless $p == 2 || inet_ntoa(substr($f, 30, 4)) eq $ARGV[0];
+			my $what;
+			if (unpack("n", substr($f, 20, 2)) & 0x1fff) {
+				$what = "frag";
+			} elsif ($p == 17) {
+				$what = unpack("n", substr($f, $l4 + 2, 2));
+			} elsif ($p == 6) {
+				my $fl = ord(substr($f, $l4 + 13, 1)) & 0x12;
+				$what = sprintf "tcp-%d-%s", unpack("n", substr($f, $l4 + 2, 2)), $fl == 0x02 ? "S" : $fl == 0x12 ? "SA" : "A";
+			} elsif ($p == 2) {
+				$what = "igmp";
+			} else {
+				next;
+			}
 			my $sum = 0;
 			$sum += $_ for unpack("n*", substr($f, 14, $ihl));
 			$sum = ($sum & 0xffff) + ($sum >> 16) while $sum >> 16;
-			printf "%d 0x%02x %s\n", unpack("n", substr($f, 14 + $ihl + 2, 2)), ord(substr($f, 15, 1)),
-				$sum == 0xffff ? "checksum-ok" : "checksum-bad";
+			printf "%s 0x%02x %s %d\n", $what, ord(substr($f, 15, 1)),
+				$sum == 0xffff ? "checksum-ok" : "checksum-bad", unpack("n", substr($f, 18, 2));
 		}' "$dst" "$seen.ready" >>"$seen" &
 	capture=$!
 	until grep -q capturing "$seen.ready"; do sleep 0.1; done
@@ -475,6 +493,112 @@ echo "$got" | jq -c '.upatch.maps[] | select(.name == "guard_refused" or .name =
 cells() { echo "$got" | jq -r --arg m "$1" '.upatch.maps[] | select(.name == $m) | [.entries[] | "\(.key)=\(.value)"] | join(" ")'; }
 test "$(cells guard_refused)" = "0=2 1=1 2=1 3=2 4=2" || { echo "guard_refused: $(cells guard_refused)"; exit 1; }
 test "$(cells guard_last_uid)" = "0=61000 1=61000 2=61000 3=61000 4=0" || { echo "guard_last_uid: $(cells guard_last_uid)"; exit 1; }
+
+# What root sends with no socket the uplink cannot tell from an agent's, and it leaves with 21, which
+# the host drops: root restrains only itself, and the cases below are decided to stay so
+# (docs/shirudo.md, "What the seal takes from root"). Each is pinned, with what a workspace does by
+# default, so that a change to either is seen.
+echo "Root's packets that leave with no socket: what a workspace sends by default, and what root restrains."
+# The kernel's fragments of a datagram are its socket's again (ip_do_fragment), and a forwarded
+# datagram's keep their stamp (ip_copy_metadata): none leaves as another's (#1158).
+fragments() {
+	for _ in $(seq 30); do
+		id=$(awk -v p="$1" '$1 == p { print $4; exit }' "$seen")
+		got=$(awk -v id="$id" -v p="$1" '($1 == p || $1 == "frag") && $4 == id { print $2, $3 }' "$seen" | sort | uniq -c | xargs)
+		[ "${got%% *}" = 3 ] && break
+		sleep 0.1
+	done
+	echo "datagram $1 of 4000 bytes: wanted 3 fragments with TOS $2, the wire says ${got:-nothing}"
+	test "$got" = "3 $2 checksum-ok"
+}
+big() {
+	port=$1
+	shift
+	"$@" perl -MSocket -e '
+		socket(my $s, AF_INET, SOCK_DGRAM, 0) or die "socket: $!";
+		send($s, "x" x 4000, 0, sockaddr_in($ARGV[0], inet_aton($ARGV[1]))) or die "send: $!";
+	' "$port" "$dst" || { echo "the datagram to $port was not sent: a drop is a failure"; exit 1; }
+}
+test -z "$(awk '$1 == "frag"' "$seen")" || { echo "something this check did not ask for sent a fragment"; exit 1; }
+big 2911 && fragments 2911 0x00
+big 2912 $agent && fragments 2912 0x54
+big 2913 ip netns exec sealns && fragments 2913 0x00
+big 2914 ip netns exec sealns $agent && fragments 2914 0x54
+
+# An IGMP report has no socket (igmp.c), so a group root joins on eth0 is reported as an agent's.
+# Nothing joins one by default: the image runs no systemd-resolved, so no LLMNR or mDNS group, and
+# all-hosts is never reported (#1158).
+groups=$(awk '/^[0-9]/ { dev = $2 } /^\t\t/ && dev == "eth0" { print $1 }' /proc/net/igmp | xargs)
+echo "eth0's IPv4 groups: $groups (224.0.0.1 is 010000E0)"
+test "$groups" = 010000E0
+test -z "$(awk '$1 == "igmp"' "$seen")" || { echo "something this check did not ask for sent an IGMP report"; exit 1; }
+perl -MSocket -e '
+	socket(my $s, AF_INET, SOCK_DGRAM, 0) or die "socket: $!";
+	setsockopt($s, IPPROTO_IP, 35, inet_aton("239.1.2.3") . inet_aton("0.0.0.0")) or die "IP_ADD_MEMBERSHIP: $!";
+	sleep 1;
+'
+wire igmp 0x54
+
+# A SYN-ACK sent with a SYN cookie has no socket (tcp_make_synack): only under a SYN flood, or
+# when root sets tcp_syncookies to 2. The SYN comes from 192.0.2.1 into sealh, so the SYN-ACK goes
+# out of eth0 (#1158).
+perl -MSocket -e '
+	socket(my $s, AF_INET, SOCK_STREAM, 0) or die "socket: $!";
+	setsockopt($s, SOL_SOCKET, SO_REUSEADDR, 1) or die;
+	bind($s, sockaddr_in(2921, INADDR_ANY)) or die "bind: $!";
+	listen($s, 16) or die "listen: $!";
+	sleep 30;
+' &
+listener=$!
+until ss -ltn | grep -q ':2921 '; do sleep 0.1; done
+syn() {
+	ip netns exec sealns perl -MSocket -e '
+		my ($sport, $src, $dst, $dport) = @ARGV;
+		socket(my $s, AF_INET, SOCK_RAW, 255) or die "raw socket: $!";
+		my $tcp = pack("n n N N n n n n", $sport, $dport, 1, 0, (5 << 12) | 0x02, 64240, 0, 0);
+		my $sum = 0;
+		$sum += $_ for unpack("n*", inet_aton($src) . inet_aton($dst) . pack("C C n", 0, 6, length $tcp) . $tcp);
+		$sum = ($sum & 0xffff) + ($sum >> 16) while $sum >> 16;
+		substr($tcp, 16, 2) = pack("n", ~$sum & 0xffff);
+		my $ip = pack("C C n n n C C n", 0x45, 0, 20 + length $tcp, 0, 0, 64, 6, 0) . inet_aton($src) . inet_aton($dst);
+		send($s, $ip . $tcp, 0, sockaddr_in(0, inet_aton($dst))) or die "send: $!";
+	' "$1" "$dst" 10.99.0.1 2921 || { echo "the SYN from $1 was not sent"; exit 1; }
+}
+test "$(sysctl -n net.ipv4.tcp_syncookies)" = 1
+syn 40001 && wire tcp-40001-SA 0x00
+sysctl -qw net.ipv4.tcp_syncookies=2
+syn 40002 && wire tcp-40002-SA 0x54
+sysctl -qw net.ipv4.tcp_syncookies=1
+kill $listener
+
+# veth's NAPI path orphans a TCP skb before the host end's tcx ingress (skb_prepare_for_gro), so
+# the entry program stamps nothing: with GRO on the host end and TSO off the container's, which
+# only root sets, a container's TCP leaves as an agent's. Docker leaves GRO off and TSO on, and
+# nothing attaches XDP to a veth, which would turn the same path on (#1157).
+tcp() {
+	port=$1
+	shift
+	"$@" timeout 1 perl -MSocket -e '
+		socket(my $s, AF_INET, SOCK_STREAM, 0) or die "socket: $!";
+		connect($s, sockaddr_in($ARGV[0], inet_aton($ARGV[1])));
+	' "$port" "$dst" || true
+}
+c=$(docker run -d --rm seal-perl /usr/bin/perl -e 'sleep 60')
+v=$(ip -o link show master docker0 | awk -F'[ @:]+' '{ print $2; exit }')
+offload() { "$@" ethtool -k "$dev" | awk '$1 == "generic-receive-offload:" { g = $2 } $1 == "tcp-segmentation-offload:" { t = $2 } END { print "gro " g ", tso " t }'; }
+said="$(dev=$v offload) / $(dev=eth0 offload nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$c")" -n)"
+echo "docker's veth $v, host end / container end: $said"
+test "$said" = "gro off, tso on / gro off, tso on"
+ip -d link show "$v" | grep -q xdp && { echo "docker's veth runs XDP"; exit 1; }
+docker kill "$c" >/dev/null
+tcp 2901 ip netns exec sealns && wire tcp-2901-S 0x00
+ethtool -K sealh gro on
+ip netns exec sealns ethtool -K sealc tso off
+tcp 2902 ip netns exec sealns && wire tcp-2902-S 0x54
+send 2903 - ip netns exec sealns && wire 2903 0x00
+ethtool -K sealh gro off
+ip netns exec sealns ethtool -K sealc tso on
+tcp 2904 ip netns exec sealns && wire tcp-2904-S 0x00
 
 echo "The uplink moved to another namespace keeps its program, with no reconcile."
 probe() {
