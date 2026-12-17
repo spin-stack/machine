@@ -215,7 +215,8 @@ another namespace keeps the program, since tcx is uninstalled only when a device
 **What the seal takes from root.** A packet of root's that reaches the uplink with no socket, and
 no stamp, leaves with DSCP 21 and the host drops it. No agent gains by it; root restrains only
 itself, and these cases are decided to stay so, since a fix would let a packet with no socket borrow
-root's decision, and none is needed by default. `boot:shirudo` pins each, with the default:
+root's decision. None is needed by default but the last, whose drop costs root nothing.
+`boot:shirudo` pins each, with the default:
 
 - **A container's TCP over a veth with GRO on its host end and TSO off its container end**
   (#1157). veth's NAPI path orphans every skb that is not a UDP or ICMP socket's before the host
@@ -229,6 +230,13 @@ root's decision, and none is needed by default. `boot:shirudo` pins each, with t
 - **An IGMP report** (#1158). The kernel builds reports with no socket. The image runs no
   systemd-resolved and joins no group on eth0 but all-hosts, which is never reported, so nothing
   sends one unless root joins a group.
+- **An ACK from TIME_WAIT** (#1174). Once root has closed its socket and the peer has acknowledged
+  root's FIN, the kernel puts a timewait sock in its place (`tcp_time_wait`), which keeps no uid.
+  The ACK of the peer's FIN leaves from it, and so does the ACK of a FIN the peer sends again. When
+  the peer's FIN comes with its acknowledgment of root's, the socket ACKs it first, and that ACK
+  leaves as root's. Every connection root closes first ends in one. Root loses nothing: the peer
+  had acknowledged all root sent, and root had all the peer sent. The peer sends its FIN again
+  until it gives up.
 
 A datagram larger than the MTU is not among them: the kernel gives each fragment its datagram's
 socket again (`ip_do_fragment`), and a forwarded datagram's fragments keep its stamp

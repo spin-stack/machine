@@ -21,8 +21,9 @@ ip route
 # capture [command prefix...]: from now on, one line per IPv4 packet to $dst, and per IGMP packet,
 # going out of eth0 in the prefix's namespace, appended to $seen: "<what> <TOS> <checksum> <IP id>",
 # where what is a UDP datagram's port, "frag" for a fragment after a datagram's first,
-# "tcp-<port>-<flags>" for TCP, by its destination port and flags (S, SA, or A for anything
-# else), and "igmp" for IGMP.
+# "tcp-<port>-<flags>" for TCP, by its destination port and flags (S, SA, F for any FIN, or A for
+# anything else), and "igmp" for IGMP. A TCP line ends with the segment's sequence and
+# acknowledgment numbers.
 capture=
 capture() {
 	[ -z "$capture" ] || kill "$capture" 2>/dev/null || true
@@ -40,14 +41,15 @@ capture() {
 			my $l4 = 14 + $ihl;
 			my $p = ord(substr($f, 23, 1));
 			next unless $p == 2 || inet_ntoa(substr($f, 30, 4)) eq $ARGV[0];
-			my $what;
+			my ($what, $tcp) = ("", "");
 			if (unpack("n", substr($f, 20, 2)) & 0x1fff) {
 				$what = "frag";
 			} elsif ($p == 17) {
 				$what = unpack("n", substr($f, $l4 + 2, 2));
 			} elsif ($p == 6) {
-				my $fl = ord(substr($f, $l4 + 13, 1)) & 0x12;
-				$what = sprintf "tcp-%d-%s", unpack("n", substr($f, $l4 + 2, 2)), $fl == 0x02 ? "S" : $fl == 0x12 ? "SA" : "A";
+				my $fl = ord(substr($f, $l4 + 13, 1)) & 0x13;
+				$what = sprintf "tcp-%d-%s", unpack("n", substr($f, $l4 + 2, 2)), $fl == 0x02 ? "S" : $fl == 0x12 ? "SA" : $fl & 0x01 ? "F" : "A";
+				$tcp = sprintf " %u %u", unpack("N N", substr($f, $l4 + 4, 8));
 			} elsif ($p == 2) {
 				$what = "igmp";
 			} else {
@@ -56,8 +58,8 @@ capture() {
 			my $sum = 0;
 			$sum += $_ for unpack("n*", substr($f, 14, $ihl));
 			$sum = ($sum & 0xffff) + ($sum >> 16) while $sum >> 16;
-			printf "%s 0x%02x %s %d\n", $what, ord(substr($f, 15, 1)),
-				$sum == 0xffff ? "checksum-ok" : "checksum-bad", unpack("n", substr($f, 18, 2));
+			printf "%s 0x%02x %s %d%s\n", $what, ord(substr($f, 15, 1)),
+				$sum == 0xffff ? "checksum-ok" : "checksum-bad", unpack("n", substr($f, 18, 2)), $tcp;
 		}' "$dst" "$seen.ready" >>"$seen" &
 	capture=$!
 	until grep -q capturing "$seen.ready"; do sleep 0.1; done
@@ -551,25 +553,86 @@ perl -MSocket -e '
 ' &
 listener=$!
 until ss -ltn | grep -q ':2921 '; do sleep 0.1; done
-syn() {
+# segment SPORT DPORT FLAGS SEQ ACK: a TCP segment from 192.0.2.1:SPORT to 10.99.0.1:DPORT.
+segment() {
 	ip netns exec sealns perl -MSocket -e '
-		my ($sport, $src, $dst, $dport) = @ARGV;
+		my ($sport, $src, $dst, $dport, $flags, $seq, $ack) = @ARGV;
 		socket(my $s, AF_INET, SOCK_RAW, 255) or die "raw socket: $!";
-		my $tcp = pack("n n N N n n n n", $sport, $dport, 1, 0, (5 << 12) | 0x02, 64240, 0, 0);
+		my $tcp = pack("n n N N n n n n", $sport, $dport, $seq, $ack, (5 << 12) | oct($flags), 64240, 0, 0);
 		my $sum = 0;
 		$sum += $_ for unpack("n*", inet_aton($src) . inet_aton($dst) . pack("C C n", 0, 6, length $tcp) . $tcp);
 		$sum = ($sum & 0xffff) + ($sum >> 16) while $sum >> 16;
 		substr($tcp, 16, 2) = pack("n", ~$sum & 0xffff);
 		my $ip = pack("C C n n n C C n", 0x45, 0, 20 + length $tcp, 0, 0, 64, 6, 0) . inet_aton($src) . inet_aton($dst);
 		send($s, $ip . $tcp, 0, sockaddr_in(0, inet_aton($dst))) or die "send: $!";
-	' "$1" "$dst" 10.99.0.1 2921 || { echo "the SYN from $1 was not sent"; exit 1; }
+	' "$1" "$dst" 10.99.0.1 "$2" "$3" "$4" "$5" || { echo "the segment from $1 was not sent"; exit 1; }
 }
+syn() { segment "$1" 2921 0x02 1 0; }
 test "$(sysctl -n net.ipv4.tcp_syncookies)" = 1
 syn 40001 && wire tcp-40001-SA 0x00
 sysctl -qw net.ipv4.tcp_syncookies=2
 syn 40002 && wire tcp-40002-SA 0x54
 sysctl -qw net.ipv4.tcp_syncookies=1
 kill $listener
+
+# A connection root closes first ends in TIME_WAIT, and what the kernel sends from there has no
+# socket's uid: the timewait sock that replaces root's keeps none (tcp_time_wait), so its ACKs leave
+# as an agent's (#1174). The peer is this check, 192.0.2.1 sending from sealns: what eth0 carries
+# toward 192.0.2.1 goes to passt, and what passt answers is dropped, since passt holds no connection.
+nft -f - <<EOF
+table ip sealtw {
+	chain pre {
+		type filter hook prerouting priority -300; policy accept;
+		iifname "eth0" ip saddr $dst drop
+	}
+}
+EOF
+perl -MSocket -e '
+	socket(my $s, AF_INET, SOCK_STREAM, 0) or die "socket: $!";
+	setsockopt($s, SOL_SOCKET, SO_REUSEADDR, 1) or die;
+	bind($s, sockaddr_in(2931, INADDR_ANY)) or die "bind: $!";
+	listen($s, 16) or die "listen: $!";
+	for (1 .. 2) { accept(my $c, $s) or die "accept: $!"; close($c); }
+	sleep 30;
+' &
+listener=$!
+until ss -ltn | grep -q ':2931 '; do sleep 0.1; done
+# closes SPORT: root accepts 192.0.2.1:SPORT on 2931 and closes it, its FIN leaving as root's; says
+# the sequence number after that FIN.
+closes() {
+	segment "$1" 2931 0x02 1 0 && wire "tcp-$1-SA" 0x00 >&2
+	isn=$(awk -v w="tcp-$1-SA" '$1 == w { print $5; exit }' "$seen")
+	segment "$1" 2931 0x10 2 $(( (isn + 1) % 4294967296 ))
+	wire "tcp-$1-F" 0x00 >&2
+	echo $(( (isn + 2) % 4294967296 ))
+}
+# acks SPORT TOS...: root's ACKs to 192.0.2.1:SPORT left eth0 with these TOS, in order.
+acks() {
+	port=$1
+	shift
+	for _ in $(seq 30); do
+		got=$(awk -v w="tcp-$port-A" '$1 == w { print $2, $3 }' "$seen" | xargs)
+		[ "$(echo "$got" | wc -w)" -ge $(($# * 2)) ] && break
+		sleep 0.1
+	done
+	echo "root's ACKs to $port: wanted TOS $*, the wire says ${got:-nothing}"
+	test "$got" = "$(for t in "$@"; do printf '%s checksum-ok ' "$t"; done | xargs)"
+}
+# The peer acknowledges root's FIN, then sends its own: the socket is a timewait sock from the first,
+# since root closed it, and sends the last ACK. The peer sends its FIN again, as when that ACK is
+# lost, and the timewait sock ACKs it again.
+next=$(closes 41001)
+segment 41001 2931 0x10 2 "$next"
+segment 41001 2931 0x11 2 "$next" && acks 41001 0x54
+segment 41001 2931 0x11 2 "$next" && acks 41001 0x54 0x54
+# The peer sends its FIN with the acknowledgment of root's: the socket ACKs it before it becomes a
+# timewait sock (tcp_fin), and that ACK leaves as root's. The ACK of the FIN again is the timewait
+# sock's.
+next=$(closes 41002)
+segment 41002 2931 0x11 2 "$next" && acks 41002 0x00
+segment 41002 2931 0x11 2 "$next" && acks 41002 0x00 0x54
+kill $listener
+nft delete table ip sealtw
 
 # veth's NAPI path orphans a TCP skb before the host end's tcx ingress (skb_prepare_for_gro), so
 # the entry program stamps nothing: with GRO on the host end and TSO off the container's, which
