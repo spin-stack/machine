@@ -264,9 +264,12 @@ type BlockNodeInfo struct {
 	Driver   string `json:"drv"`
 	// File is the node's filename: a set's Path for a node over a descriptor, or json:{...} for a
 	// node whose children were given as options.
-	File     string    `json:"file"`
-	ReadOnly bool      `json:"ro"`
-	Image    ImageInfo `json:"image"`
+	File     string `json:"file"`
+	ReadOnly bool   `json:"ro"`
+	// Active is the node being this QEMU's to use: false on a migration's source once it has
+	// handed the node on, and on its destination until it takes the node.
+	Active bool      `json:"active"`
+	Image  ImageInfo `json:"image"`
 	// ReadBytes, WriteBytes, Reads and Writes are the IO limit of the device that reads the node,
 	// a second, set by block_set_io_throttle: 0 for none, and for a node no device reads.
 	ReadBytes  int64 `json:"bps_rd"`

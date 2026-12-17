@@ -127,6 +127,8 @@ var (
 
 type vcpuInfo struct {
 	QOMPath string `json:"qom-path"`
+	Index   int    `json:"cpu-index"`
+	Thread  int    `json:"thread-id"`
 }
 
 type expansionArgs struct {
@@ -402,11 +404,22 @@ func (m *QEMU) cpuSlots(ctx context.Context) ([]cpuSlot, error) {
 
 // CPUs is how many vCPUs the machine has: the ones it was started with and the ones added since.
 func (m *QEMU) CPUs(ctx context.Context) (int, error) {
+	threads, err := m.VCPUThreads(ctx)
+	return len(threads), err
+}
+
+// VCPUThreads is the host thread that runs each of the machine's vCPUs, by the vCPU's index: where
+// a caller looks to see which host CPUs a vCPU runs on and how long it has run.
+func (m *QEMU) VCPUThreads(ctx context.Context) (map[int]int, error) {
 	cpus, err := qmp.Do(ctx, m.c, queryCPUsFast, qmp.None{})
 	if err != nil {
-		return 0, fmt.Errorf("listing the machine's vCPUs: %w", err)
+		return nil, fmt.Errorf("listing the machine's vCPUs: %w", err)
 	}
-	return len(cpus), nil
+	threads := make(map[int]int, len(cpus))
+	for _, c := range cpus {
+		threads[c.Index] = c.Thread
+	}
+	return threads, nil
 }
 
 // SetCPUs adds vCPUs into the first free slots, or removes the last ones added, until there are
