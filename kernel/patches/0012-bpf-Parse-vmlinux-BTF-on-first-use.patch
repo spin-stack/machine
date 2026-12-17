@@ -25,23 +25,29 @@ task, including one being killed, is tried again by the next user; only
 a malformed BTF is final, and against it each registration kept fails
 and warns, as it did at boot.
 
+A walk of the BTF object ids (BPF_BTF_GET_NEXT_ID) by a caller that may
+walk them parses vmlinux BTF first, so the walk lists it as it did when
+the boot parsed it: a loader that finds vmlinux BTF by its id, as
+shirudo's init does before its first program, found none.
+
 The trade-offs: the first BPF user pays the parse; a registration that
 fails is reported then with a warning, not by the initcall's return;
-vmlinux BTF has no object id until it is parsed, so it is not always id
-1.
+vmlinux BTF has no object id until it is parsed or the ids are walked,
+so it is not always id 1.
 
 Assisted-by: LLM
 ---
  include/linux/bpf.h   |   2 +
  kernel/bpf/btf.c      | 121 ++++++++++++++++++++++++++++++++++++++++++
+ kernel/bpf/syscall.c  |   6 +++
  kernel/bpf/verifier.c |  75 ++++++++++++++++++++------
- 3 files changed, 182 insertions(+), 16 deletions(-)
+ 4 files changed, 188 insertions(+), 16 deletions(-)
 
 diff --git a/include/linux/bpf.h b/include/linux/bpf.h
-index 1dd9db16f..392757a23 100644
+index a6976776e..81e9d40e3 100644
 --- a/include/linux/bpf.h
 +++ b/include/linux/bpf.h
-@@ -3274,6 +3274,8 @@ static inline s32 bpf_call_args_imm(s16 idx)
+@@ -3291,6 +3291,8 @@ static inline s32 bpf_call_args_imm(s16 idx)
  #endif
  
  struct btf *bpf_get_btf_vmlinux(void);
@@ -51,10 +57,10 @@ index 1dd9db16f..392757a23 100644
  /* Map specifics */
  struct xdp_frame;
 diff --git a/kernel/bpf/btf.c b/kernel/bpf/btf.c
-index 49fcd32d4..79227c6c7 100644
+index 23e897716..1dfe9c355 100644
 --- a/kernel/bpf/btf.c
 +++ b/kernel/bpf/btf.c
-@@ -6936,6 +6936,7 @@ struct btf *btf_parse_vmlinux(void)
+@@ -6954,6 +6954,7 @@ struct btf *btf_parse_vmlinux(void)
  	bpf_ctx_convert.t = btf_type_by_id(btf, bpf_ctx_convert_btf_id[0]);
  	err = btf_alloc_id(btf);
  	if (err) {
@@ -62,7 +68,7 @@ index 49fcd32d4..79227c6c7 100644
  		btf_free(btf);
  		btf = ERR_PTR(err);
  	}
-@@ -10147,8 +10148,75 @@ u32 *btf_kfunc_is_modify_return(const struct btf *btf, u32 kfunc_btf_id,
+@@ -10187,8 +10188,75 @@ u32 *btf_kfunc_is_modify_return(const struct btf *btf, u32 kfunc_btf_id,
  	return btf_kfunc_id_set_contains(btf, BTF_KFUNC_HOOK_FMODRET, kfunc_btf_id);
  }
  
@@ -138,7 +144,7 @@ index 49fcd32d4..79227c6c7 100644
  {
  	struct btf *btf;
  	int ret, i;
-@@ -10261,8 +10329,37 @@ static int btf_check_dtor_kfuncs(struct btf *btf, const struct btf_id_dtor_kfunc
+@@ -10301,8 +10369,37 @@ static int btf_check_dtor_kfuncs(struct btf *btf, const struct btf_id_dtor_kfunc
  }
  
  /* This function must be invoked only from initcalls/module init functions */
@@ -176,7 +182,7 @@ index 49fcd32d4..79227c6c7 100644
  {
  	struct btf_id_dtor_kfunc_tab *tab;
  	struct btf *btf;
-@@ -10969,7 +11066,31 @@ bpf_struct_ops_find(struct btf *btf, u32 type_id)
+@@ -11009,7 +11106,31 @@ bpf_struct_ops_find(struct btf *btf, u32 type_id)
  	return NULL;
  }
  
@@ -208,11 +214,28 @@ index 49fcd32d4..79227c6c7 100644
  {
  	struct bpf_verifier_log *log;
  	struct btf *btf;
+diff --git a/kernel/bpf/syscall.c b/kernel/bpf/syscall.c
+index 91d078bb1..2ed29f830 100644
+--- a/kernel/bpf/syscall.c
++++ b/kernel/bpf/syscall.c
+@@ -6509,6 +6509,12 @@ static int __sys_bpf(enum bpf_cmd cmd, bpfptr_t uattr, unsigned int size,
+ 					  &map_idr, &map_idr_lock);
+ 		break;
+ 	case BPF_BTF_GET_NEXT_ID:
++		/*
++		 * vmlinux BTF has an id only once it is parsed: a walk of the
++		 * ids is a use of it, so the walk lists it as at boot.
++		 */
++		if (capable(CAP_SYS_ADMIN))
++			bpf_get_btf_vmlinux();
+ 		err = bpf_obj_get_next_id(&attr, uattr.user,
+ 					  &btf_idr, &btf_idr_lock);
+ 		break;
 diff --git a/kernel/bpf/verifier.c b/kernel/bpf/verifier.c
-index 9b228ffbe..d3c781694 100644
+index 85fec1f38..f4c7c4dcd 100644
 --- a/kernel/bpf/verifier.c
 +++ b/kernel/bpf/verifier.c
-@@ -321,6 +321,11 @@ static const char *btf_type_name(const struct btf *btf, u32 id)
+@@ -322,6 +322,11 @@ static const char *btf_type_name(const struct btf *btf, u32 id)
  
  static DEFINE_MUTEX(bpf_verifier_lock);
  static DEFINE_MUTEX(btf_vmlinux_lock);
@@ -224,7 +247,7 @@ index 9b228ffbe..d3c781694 100644
  static DEFINE_MUTEX(bpf_percpu_ma_lock);
  
  __printf(2, 3) static void verbose(void *private_data, const char *fmt, ...)
-@@ -23259,27 +23264,65 @@ int bpf_check_attach_btf_id_multi(struct btf *btf, struct bpf_prog *prog, u32 bt
+@@ -23319,27 +23324,65 @@ int bpf_check_attach_btf_id_multi(struct btf *btf, struct bpf_prog *prog, u32 bt
  
  struct btf *bpf_get_btf_vmlinux(void)
  {

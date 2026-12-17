@@ -349,7 +349,7 @@ every kernel bump.
 | 0007 | the image no longer holds `unwind_init`'s "Corrupt .orc_unwind table" message |
 | 0008 | the compiled `kernel/trace/ftrace.c` takes a range out with `memmove(first, stop, ...)` |
 | 0010 | `early_quirks` calls `kvm_para_available` before its scan |
-| 0012 | `btf_vmlinux_defer` is in the vmlinux, and the compiled `kernel/bpf/btf.c` defers registrations through it |
+| 0012 | `btf_vmlinux_defer` is in the vmlinux, the compiled `kernel/bpf/btf.c` defers registrations through it, and `kernel/bpf/syscall.c` parses vmlinux BTF before a walk of the BTF ids |
 | 0013 | the compiled `kernel/bpf/verifier.c` asks for vmlinux BTF through `need_btf_vmlinux(env)` |
 | 0014-0016 | `.data.reloc` holds a table the relocs tool filled; how much of the reserve it uses is printed |
 | 0017 | `startup_64` calls `__pi___relocate_kernel`, and the object it is built in (`arch/x86/boot/startup/kaslr.o`, with `lib/kaslr.c` and `lib/cmdline.c` included) has no `__fentry__`, KASAN, KCOV, UBSAN or stack-protector call and no GOT relocation: it runs before the kernel has moved (virt-pvm/linux#11 is the failure a `__fentry__` call through the GOT made) |
