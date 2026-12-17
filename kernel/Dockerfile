@@ -633,6 +633,10 @@ RUN <<EOT
     # btf_vmlinux_defer is in the list of functions above; the registrations' calls to it are
     # static and may be inlined, so their source is read.
     grep -qF 'btf_vmlinux_defer(&r->list)' kernel/bpf/btf.c || lost 0012 "kfunc registration parses vmlinux BTF at boot"
+    # A walk of the BTF ids parses it first, so the walk lists vmlinux BTF as at boot: shirudo's
+    # init finds it by its id before its first program.
+    grep -A6 'case BPF_BTF_GET_NEXT_ID:' kernel/bpf/syscall.c | grep -qF 'bpf_get_btf_vmlinux();' ||
+        lost 0012 "a walk of the BTF ids before the first parse leaves vmlinux BTF out"
 
     # 0013: bpf_check() asks for vmlinux BTF only where a kernel type enters a program, so a
     # cgroup device or skb program does not parse it. The helper may be inlined, so the source
