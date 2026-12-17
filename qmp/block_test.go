@@ -65,11 +65,12 @@ func TestASetIsNamedByItsPath(t *testing.T) {
 	}
 }
 
-// A device's node is read with its image, whether qcow2 found it corrupt, and the images under it.
+// A device's node is read with whether it is active, its image, whether qcow2 found it corrupt,
+// and the images under it.
 func TestABlockDeviceIsReadWithItsImages(t *testing.T) {
 	var got []BlockInfo
 	answer := `[{"device": "", "qdev": "/machine/peripheral/disk0/virtio-backend",
-		"inserted": {"node-name": "slot0", "drv": "throttle", "file": "json:{}", "ro": true,
+		"inserted": {"node-name": "slot0", "drv": "throttle", "file": "json:{}", "ro": true, "active": true,
 			"image": {"filename": "/dev/fdset/3", "format-specific": {"type": "qcow2", "data": {"corrupt": true}},
 				"backing-image": {"filename": "/dev/fdset/4"}}}},
 		{"device": "cd", "qdev": "cd0"}]`
@@ -77,7 +78,7 @@ func TestABlockDeviceIsReadWithItsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []BlockInfo{
-		{QDev: "/machine/peripheral/disk0/virtio-backend", Inserted: &BlockNodeInfo{NodeName: "slot0", Driver: "throttle", File: "json:{}", ReadOnly: true,
+		{QDev: "/machine/peripheral/disk0/virtio-backend", Inserted: &BlockNodeInfo{NodeName: "slot0", Driver: "throttle", File: "json:{}", ReadOnly: true, Active: true,
 			Image: ImageInfo{Filename: "/dev/fdset/3", Corrupt: true, Backing: &ImageInfo{Filename: "/dev/fdset/4"}}}},
 		{Device: "cd", QDev: "cd0"},
 	}

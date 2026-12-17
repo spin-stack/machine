@@ -11,20 +11,30 @@ import (
 	"time"
 )
 
-// CPUs counts the vCPUs QEMU lists, the boot ones and the added ones alike.
+// CPUs counts the vCPUs QEMU lists, the boot ones and the added ones alike, and VCPUThreads names
+// the host thread of each by its index.
 func TestCPUs(t *testing.T) {
 	f := &fakeQEMU{answer: func(c call) string {
 		if c.Command == "query-cpus-fast" {
-			return ret(`[{"qom-path": "/machine/unattached/device[0]"}, {"qom-path": "/machine/peripheral/vcpu1"}]`)
+			return ret(`[{"cpu-index": 0, "thread-id": 4101, "qom-path": "/machine/unattached/device[0]"},
+				{"cpu-index": 2, "thread-id": 4188, "qom-path": "/machine/peripheral/vcpu2"}]`)
 		}
 		return refused("no")
 	}}
-	if n, err := f.attach(t).CPUs(ctx(t)); err != nil || n != 2 {
+	m := f.attach(t)
+	if n, err := m.CPUs(ctx(t)); err != nil || n != 2 {
 		t.Errorf("CPUs = %d, %v, want 2", n, err)
 	}
+	if threads, err := m.VCPUThreads(ctx(t)); err != nil || !reflect.DeepEqual(threads, map[int]int{0: 4101, 2: 4188}) {
+		t.Errorf("VCPUThreads = %v, %v, want vCPU 0 on 4101 and vCPU 2 on 4188", threads, err)
+	}
 	f = &fakeQEMU{answer: func(call) string { return refused("no") }}
-	if _, err := f.attach(t).CPUs(ctx(t)); err == nil || !strings.Contains(err.Error(), "listing the machine's vCPUs") {
+	m = f.attach(t)
+	if _, err := m.CPUs(ctx(t)); err == nil || !strings.Contains(err.Error(), "listing the machine's vCPUs") {
 		t.Errorf("CPUs = %v, want QEMU's refusal", err)
+	}
+	if _, err := m.VCPUThreads(ctx(t)); err == nil || !strings.Contains(err.Error(), "listing the machine's vCPUs") {
+		t.Errorf("VCPUThreads = %v, want QEMU's refusal", err)
 	}
 }
 
