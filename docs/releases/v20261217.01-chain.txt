@@ -1,0 +1,33 @@
+$ systemd-analyze critical-chain --no-pager spin-supervisor.service ssh.service user@$(id -u).service
+The time when unit became active or started is printed after the "@" character.
+The time the unit took to start is printed after the "+" character.
+
+spin-supervisor.service @157ms
+└─sysinit.target @155ms
+  └─systemd-tmpfiles-setup.service @126ms +26ms
+    └─systemd-journald.service @63ms +61ms
+      └─systemd-journald.socket @60ms +12us
+        └─system.slice @58ms
+          └─-.slice @58ms
+ssh.service +37ms
+└─systemd-journald.socket @60ms +12us
+  └─system.slice @58ms
+    └─-.slice @58ms
+user@0.service +48ms
+└─user-runtime-dir@0.service @149ms +13ms
+  └─systemd-logind.service @96ms +50ms
+    └─systemd-logind-varlink.socket @61ms +30ms
+      └─systemd-journald.socket @60ms +12us
+        └─system.slice @58ms
+          └─-.slice @58ms
+
+$ systemd-analyze --user critical-chain --no-pager
+The time when unit became active or started is printed after the "@" character.
+The time the unit took to start is printed after the "+" character.
+
+default.target @29ms
+└─basic.target @29ms
+  └─sockets.target @29ms
+    └─systemd-ask-password.socket @27ms +1ms
+      └─app.slice @27ms
+        └─-.slice @15ms
