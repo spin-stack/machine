@@ -11,8 +11,11 @@ ls -l /dev/tpm0 /dev/tpmrm0
 # Both halves of init, each to its end: the initrd's, which enrols the certificate and seals the
 # keyrings, and the root file system's, which adopts it (shirudo-root.sh). init --check-only passes
 # its pre-flight checks when init itself fails, so what decides is init's own word, never those.
-journalctl -b -u shirudo-initrd.service --no-pager -o cat | grep -q '^init: complete' ||
-	{ echo "shirudo-initrd.service did not complete init"; exit 1; }
+journalctl -b -u shirudo-initrd.service --no-pager -o cat | grep -q '^init: complete' || {
+	journalctl -b -u shirudo-initrd.service --no-pager -o short-monotonic
+	echo "shirudo-initrd.service did not complete init"
+	exit 1
+}
 sh /shirudo-root.sh
 journalctl -b -u shirudo-initrd.service -u shirudo.service -u shirudo-handover.service --no-pager -o short-monotonic
 
