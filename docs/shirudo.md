@@ -212,6 +212,29 @@ socket, judged by the address the listener bound, whatever the socket's mode
 reaches it. Those are the ways left to act after the mark or send around it. An uplink moved to
 another namespace keeps the program, since tcx is uninstalled only when a device unregisters. spin's network page has the rest.
 
+**What the seal takes from root.** A packet of root's that reaches the uplink with no socket, and
+no stamp, leaves with DSCP 21 and the host drops it. No agent gains by it; root restrains only
+itself, and these cases are decided to stay so, since a fix would let a packet with no socket borrow
+root's decision, and none is needed by default. `boot:shirudo` pins each, with the default:
+
+- **A container's TCP over a veth with GRO on its host end and TSO off its container end**
+  (#1157). veth's NAPI path orphans every skb that is not a UDP or ICMP socket's before the host
+  end's tcx ingress (`skb_prepare_for_gro`), so the entry program stamps nothing. Only root turns
+  that path on, with `ethtool -K` on both ends or an XDP program on the host end. Docker leaves GRO
+  off and TSO on, and nothing attaches XDP to a veth, so a container's TCP leaves as root's. Its
+  UDP leaves as root's either way: a UDP socket's skb keeps its socket on that path.
+- **A SYN-ACK sent with a SYN cookie** (#1158). The kernel sends one only under a SYN flood or
+  when root sets `net.ipv4.tcp_syncookies` to 2, and attaches no socket to it. That connection
+  fails; at the default of 1 and no flood, a SYN-ACK carries its listener's socket.
+- **An IGMP report** (#1158). The kernel builds reports with no socket. The image runs no
+  systemd-resolved and joins no group on eth0 but all-hosts, which is never reported, so nothing
+  sends one unless root joins a group.
+
+A datagram larger than the MTU is not among them: the kernel gives each fragment its datagram's
+socket again (`ip_do_fragment`), and a forwarded datagram's fragments keep its stamp
+(`ip_copy_metadata`). Root's fragments, its own and a container's, leave as root's, and an agent's
+leave as an agent's.
+
 **spin's guard is in the same upatch** (spin-stack/spin#1876). shirudo refuses an unsigned load after
 init, so spin's own guard (`internal/guest/guard`) cannot run in a shirudo workspace; the seal
 carries its policy. An agent, by its kernel uid, which a user namespace does not change, cannot
@@ -245,7 +268,12 @@ as an agent's uid, with the time from `docker run` to the seal on the container'
 image's udev rule puts there (docs/image.md, "shirudo's reconcile"). It covers the seal's key and
 a stranger's, an agent's `docker ps` and connects to the daemons' sockets refused while root's work,
 and an agent in a user namespace of its own, as rootless Docker's processes are, still marked. It also asks the kernel for each transport that would send an owner's bytes from
-a socket the kernel made, and finds none.
+a socket the kernel made, and finds none. It pins what the seal takes from root: root's
+4000-byte datagrams, its own and a container's, leave as three fragments without 21 and an agent's
+with it; nothing sent a fragment or an IGMP report before, and eth0's only group is all-hosts; a join
+leaves with 21; a SYN-ACK leaves without at `tcp_syncookies` 1 and with 21 at 2; Docker's veth has GRO
+off and TSO on and no XDP; and a container's TCP leaves without 21 until root turns GRO on the host
+end and TSO off the container's, and with it then, while its UDP still leaves without.
 
 For the guard, the check tries each hatch as uid 61000 (refused with EPERM and counted once at its
 hook) and as uid 62000 (not counted). As root it attaches to a stand-in for the supervisor, a copy
