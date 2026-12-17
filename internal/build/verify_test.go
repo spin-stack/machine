@@ -505,6 +505,31 @@ func TestTheTraceableConfigIsTheReleasesLessLockdown(t *testing.T) {
 	}
 }
 
+// machine.Cmdline's validate holds the command line the guest boots only while the kernel takes
+// none from elsewhere: CONFIG_BOOT_CONFIG reads more parameters from the initrd, and
+// CONFIG_CMDLINE_BOOL builds a line into the kernel. Each committed config keeps both off, unset or
+// n. The committed file is what a release builds: kernel/Dockerfile refuses a release kernel when
+// olddefconfig changes it, and the traceable kernel's is the release's less lockdown
+// (TraceableConfig).
+func TestEveryKernelConfigLeavesTheCommandLineToValidate(t *testing.T) {
+	configs, err := filepath.Glob("../../kernel/config-*")
+	if err != nil || len(configs) == 0 {
+		t.Fatalf("no kernel config committed: %v", err)
+	}
+	for _, path := range configs {
+		b, err := os.ReadFile(path) //nolint:gosec // a committed kernel config
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := KernelOptions(string(b))
+		for _, k := range []string{"CONFIG_BOOT_CONFIG", "CONFIG_CMDLINE_BOOL"} {
+			if v, ok := options[k]; ok && v != "n" {
+				t.Errorf("%s sets %s=%s: the kernel would take a command line validate never read", path, k, v)
+			}
+		}
+	}
+}
+
 // A module certificate that is not one is refused by name, whatever the kernel carries, and so is
 // a kernel that is not there to look in.
 func TestAModuleCertificateThatIsNotOneIsRefused(t *testing.T) {
