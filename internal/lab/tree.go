@@ -193,7 +193,7 @@ func (t *Tree) Rootfs() string { return filepath.Join(t.Dir, "image", "rootfs.qc
 // is given.
 func (t *Tree) Cmdline(init string) string {
 	if init == "" {
-		return t.Manifest.Append
+		return strings.TrimSpace(t.Manifest.Append)
 	}
 	return strings.TrimSpace("init=" + init + " " + t.Manifest.Append)
 }

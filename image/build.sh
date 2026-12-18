@@ -63,6 +63,7 @@ while read -r pattern || [ -n "$pattern" ]; do
     [ -n "$found" ] || { echo "ERROR: $reads names $pattern, which the image does not have" >&2; exit 1; }
 done < "$reads" > "$reads.new"
 size=$(wc -c < "$reads.new")
+[ "$size" -gt 0 ] || { echo "ERROR: $reads names nothing" >&2; exit 1; }
 [ "$size" -le 65535 ] || { echo "ERROR: $reads is $size bytes expanded, and spin-machine-init reads 65535" >&2; exit 1; }
 mv "$reads.new" "$reads"'
 
