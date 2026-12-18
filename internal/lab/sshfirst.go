@@ -40,7 +40,7 @@ func (sshFirst) Options() []Option {
 		Option{"mode", "cold", "lab/t6-proto: cold, a launch with the handoff beside it; pool, the guest booted to vminitd's handoff wait and claimed after hold ms; pool-hot, pool with the root attached at the claim; snap, a checkpoint saved at the handoff wait, resumed at the claim into a QEMU held for it"},
 		Option{"hold", "1500", "lab/t6-proto: ms a pool or snap machine is held before its claim"},
 		Option{"settled", "false",
-		"true: after the second login, the jobs left and each unit's CPU and span are logged, the boot's end is waited for (boot_done), the guest checked (guest_*), and the phased login (login_*) taken after; false: the phased login follows the second login"})
+			"true: after the second login, the jobs left and each unit's CPU and span are logged, the boot's end is waited for (boot_done), the guest checked (guest_*), and the phased login (login_*) taken after; false: the phased login follows the second login"})
 }
 func (sshFirst) Rows(Options) []string { return []string{"boot"} }
 func (sshFirst) Phases() int           { return 1 }
