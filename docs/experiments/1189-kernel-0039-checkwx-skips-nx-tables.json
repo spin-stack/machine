@@ -1,0 +1,21 @@
+{
+  "decision": "carried",
+  "order": 591,
+  "change": "Kernel 0039: CONFIG_CHECK_WX no longer walks a table whose entry is already read-only or NX, since nothing below it can be W+X. espfix maps one page of PTEs under 2048 such entries, and the check visited those 1M PTEs (1,048,576 of its 1,056,256) at every boot. The check still runs, and its verdict and count of W+X pages are the walk's (#1189)",
+  "where": "kernel/patches",
+  "result": "the kernel's exec of init (`pid1`) −6.6 [−7.3, −4.9], p50 112 to 106, 40 a side, 1 base boot lost (lab 50254312831); the first login −6.6 [−11.1, −2.2], p50/p95 747/769 to 740/765, 160 a side, 0 lost (lab 50254318433), against release v20261218.01's kernel (the same patches and config; parts run 50252487310). On the bench the check's span in dmesg read 6.14-6.22 ms before (lab 50232896905) and 0.29-0.31 after (lab 50253751517). A vmalloc area mapped PAGE_KERNEL_EXEC before the check reads FAILED, 4 W+X pages, with and without 0039 (local KVM guest). `check:shirudo` passed (lab 50253757249). At 40 a side the first login read −8.1 [−12.3, +2.5] (lab 50253397817)",
+  "evidence": "measured, 160 a side",
+  "source": "labs 50254312831, 50254318433, 50232896905, 50253751517",
+  "issues": [
+    1189
+  ],
+  "runs": [
+    50232896905,
+    50252487310,
+    50253397817,
+    50253751517,
+    50253757249,
+    50254312831,
+    50254318433
+  ]
+}
