@@ -82,6 +82,51 @@ func TestFirmwareStages(t *testing.T) {
 			v.runs, v.spent, v.starts = append(v.runs, st), append(v.spent, w), append(v.starts, qs)
 		}
 	}
+	// lab-only (#1189): whole dmesg of boots with no trace in QEMU or the guest, then with the
+	// ledger's trace on the command line.
+	for _, append_ := range []string{"", lab.LedgerAppend} {
+		for rep := range 3 {
+			s := vs[0].spec
+			s.Cmdline.Extra = append(slices.Clone(s.Cmdline.Extra), append_)
+			if append_ == "" {
+				s.Cmdline.Extra = slices.Clone(vs[0].spec.Cmdline.Extra)
+			}
+			s.Console = "stdio"
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			p, err := machine.Start(ctx, s, machine.StartOptions{Stdout: w})
+			_ = w.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Boot(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var console strings.Builder
+			buf := make([]byte, 65536)
+			_ = r.SetReadDeadline(time.Now().Add(60 * time.Second))
+			for !strings.Contains(console.String(), "SPIN-READY") {
+				n, err := r.Read(buf)
+				console.Write(buf[:n])
+				if err != nil {
+					break
+				}
+			}
+			p.Kill()
+			_ = r.Close()
+			cancel()
+			var lines []string
+			for l := range strings.SplitSeq(console.String(), "\n") {
+				if strings.HasPrefix(strings.TrimSpace(l), "SPIN-KMSG") {
+					lines = append(lines, strings.TrimSpace(l))
+				}
+			}
+			t.Logf("DMESG append=%q rep=%d cmdline=%s\n%s", append_, rep, s.Cmdline.String(), strings.Join(lines, "\n"))
+		}
+	}
 	for _, v := range vs {
 		t.Logf("%s: %s", v.name, v.spec.QEMU)
 		t.Log(stageTable(v.runs))
