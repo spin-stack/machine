@@ -71,6 +71,8 @@ type spinMachine struct {
 	Extensions []struct{ Serial, Path string }
 
 	plan string
+	// dir is where it was made, its sealed extensions mounted there until the experiment ends.
+	dir string
 	// tpm is the TPM spin's runner enrolled for the machine, which each boot is given a copy of.
 	tpm string
 	// flags are spin-machine boot's for Spec (spinBoot), without what each boot gives its own.
@@ -99,15 +101,26 @@ esac
 // run as the caller), spin's supervisor extension with spinSupervisor in place of its binary, and
 // the machine by spin's runner, checked against what the lab can boot (spinBoot).
 // mutate-lane: TestEveryProbeMeasuresATree
-func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, log io.Writer) (*spinMachine, error) {
+func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, log io.Writer) (_ *spinMachine, err error) {
 	t0 := time.Now()
-	// A run before this one left its machine here, its extension read-only.
+	// A run before this one left its machine here, its extensions read-only and maybe still on
+	// their filesystem.
+	unmountSealed(dir)
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, fmt.Errorf("clearing %s: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("making %s: %w", dir, err)
 	}
+	sealed, err := mountSealed(t, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			unmountSealed(dir)
+		}
+	}()
 	keys := "spin-lab-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	// The control plane's signer runs the gen scripts with a PATH of its own: the release's tools,
 	// then the host's /usr/sbin and /usr/bin, where a spin host's image keeps what they run. Two of
@@ -139,8 +152,11 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if err != nil {
 		return nil, err
 	}
-	shirudo := filepath.Join(dir, "shirudo.qcow2")
-	if err := sealExtension(shirudo); err != nil {
+	if supervisor, err = sealExtension(supervisor, sealed); err != nil {
+		return nil, err
+	}
+	shirudo, err := sealExtension(filepath.Join(dir, "shirudo.qcow2"), sealed)
+	if err != nil {
 		return nil, err
 	}
 	plan := filepath.Join(dir, "plan.json")
@@ -157,7 +173,7 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if err != nil {
 		return nil, err
 	}
-	sm.plan = plan
+	sm.plan, sm.dir = plan, dir
 	if sm.flags, err = spinBoot(t, sm, o); err != nil {
 		return nil, fmt.Errorf("spin %s's machine: %w", spin.Version, err)
 	}
@@ -230,21 +246,79 @@ func standInSupervisor(t *Tree, spin *Spin, dir string) (string, error) {
 	if err := run(t.QEMUImg(), "convert", "-f", "raw", "-O", "qcow2", raw, ext); err != nil {
 		return "", err
 	}
-	return ext, sealExtension(ext)
+	return ext, os.Chmod(ext, 0o444)
 }
 
-// sealExtension makes the extension file at path what a host hands spin's runner: read-only, which
-// `runner lab machine` requires of an extension, and measured by fs-verity, the digest `runner lab
-// handoff` claims the launch with (spin-stack/spin#3484). The scratch's filesystem must support
-// fs-verity, as a spin host's does.
-func sealExtension(path string) error {
-	if err := os.Chmod(path, 0o444); err != nil {
-		return fmt.Errorf("making the extension %s read-only: %w", path, err)
+// sealedSize is the filesystem the sealed extensions are on: the supervisor's and shirudo's, tens
+// of MiB each, in a sparse file.
+const sealedSize = 1 << 30
+
+// mountSealed mounts at dir/sealed a filesystem that measures by fs-verity, owned by the caller,
+// for the extensions spin's runner is handed (sealExtension): an ext4 in dir/sealed.img made with
+// the tree's mkfs.ext4. A bench host's scratch has no fs-verity (lab.yml 50189641138), and a spin
+// host's does.
+func mountSealed(t *Tree, dir string) (string, error) {
+	img, mnt := filepath.Join(dir, "sealed.img"), filepath.Join(dir, "sealed")
+	f, err := os.Create(img)
+	if err != nil {
+		return "", err
 	}
-	if err := enableVerity(path); err != nil {
-		return fmt.Errorf("measuring the extension %s by fs-verity, which spin's handoff claims it by: %w", path, err)
+	err = errors.Join(f.Truncate(sealedSize), f.Close(), os.Mkdir(mnt, 0o755))
+	if err != nil {
+		return "", fmt.Errorf("making the sealed extensions' filesystem: %w", err)
 	}
-	return nil
+	if err := run(filepath.Join(t.Dir, "bin", "mkfs.ext4"), "-q", "-O", "verity",
+		"-E", "root_owner="+strconv.Itoa(os.Getuid())+":"+strconv.Itoa(os.Getgid()), img); err != nil {
+		return "", err
+	}
+	if err := run("sudo", "mount", "-o", "loop", img, mnt); err != nil {
+		return "", err
+	}
+	return mnt, nil
+}
+
+// unmountSealed unmounts dir's sealed extensions' filesystem, if dir has one; umount says nothing
+// of one that is not mounted.
+func unmountSealed(dir string) {
+	mnt := filepath.Join(dir, "sealed")
+	if _, err := os.Stat(mnt); err != nil {
+		return
+	}
+	_ = run("sudo", "umount", "-q", mnt) // a filesystem left mounted is only space, freed with the host
+}
+
+// sealExtension moves the extension file at path into sealed and makes it what a host hands spin's
+// runner: read-only, which `runner lab machine` requires of an extension, and measured by fs-verity,
+// the digest `runner lab handoff` claims the launch with (spin-stack/spin#3484). It returns where
+// the extension is now.
+func sealExtension(path, sealed string) (string, error) {
+	to := filepath.Join(sealed, filepath.Base(path))
+	if err := errors.Join(copyFile(path, to), os.Remove(path)); err != nil {
+		return "", fmt.Errorf("sealing the extension %s: %w", path, err)
+	}
+	// fs-verity is turned on by one who may write the file, so before it is made read-only.
+	if err := enableVerity(to); err != nil {
+		return "", fmt.Errorf("measuring the extension %s by fs-verity, which spin's handoff claims it by: %w", to, err)
+	}
+	if err := os.Chmod(to, 0o444); err != nil {
+		return "", fmt.Errorf("making the extension %s read-only: %w", to, err)
+	}
+	return to, nil
+}
+
+// copyFile copies the file at from to a new file at to.
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
 }
 
 // enableVerity turns fs-verity on for the file at path, SHA-256 over 4 KiB blocks as `fsverity
