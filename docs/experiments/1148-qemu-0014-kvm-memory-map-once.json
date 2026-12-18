@@ -1,0 +1,21 @@
+{
+  "decision": "carried",
+  "order": 592,
+  "change": "QEMU 0014: KVM's memory slot updates queue from board init until the machine is built and reset, then go to KVM at once, a range added and removed in between never reaching it: 16 slots created back to back and none removed, where a start made 24 updates, 8 undone, each a wait on the VM's SRCU (#1148)",
+  "where": "qemu/patches",
+  "result": "qemu_start −3.3 [−3.9, −1.0], p50 28.9 to 25.6 (ledger, lab 50263273046, 20 a side); the first login −7.1 [−11.5, −1.4], p50 744 to 737 (lab 50263277869, 40 a side); restored evicted within noise, cached −3.7 [−4.8, −1.7] (lab 50264277198, 20 a side). QOM changes that skip initializing every class (start −2.7 ms on a laptop) added −0.4 to qemu_start on the bench, not resolved, and were not carried",
+  "evidence": "measured, 40 a side",
+  "source": "labs 50263273046, 50263277869, 50264277198, 50264281918, 50264285599; parts 50259679205, 50260203339",
+  "issues": [
+    1148
+  ],
+  "runs": [
+    50259679205,
+    50260203339,
+    50263273046,
+    50263277869,
+    50264277198,
+    50264281918,
+    50264285599
+  ]
+}
