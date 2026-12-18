@@ -48,7 +48,8 @@ and apt refuses to install it.
 
 **What `build.sh` asserts on the finished filesystem.** It reads the ext4 it made with `debugfs`
 and fails the build when any of these is untrue: the size, no reserved blocks, a clean 64 MiB
-journal, no `orphan_file`, every inode table zeroed; `/sbin/init`, a shell, docker, Task, bwrap,
+journal, no `orphan_file`, every inode table zeroed; `/sbin/init`, PID 1's first program and its
+list, a shell, docker, Task, bwrap,
 socat, rg, hwclock present; the identity files absent and `/etc/machine-id` empty; udev not
 masked; `tmp.mount` and `systemd-tmpfiles-setup.service` not masked; each mask shadows a file the
 image has; logind wanted by `multi-user.target` and not masked; root lingers and spin does not;
@@ -335,7 +336,8 @@ perfectly valid empty ext4, and the failure would be a VM that boots and finds n
   zeroed inode tables) are read back, because an e2fsprogs bump that ignored one would build a
   filesystem that boots, only slower. The zeroed groups are counted against the header's group
   count, so output dumpe2fs did not print fails rather than passes.
-- **`/sbin/init`, `/bin/sh` and the tools.** `/sbin/init` is what the image is; `/bin/sh` is what
+- **`/sbin/init`, `/bin/sh` and the tools.** `/sbin/init` is what the image is: PID 1's first
+  program, which execs systemd ("PID 1's first program"), and its list of files; `/bin/sh` is what
   `spin-machine boot --init /bin/sh` runs. `hwclock` comes from `util-linux-extra` (Ubuntu split it
   from util-linux, and `hwclock` as a package name fails with `E: Unable to locate package` after the
   whole install); it is asked of the image because the package that provides it has moved once.
@@ -596,6 +598,7 @@ and `basic.target`; each of these drop-ins keeps `Conflicts=shutdown.target` and
 | `sshd-vsock.socket.d/10-lane.conf`, `sshd@.service.d/10-lane.conf` | reordered | The image's own vsock login, `login=lane` in the probes. spin's path does not use it. | lane | Nothing. |
 | `ssh.service.d/20-no-config-test.conf` | removed | Ubuntu's ssh.service runs `sshd -t` before it starts. The check stays on reload. | measured: −3.2 [−7.2, −0.8], 60 a side (lab 44977044826) | A broken `sshd_config` fails at start rather than in a pre-check; the error is sshd's own. |
 | `default.target` → `spin-machine-login.target`, `spin-machine-boot-rest.service` | reordered, deferred | The boot's default target holds only what the first login needs. `multi-user.target`, and with it `sysinit.target`, `basic.target`, udev, tmpfiles, sysctl, the sockets, the timers and the getty, starts once those units are up. See "The first login's target". | measured on v20261123.02, 40 a side: first login −21.5 [−26.4, −15.5] (lab 45098372930); restored +1.1 [−6.0, +5.2] evicted, +2.2 [−10.6, +12.9] cached (lab 45098372897) | Deferred: everything outside the target runs right after its units are up, not before them. A device udev prepares, `/run/utmp`, sysctls, docker's socket and the serial getty come tens of ms later (console prompt +15.5). |
+| `/usr/libexec/spin-machine-init` as `/sbin/init`, `/usr/lib/spin-machine/boot-reads` | added | PID 1 runs a 9 KiB program before systemd that asks for the first login's ~290 files at once and execs systemd. The boot read them one 4 KiB page at a time, and the one vCPU sat idle for each. See "PID 1's first program". | measured on v20261218.01, spin's login: first login −28.5 [−35.2, −21.0], p50 730 → 702, 30 a side (lab 50234307001); QEMU's RSS in noise | Nothing. A file the list names that a workspace changed is read ahead as it is; one it deleted is skipped. `/sbin/init` is `systemd-sysv`'s link, so reinstalling that (held) package boots systemd directly, as before, without the reads ahead. |
 
 ## Login
 
@@ -998,6 +1001,47 @@ that each of the five units checked its condition and skipped.
   over, and ostreedev/ostree#1631 removes the stamp from each new deployment; on rpm-ostree the
   units do not run because `/usr`'s mtime does not move (RHBZ 2230187). This image is never
   upgraded in place by an image tool, and its stamps equal `/usr`'s mtime rather than exceed it.
+
+### PID 1's first program
+
+**Why.** From systemd's exec to the first login's end the one vCPU had ~25 ms idle, and ~21.5 of
+them with a disk read in flight (lab 50232356318, 5 boots, block and filemap tracepoints). The
+reads were small and serial: ~300 single 4 KiB reads at ~70 µs each on the bench's nested
+virtio-blk, unit files, configuration, the small libraries and the ext4 metadata that finds them,
+each read when systemd, logind, sshd or root's manager first opened the file. 4 KiB reads in flight
+alone held 13.3 ms of the idle, metadata 5.7 (lab 50232668607). No unit waits on another here: the
+login waited on the disk, one page at a time (spin-stack/machine#1188, whose premise, that logind
+was late, the ledger did not bear out: logind was ready before sshd's auth ended in 20 boots of 20;
+the PAM session waits for root's manager).
+
+**What it does.** `/sbin/init` is `/usr/libexec/spin-machine-init`, a static program with no C
+library (`image/init/spin-machine-init.c`), so that it reads nothing but itself. It forks; the child,
+at nice 19, opens each file `/usr/lib/spin-machine/boot-reads` names and asks for it with
+`posix_fadvise(POSIX_FADV_WILLNEED)`, which queues the whole file's reads and returns, then exits.
+The parent execs `/usr/lib/systemd/systemd` as PID 1, with the kernel's arguments and environment.
+The reads are then in flight together, and systemd and the login find the pages in the cache. The
+idle from systemd's exec to the login's end fell from 22.2 to 4.0 ms (lab 50233830179).
+
+**The list.** The files the boot read from systemd's exec to the first login's end, in the order it
+first touched them, from three boots' filemap tracepoints on the lab's ledger (lab 50232668607,
+branch `lab/1188-logind`), the lab's own files taken out. A versioned library is named by its
+SONAME link and systemd's private libraries and depmod's files by a glob, so a package bump does not
+stale them. `mkosi.postinst.chroot` expands the globs and fails the build if a line names nothing
+the image has. A file the boot reads that the list lacks is read as before; a file it names that
+the boot no longer reads costs a read in the background.
+
+**Measured** on the bench, spin's shape and login, v20261218.01, against the release with the same
+lab edits, ssh-first: first login −28.5 [−35.2, −21.0], 30 a side (lab 50234307001); sshd accepting
+−21.0 [−27.5, −15.6], the console prompt −31.0, the second login +0.3 (noise), QEMU's RSS −6.0
+[−9.5, +9.6] (noise). An arm that also read ahead the inode tables and directory blocks the boot
+read (`/dev/vda` ranges) gained ~6 ms more (−33.1 [−41.5, −25.6], 40 a side, lab 50233833379) for
++6 MiB of RSS, and its ranges are the filesystem's layout, which each build changes: left out.
+Without nice 19 the child ran first and systemd's exec came ~6 ms later; with it the first login
+moved the same (−35.0 [−40.7, −27.0] against −34.0, lab 50234307001), so nice 19 stays for the
+exec's sake. A restore does not run it: PID 1 is already running.
+
+**Bootchart.** The lab's `--edit bootchart` gives the sampler `Init=` the program `/sbin/init`
+was, so a chart of the plain machine still runs it.
 
 ### The pressure sender
 

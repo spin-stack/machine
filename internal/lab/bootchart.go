@@ -46,14 +46,16 @@ ControlGroup=yes
 
 // bootchartEdit is systemd-bootchart, spin-stack/systemd-bootchart's static amd64 binary of the
 // release this checkout's versions.yaml pins, in the overlay as PID 1: /sbin/init is pointed at it,
-// and it forks its sampler and execs systemd, so the tree boots with its own command line and no
-// init= of its own. The binary is downloaded into the tree at dir and kept only when it is the
-// pin, which the edit checks again as it installs it. The release's own workflow checked those
-// bytes before it published them: the configuration at /etc/systemd/bootchart.conf,
-// /usr/lib/systemd/systemd as the init it execs, and --control-group, which bootchartConf uses.
+// and it forks its sampler and execs, through bootchart.conf's Init=, what /sbin/init was: systemd,
+// or the image's spin-machine-init, which execs systemd (docs/image.md, "PID 1's first program").
+// So the tree boots with its own command line and no init= of its own. The binary is downloaded
+// into the tree at dir and kept only when it is the pin, which the edit checks again as it installs
+// it. The release's own workflow checked those bytes before it published them: the configuration
+// at /etc/systemd/bootchart.conf, /usr/lib/systemd/systemd as the init it execs unless Init= names
+// another, and --control-group, which bootchartConf uses.
 //
 // That is the plain machine. On the shirudo machine the sampler is the initrd's /init instead
-// (chartInitrd), and the root's /sbin/init stays systemd. Pointed at the sampler, it would start a
+// (chartInitrd), and the root's /sbin/init stays the image's. Pointed at the sampler, it would start a
 // second one, run by spin's handoff or by the initrd's systemd, which execs an init that is not
 // systemd in place of handing its state to the root's. shirudo.service is the unit
 // shirudo.Work.Install enables, which no root but the shirudo machine's has.
@@ -81,8 +83,15 @@ func bootchartEdit(checkout, dir string) (Edit, error) {
 		Files: map[string]string{"/etc/systemd/bootchart.conf": bootchartConf},
 		Setup: `echo "` + e.Pin + `  ` + bin + `" | sha256sum -c --quiet
 install -m 0755 ` + bin + ` "$MNT/usr/lib/systemd/systemd-bootchart"
-test "$(basename "$(readlink "$MNT/usr/sbin/init")")" = systemd || { echo "the overlay's /sbin/init is not systemd, so a chart of it would not be of this machine" >&2; exit 1; }
-test -e "$MNT/etc/systemd/system/shirudo.service" || ln -sfn /usr/lib/systemd/systemd-bootchart "$MNT/usr/sbin/init"
+case "$(readlink "$MNT/usr/sbin/init")" in
+../lib/systemd/systemd) init=/usr/lib/systemd/systemd ;;
+../libexec/spin-machine-init) init=/usr/libexec/spin-machine-init ;;
+*) echo "the overlay's /sbin/init is not systemd or spin-machine-init, so a chart of it would not be of this machine" >&2; exit 1 ;;
+esac
+test -e "$MNT/etc/systemd/system/shirudo.service" || {
+	echo "Init=$init" >>"$MNT/etc/systemd/bootchart.conf"
+	ln -sfn /usr/lib/systemd/systemd-bootchart "$MNT/usr/sbin/init"
+}
 `,
 	}, nil
 }

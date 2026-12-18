@@ -1,0 +1,14 @@
+{
+  "decision": "carried",
+  "order": 590,
+  "change": "PID 1's first program, `/usr/libexec/spin-machine-init`, forks a child at nice 19 that asks for the first login's ~290 files with `posix_fadvise(WILLNEED)` and execs systemd, so the boot's serial 4 KiB reads are in flight together (#1188)",
+  "where": "image/init, image/mkosi.postinst.chroot",
+  "result": "first login −28.5 [−35.2, −21.0], p50 730 → 702 against v20261218.01; sshd accepting −21.0 [−27.5, −15.6]; QEMU's RSS in noise; with the boot's ext4 metadata ranges as well −33.1 [−41.5, −25.6] (40 a side, lab 50233833379), left out",
+  "evidence": "measured, 30 a side",
+  "source": "labs 50234307001, 50233833379, 50233830179",
+  "runs": [
+    50234307001,
+    50233833379,
+    50233830179
+  ]
+}
