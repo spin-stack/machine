@@ -39,24 +39,24 @@ Assisted-by: Claude:claude-opus-5-5
  1 file changed, 132 insertions(+), 132 deletions(-)
 
 diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
-index 18e47ca43..a9ebe9eda 100644
+index 82d1b68e2..445f1e891 100644
 --- a/kernel/trace/ftrace.c
 +++ b/kernel/trace/ftrace.c
-@@ -1791,11 +1791,109 @@ static bool skip_record(struct dyn_ftrace *rec)
+@@ -1791,11 +1791,111 @@ static bool skip_record(struct dyn_ftrace *rec)
  		!(rec->flags & FTRACE_FL_ENABLED);
  }
  
 +/*
-+ * Account @ops on @rec. Returns -1 if the accounting broke, otherwise
-+ * whether the call site of @rec has to change.
++ * Account @ops on @rec, and set *@update if the call site of @rec has
++ * to change. Returns -EINVAL if the accounting broke.
 + */
 +static int ftrace_rec_account(struct ftrace_ops *ops, struct dyn_ftrace *rec,
-+			      bool inc)
++			      bool inc, bool *update)
 +{
 +	if (inc) {
 +		rec->flags++;
 +		if (FTRACE_WARN_ON(ftrace_rec_count(rec) == FTRACE_REF_MAX))
-+			return -1;
++			return -EINVAL;
 +
 +		if (ops->flags & FTRACE_OPS_FL_DIRECT)
 +			rec->flags |= FTRACE_FL_DIRECT;
@@ -85,7 +85,7 @@ index 18e47ca43..a9ebe9eda 100644
 +			rec->flags |= FTRACE_FL_REGS;
 +	} else {
 +		if (FTRACE_WARN_ON(ftrace_rec_count(rec) == 0))
-+			return -1;
++			return -EINVAL;
 +		rec->flags--;
 +
 +		/*
@@ -141,7 +141,9 @@ index 18e47ca43..a9ebe9eda 100644
 +		rec->flags &= ~FTRACE_FL_CALL_OPS;
 +
 +	/* Must match FTRACE_UPDATE_CALLS in ftrace_modify_all_code() */
-+	return ftrace_test_record(rec, true) != FTRACE_UPDATE_IGNORE;
++	if (ftrace_test_record(rec, true) != FTRACE_UPDATE_IGNORE)
++		*update = true;
++	return 0;
 +}
 +
  /*
@@ -154,7 +156,7 @@ index 18e47ca43..a9ebe9eda 100644
   * in the associated dyn_ftrace records.
   *
   * @inc: If true, the functions associated to @ops are added to
-@@ -1804,153 +1902,55 @@ static bool skip_record(struct dyn_ftrace *rec)
+@@ -1804,153 +1904,53 @@ static bool skip_record(struct dyn_ftrace *rec)
  static bool __ftrace_hash_rec_update(struct ftrace_ops *ops,
  				     bool inc)
  {
@@ -166,7 +168,7 @@ index 18e47ca43..a9ebe9eda 100644
  	bool update = false;
 -	int count = 0;
 -	int all = false;
-+	int size, i, ret;
++	int size, i;
  
  	/* Only update if the ops has been registered */
  	if (!(ops->flags & FTRACE_OPS_FL_ENABLED))
@@ -222,10 +224,8 @@ index 18e47ca43..a9ebe9eda 100644
 +			if (skip_record(rec) ||
 +			    ftrace_lookup_ip(notrace_hash, rec->ip))
 +				continue;
-+			ret = ftrace_rec_account(ops, rec, inc);
-+			if (ret < 0)
++			if (ftrace_rec_account(ops, rec, inc, &update))
  				return false;
-+			update |= ret;
 +		} while_for_each_ftrace_rec();
 +		return update;
 +	}
@@ -259,7 +259,9 @@ index 18e47ca43..a9ebe9eda 100644
 -			if (FTRACE_WARN_ON(ftrace_rec_count(rec) == 0))
 +	/*
 +	 * Otherwise only the records in the filter_hash and not in the
-+	 * notrace_hash, looked up by the entries of the filter_hash.
++	 * notrace_hash, looked up by the entries of the filter_hash. Each
++	 * record is accounted once because a hash holds an ip at most once:
++	 * every path that adds an entry looks the ip up first.
 +	 */
 +	size = 1 << hash->size_bits;
 +	for (i = 0; i < size; i++) {
@@ -268,8 +270,7 @@ index 18e47ca43..a9ebe9eda 100644
 +			if (!rec || rec->ip != entry->ip || skip_record(rec) ||
 +			    ftrace_lookup_ip(notrace_hash, rec->ip))
 +				continue;
-+			ret = ftrace_rec_account(ops, rec, inc);
-+			if (ret < 0)
++			if (ftrace_rec_account(ops, rec, inc, &update))
  				return false;
 -			rec->flags--;
 -
@@ -312,7 +313,6 @@ index 18e47ca43..a9ebe9eda 100644
 -			 * flags will be cleared in ftrace_check_record()
 -			 * if rec count is zero.
 -			 */
-+			update |= ret;
  		}
 -
 -		/*
