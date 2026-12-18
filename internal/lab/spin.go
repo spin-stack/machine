@@ -33,7 +33,8 @@ import (
 // installation's control plane makes (`controlplane lab-shirudo`); the supervisor's extension is
 // spin's own. The lab boots spin's Spec as it is, in one launch as a start's (Measurement.Boot), and gives
 // only what is each launch's own. It stands in for what needs spin's host or control plane
-// (spinSupervisor), and the machine has no NIC, where spin's has a TAP (#1150).
+// (spinSupervisor). With nic=true the machine has a workspace's NIC, on a TAP in a namespace of the
+// lab's (spinNet, #1150); without it, none.
 const machineSpin = "spin"
 
 // Spin is a released spin, unpacked: what makes machineSpin.
@@ -76,6 +77,10 @@ type spinMachine struct {
 	spec string
 	// tpm is the TPM spin's runner enrolled for the machine, which each boot is given a copy of.
 	tpm string
+	// net is the namespace a machine with a NIC is made and booted in, and tap the TAP in it
+	// spin's runner read the NIC from; with no NIC, nil and none.
+	net *spinNet
+	tap string
 }
 
 // spinSupervisor stands for spin's supervisor's binary in its own extension, every unit of which
@@ -159,9 +164,23 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 		return nil, err
 	}
 	plan := filepath.Join(dir, "plan.json")
-	out, err := exec.CommandContext(ctx, spin.Runner(), "lab", "machine", "--machine", t.Dir, "--state", filepath.Join(dir, "state"),
+	runner := []string{spin.Runner(), "lab", "machine", "--machine", t.Dir, "--state", filepath.Join(dir, "state"),
 		"--guest", machineShirudo, "--root", t.Rootfs(), "--supervisor", supervisor,
-		"--shirudo-bootstrap", filepath.Join(dir, "bootstrap.pb"), "--shirudo-extension", shirudo).Output()
+		"--shirudo-bootstrap", filepath.Join(dir, "bootstrap.pb"), "--shirudo-extension", shirudo}
+	var net *spinNet
+	var tap string
+	if o.Bool("nic") {
+		if net, tap, err = spinNIC(); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				net.close()
+			}
+		}()
+		runner = net.in(append(runner, "--tap", tap)...)
+	}
+	out, err := exec.CommandContext(ctx, runner[0], runner[1:]...).Output() //nolint:gosec // spin's runner, as the lab runs it
 	if err != nil {
 		return nil, fmt.Errorf("spin's runner making the machine: %w: %s", err, stderrOf(err))
 	}
@@ -172,7 +191,7 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if err != nil {
 		return nil, err
 	}
-	sm.plan, sm.dir, sm.spec = plan, dir, filepath.Join(dir, "spec.json")
+	sm.plan, sm.dir, sm.spec, sm.net, sm.tap = plan, dir, filepath.Join(dir, "spec.json"), net, tap
 	if err := writeJSON(sm.spec, sm.Spec); err != nil {
 		return nil, err
 	}
@@ -202,6 +221,26 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	t.Manifest.Spin = &Part{Source: "made by spin " + spin.Version, SHA256: sum}
 	_, _ = fmt.Fprintf(log, "%s: its spin machine made by spin %s in %v\n", t.Name(), spin.Version, time.Since(t0).Round(time.Second))
 	return sm, nil
+}
+
+// spinNIC is the namespace a spin machine with a NIC is made and booted in, and the TAP in it
+// spin's runner reads the NIC from.
+// mutate-lane: TestSpinsMachineHasANICInANamespaceOfTheLabs, which makes a namespace
+func spinNIC() (*spinNet, string, error) {
+	mtu, err := uplinkMTU("/")
+	if err != nil {
+		return nil, "", err
+	}
+	net, err := newSpinNet(mtu)
+	if err != nil {
+		return nil, "", err
+	}
+	tap, err := net.tap()
+	if err != nil {
+		net.close()
+		return nil, "", err
+	}
+	return net, tap, nil
 }
 
 // readSpinMachine is the machine spin's runner wrote, refused when it says anything the lab's
@@ -386,13 +425,20 @@ func (sm *spinMachine) bootArgs(t *Tree, o Options, overlay, tpm, qmp string, ci
 // checkArgs are spin-machine args's arguments for the command line a boot of sm on tree t with
 // options o would run, which boots nothing: what makeSpin asks before anything is measured.
 func (sm *spinMachine) checkArgs(t *Tree, o Options, dir string) []string {
-	return append([]string{"args"}, sm.bootArgs(t, o, t.Rootfs(), "-", filepath.Join(dir, "check.qmp"), 3)[1:]...)
+	var tap []string
+	if sm.tap != "" {
+		tap = []string{"--tap", sm.tap}
+	}
+	return append([]string{"args"}, sm.bootArgs(t, o, t.Rootfs(), "-", filepath.Join(dir, "check.qmp"), 3, tap...)[1:]...)
 }
 
 // spinNeeds are the commands and flags a boot of machineSpin runs.
 var spinNeeds = []Need{{"boot", "spec"}, {"boot", "extension"}, {"boot", "release"}, {"boot", "disk"},
 	{"boot", "disk-serial"}, {"boot", "tpm"}, {"boot", "qmp"}, {"boot", "vsock-cid"}, {"boot", "console"},
 	{"boot", "append"}, {"args", "spec"}}
+
+// spinNICNeeds are what a boot of machineSpin with a NIC runs besides.
+var spinNICNeeds = []Need{{"boot", "tap"}, {"args", "tap"}}
 
 // spinTPM is the TPM spin's runner enrolled for tree t's machine under state, as a start enrolls
 // a workspace's before its launch. A runner from before spin-stack/spin#3484 enrolls it when asked

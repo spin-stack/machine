@@ -65,6 +65,9 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		for _, sm := range spins {
 			if sm != nil {
 				unmountSealed(sm.dir)
+				if sm.net != nil {
+					sm.net.close()
+				}
 			}
 		}
 	}()

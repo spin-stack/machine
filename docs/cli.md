@@ -350,6 +350,12 @@ table and record says the shape it measured. A record that names none booted tha
 (`--opt machine=shirudo` or `--opt machine=plain`): the one spin's runner makes, booted with
 `spin-machine boot --spec`, which a tree's spin-machine needs (`--spin-machine here` until a
 release has it). Every other probe's About says why it does not (docs/measuring.md, rule 2).
+`--opt nic=true` gives spin's machine the NIC a workspace has (#1150): the lab makes a user and
+network namespace of its own with `unshare`, makes a TAP of its user in it at the MTU of the host's
+uplink, asks spin's runner for the machine with `runner lab machine --tap`, and boots each
+measurement there with `spin-machine boot --spec --tap` on a TAP of its own. It needs a spin whose
+runner takes `--tap` (spin-stack/spin#3498), a host that lets its user make a user namespace, and
+sudo, which makes each TAP.
 
 The machine is otherwise shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
 on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lockdown, and a root
