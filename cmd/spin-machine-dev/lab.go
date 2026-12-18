@@ -128,7 +128,7 @@ func splitWords(s string) ([]string, error) {
 func splitList(values []string) []string {
 	var out []string
 	for _, v := range values {
-		for part := range strings.SplitSeq(v, ";") {
+		for part := range strings.SplitSeq(v, "; ") {
 			if p := strings.TrimSpace(part); p != "" {
 				out = append(out, p)
 			}
