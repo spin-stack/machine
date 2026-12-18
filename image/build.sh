@@ -87,6 +87,34 @@ for d in etc var; do
     touch -r "$tree/usr" "$tree/$d/.updated"
 done
 
+# docs/image.md, "What build.sh checks, and why". Before the inventory, which fails a drop-in left behind.
+owner=etc/ssh/sshd_config.d/00-spin-owner.conf
+test ! -e "$tree/$owner" || { echo "ERROR: the image has /$owner, which spin's handoff writes at every launch" >&2; exit 1; }
+install -m 0644 /usr/local/share/spin-image/spin-owner.conf "$tree/$owner"
+for user in root spin; do
+    unshare --mount -- sh -euc '
+        mount --bind /dev "$1/dev"
+        mount -t tmpfs tmpfs "$1/run"
+        mkdir "$1/run/sshd"
+        chroot "$1" ssh-keygen -q -t mldsa44-ed25519 -N "" -f /run/host_key
+        chroot "$1" /usr/sbin/sshd -T -h /run/host_key -C "user=$2,host=localhost,addr=127.0.0.1"
+    ' sh "$tree" "$user" > /work/sshd-T
+    for want in 'AuthorizedKeysFile none' 'AuthorizedKeysCommand none' 'AuthenticationMethods publickey' \
+                'PasswordAuthentication no'; do
+        said=$(grep -i "^${want%% *} " /work/sshd-T || true)
+        [ -n "$said" ] || [ "$want" != 'AuthorizedKeysFile none' ] || said=$want
+        [ "${said,,}" = "${want,,}" ] || {
+            echo "ERROR: with spin's drop-in, sshd -T for $user from the forwarder says '$said', not '$want'" >&2
+            exit 1; }
+    done
+done
+awk 'tolower($0) ~ /^[ \t]*match([ \t=]|$)/ { m = 1 }
+     m && tolower($0) ~ /^[ \t]*authorizedkeys(file|command)([ \t=]|$)/ { print FILENAME ":" FNR ": " $0; bad = 1 }
+     END { exit bad }' "$tree/etc/ssh/sshd_config" "$tree"/etc/ssh/sshd_config.d/*.conf >&2 || {
+    echo "ERROR: a Match block sets a key source (above); a key could log in without spin's CA" >&2
+    exit 1; }
+rm "$tree/$owner" /work/sshd-T
+
 # docs/image.md, "The inventory".
 python3 -I /usr/local/share/spin-image/deviations.py "$tree" > /work/deviations.txt
 diff -u /usr/local/share/spin-image/deviations.txt /work/deviations.txt || {

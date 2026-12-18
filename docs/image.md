@@ -369,6 +369,20 @@ perfectly valid empty ext4, and the failure would be a VM that boots and finds n
   classical exchanges, still logs in. The keygen unit needs both its link and
   `DefaultDependencies=no`, or it waits for the `sysinit.target` that wants it, and its condition on
   spin's key, or spin's path pays for a key nothing loads.
+- **Only spin's certificates log in** (#1190, spin-stack/spin#3507). With the CA file withdrawn, a
+  session past the forwarder's hold must reach an sshd that refuses it, so no key may get in another
+  way. sshd keeps the first value it reads, and spin's `00-spin-owner.conf` comes first, but a
+  `Match` block applies after it. The check installs spin's drop-in in the tree for a moment
+  (`image/spin-owner.conf`, a copy of what `sshauth.SSHDPolicy` writes at spin's
+  `internal/sshauth/sshd.go`, 2026-12-18; spin's handoff names it, not the image, so the image may
+  not carry one) and runs the image's own `sshd -T` in a chroot for root and for spin, each from
+  the forwarder (`addr=127.0.0.1`): `authorizedkeysfile none`, `authorizedkeyscommand none`,
+  `authenticationmethods publickey`, `passwordauthentication no`. OpenSSH 10.6 prints keywords
+  in their own case and leaves `AuthorizedKeysFile` out when it is `none` (it clears the list), so
+  the keyword is matched in any case and a missing `AuthorizedKeysFile` line reads as none. `-C` evaluates only the `Match`
+  blocks that apply to those two, so no line after a `Match` in `sshd_config` or a drop-in may set
+  `AuthorizedKeysFile` or `AuthorizedKeysCommand` either. It runs on the tree, not the filesystem,
+  because it executes sshd, and before the inventory, which fails the drop-in if it is left behind.
 - **The timers** are asserted separately from the unit masks, because a package upgrade re-running
   a unit's `[Install]` brings them back, and what they cost is an apt lock under a workload's own
   install. fstrim must be enabled and hourly.
