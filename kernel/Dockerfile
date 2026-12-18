@@ -767,12 +767,12 @@ RUN <<EOT
 
     # 0037: an update after an ops with a filter hash of its own changed visits only the records
     # of that hash. Static, so the source is read.
-    grep -qF 'ftrace_update_recs_collect(ops);' kernel/trace/ftrace.c ||
+    grep -qF 'ftrace_update_recs_collect(ops, old_filter);' kernel/trace/ftrace.c ||
         lost 0037 "ftrace_replace_code visits every record for every BPF trampoline attach"
 
     # 0038: accounting an ops with a filter hash looks its records up by the hash's entries.
     # Static and inlined, so the source is read.
-    grep -qF 'ret = ftrace_rec_account(ops, rec, inc);' kernel/trace/ftrace.c ||
+    grep -qF 'if (ftrace_rec_account(ops, rec, inc, &update))' kernel/trace/ftrace.c ||
         lost 0038 "__ftrace_hash_rec_update walks the records to find a filtered ops' records"
 
     [ "$failed" = 0 ] || exit 1
