@@ -1,0 +1,179 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Fri, 18 Dec 2026 09:00:00 -0300
+Subject: [PATCH] accel/kvm: give KVM the memory map once the machine is built
+
+A q35 with SMM, a TPM CRB and a virtio-mem region updates KVM's memory
+slots 24 times before its guest runs, and 8 of those are undone before
+it does.  The board maps low RAM as one slot, the MCH adds and removes
+the open high SMRAM alias, the SMRAM address space is registered from a
+machine-done notifier with the map as it is then, and the first reset
+sets the PAM registers, which splits low RAM into five slots in both
+address spaces.  Every update waits for a grace period of the VM's SRCU
+in kvm_swap_active_memslots(), and an update made a few milliseconds
+after the one before waited up to 2.8 ms for it.  The same updates
+issued back to back wait about 30 us each.
+
+Queue KVM's slot updates from board init until the machine is complete
+and reset, and apply them then.  A range added and removed again in
+between never reaches KVM, so KVM sees the final map once: 16 slots
+created, none deleted, in one burst.  QEMU's own accesses to guest
+memory before that point (the ROM copies and the kernel load of the
+first reset) go through its flat views, which still update as before.
+No vCPU runs and nothing asks KVM for guest memory until the machine is
+complete, and the slots KVM ends with are the ones it had before.
+
+Measured on nested KVM (Xeon 6975P-C, one vCPU, 2048 MiB, Linux 7.4)
+in a machine of that shape, against the same QEMU without this patch,
+2026-12-18.  QEMU's exec to KVM_SET_CLOCK came 3.3 ms sooner at the
+median of 20 starts each, 95% interval [1.0, 3.9], and the first SSH
+login 7.1 ms sooner at the median of 40 boots each, [1.4, 11.5].
+
+Local patch for this machine.  Not upstream.
+
+Assisted-by: LLM
+---
+ accel/kvm/kvm-all.c    | 48 ++++++++++++++++++++++++++++++++++++++++--
+ accel/stubs/kvm-stub.c |  4 ++++
+ include/system/kvm.h   | 10 +++++++++
+ system/vl.c            |  2 ++
+ 4 files changed, 62 insertions(+), 2 deletions(-)
+
+diff --git a/accel/kvm/kvm-all.c b/accel/kvm/kvm-all.c
+index 411f28dde..8678782c4 100644
+--- a/accel/kvm/kvm-all.c
++++ b/accel/kvm/kvm-all.c
+@@ -1877,6 +1877,21 @@ static int kvm_dirty_ring_init(KVMState *s)
+     return 0;
+ }
+ 
++/*
++ * While the machine is built, kvm_region_commit leaves KVM's memory slots
++ * alone and the updates queue up; kvm_defer_memslots(false) applies them.
++ */
++static bool kvm_memslots_deferred;
++
++static bool kvm_section_equal(MemoryRegionSection *a, MemoryRegionSection *b)
++{
++    return a->mr == b->mr &&
++           a->offset_within_region == b->offset_within_region &&
++           a->offset_within_address_space == b->offset_within_address_space &&
++           int128_eq(a->size, b->size) && a->readonly == b->readonly &&
++           a->nonvolatile == b->nonvolatile;
++}
++
+ static void kvm_region_add(MemoryListener *listener,
+                            MemoryRegionSection *section)
+ {
+@@ -1895,6 +1910,18 @@ static void kvm_region_del(MemoryListener *listener,
+     KVMMemoryListener *kml = container_of(listener, KVMMemoryListener, listener);
+     KVMMemoryUpdate *update;
+ 
++    /* A range added and removed while deferred never reaches KVM. */
++    if (kvm_memslots_deferred) {
++        QSIMPLEQ_FOREACH(update, &kml->transaction_add, next) {
++            if (kvm_section_equal(&update->section, section)) {
++                QSIMPLEQ_REMOVE(&kml->transaction_add, update,
++                                KVMMemoryUpdate, next);
++                g_free(update);
++                return;
++            }
++        }
++    }
++
+     update = g_new0(KVMMemoryUpdate, 1);
+     update->section = *section;
+ 
+@@ -1908,8 +1935,9 @@ static void kvm_region_commit(MemoryListener *listener)
+     KVMMemoryUpdate *u1, *u2;
+     bool need_inhibit = false;
+ 
+-    if (QSIMPLEQ_EMPTY(&kml->transaction_add) &&
+-        QSIMPLEQ_EMPTY(&kml->transaction_del)) {
++    if (kvm_memslots_deferred ||
++        (QSIMPLEQ_EMPTY(&kml->transaction_add) &&
++         QSIMPLEQ_EMPTY(&kml->transaction_del))) {
+         return;
+     }
+ 
+@@ -1972,6 +2000,22 @@ static void kvm_region_commit(MemoryListener *listener)
+     kvm_slots_unlock();
+ }
+ 
++void kvm_defer_memslots(bool defer)
++{
++    KVMState *s = kvm_state;
++    int i;
++
++    kvm_memslots_deferred = defer;
++    if (defer || !s) {
++        return;
++    }
++    for (i = 0; i < s->nr_as; i++) {
++        if (s->as[i].ml) {
++            kvm_region_commit(&s->as[i].ml->listener);
++        }
++    }
++}
++
+ static void kvm_log_sync(MemoryListener *listener,
+                          MemoryRegionSection *section)
+ {
+diff --git a/accel/stubs/kvm-stub.c b/accel/stubs/kvm-stub.c
+index acbd0785e..e9409989b 100644
+--- a/accel/stubs/kvm-stub.c
++++ b/accel/stubs/kvm-stub.c
+@@ -25,6 +25,10 @@ bool kvm_allowed;
+ bool kvm_readonly_mem_allowed;
+ bool kvm_msi_use_devid;
+ 
++void kvm_defer_memslots(bool defer)
++{
++}
++
+ void kvm_flush_coalesced_mmio_buffer(void)
+ {
+ }
+diff --git a/include/system/kvm.h b/include/system/kvm.h
+index 26d55cc69..d4c27bcc5 100644
+--- a/include/system/kvm.h
++++ b/include/system/kvm.h
+@@ -216,6 +216,16 @@ int kvm_vm_ioctl(KVMState *s, unsigned long type, ...);
+ 
+ void kvm_flush_coalesced_mmio_buffer(void);
+ 
++/**
++ * kvm_defer_memslots - hold KVM's memory slot updates while a machine is built
++ * @defer: true to queue them, false to apply what is queued
++ *
++ * A range added and removed again while deferred is never given to KVM, so a
++ * machine built under it reaches KVM as its final map.  Nothing may run a vCPU
++ * or ask KVM for guest memory while deferred.
++ */
++void kvm_defer_memslots(bool defer);
++
+ void kvm_irqchip_add_change_notifier(Notifier *n);
+ void kvm_irqchip_remove_change_notifier(Notifier *n);
+ void kvm_irqchip_change_notify(void);
+diff --git a/system/vl.c b/system/vl.c
+index ea15ecd1e..cbfafc33b 100644
+--- a/system/vl.c
++++ b/system/vl.c
+@@ -2838,6 +2838,7 @@ void qmp_x_exit_preconfig(Error **errp)
+         return;
+     }
+ 
++    kvm_defer_memslots(true);
+     qemu_init_board();
+     /*
+      * Each device added and each machine-done notifier changes the memory
+@@ -2851,6 +2852,7 @@ void qmp_x_exit_preconfig(Error **errp)
+     qemu_create_cli_devices();
+     ok = qemu_machine_creation_done(errp);
+     memory_region_transaction_commit();
++    kvm_defer_memslots(false);
+     if (!ok) {
+         return;
+     }
+-- 
+2.53.0
+
