@@ -129,7 +129,7 @@ func traceOneBoot(t *testing.T, s machine.Spec) (map[string]stage, map[string]fl
 	t.Helper()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "trace")
-	trace := []string{"-msg", "timestamp=on", "-D", log}
+	trace := []string{"-msg", "timestamp=on", "-D", log, "-name", "debug-threads=on"}
 	for _, ev := range []string{
 		"fw_cfg_select", "pci_cfg_read", "pci_cfg_write", "kvm_run_exit",
 		// QEMU's start: what it allocates, creates and maps, then each ROM it copies at reset.
@@ -137,6 +137,7 @@ func traceOneBoot(t *testing.T, s machine.Spec) (map[string]stage, map[string]fl
 		"loader_write_rom", "runstate_set",
 		// The TPM's commands, which qboot measures the boot with (qemu/qboot/0005-tpm.patch).
 		"tpm_crb_mmio_write",
+		"vm_state_notify", "kvm_vcpu_ioctl", "kvm_vm_ioctl", "qemu_system_reset_request", "tpm_emulator_startup_tpm_resume",
 	} {
 		trace = append(trace, "-trace", "enable="+ev)
 	}
@@ -147,6 +148,10 @@ func traceOneBoot(t *testing.T, s machine.Spec) (map[string]stage, map[string]fl
 	s.Console = "stdio"
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	keep := os.Getenv("SPIN_KEEP_TRACE")
+	if keep != "" {
+		_ = exec.Command("sudo", "-n", "sh", "-c", "echo > /sys/kernel/tracing/trace; echo 1 > /sys/kernel/tracing/tracing_on").Run()
+	}
 	// Before Start, which execs QEMU: its start is a row of the table.
 	exec0 := time.Now()
 	p, err := machine.Start(ctx, s, machine.StartOptions{Stdout: w,
@@ -176,9 +181,16 @@ func traceOneBoot(t *testing.T, s machine.Spec) (map[string]stage, map[string]fl
 		}
 	}
 	ready := time.Now()
+	if keep != "" {
+		host, _ := exec.Command("sudo", "-n", "sh", "-c", "echo 0 > /sys/kernel/tracing/tracing_on; cat /sys/kernel/tracing/trace").Output()
+		_ = os.WriteFile(filepath.Join(keep, fmt.Sprintf("host-%s-%d.trace", filepath.Base(filepath.Dir(filepath.Dir(s.QEMU))), exec0.UnixNano())), host, 0o644)
+	}
 	raw, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if keep != "" {
+		_ = os.WriteFile(filepath.Join(keep, fmt.Sprintf("qemu-%s-%d.trace", filepath.Base(filepath.Dir(filepath.Dir(s.QEMU))), exec0.UnixNano())), raw, 0o644)
 	}
 	evs := parseTrace(string(raw))
 	kc, err := readKernelClock(console.String(), evs)
