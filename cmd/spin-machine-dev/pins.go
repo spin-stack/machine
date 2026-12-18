@@ -86,8 +86,8 @@ or dropped, and each upstream patch neither carried nor declined (internal/build
 
 func refreshCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:    "refresh kernel|systemd|openssh|builders",
-		Short:  "Propose what upstream moved as a pull request: the kernel's series, the systemd and openssh sources, the builders",
+		Use:    "refresh kernel|systemd|openssh|shirudo|builders",
+		Short:  "Propose what upstream moved as a pull request: the kernel's series, the systemd and openssh sources, shirudo, the builders",
 		Hidden: true,
 		Long: `Propose, as a pull request, what upstream moved since the pin:
 
@@ -99,6 +99,9 @@ func refreshCmd() *cobra.Command {
   openssh  the openssh source package the archive publishes now; parts.yml's image build on the
            pull request applies every patch in image/openssh to it without fuzz, and fails there
            when one no longer applies
+  shirudo  the commit the fork's spinbox branch is at now, with bump's comparison of the kernel
+           patches. The pull request merges itself once its checks pass, compat's upgrade of a
+           shirudo machine among them; where a patch moved it waits for a person, and this fails
   builders QEMU's and e2fsprogs' builder images (builder/Dockerfile) made again from each apk.list
            on the pinned Alpine, published, and pinned, when a package in them moved; the
            pull request lists the packages that did. Run on a branch other than main, it
@@ -108,8 +111,8 @@ func refreshCmd() *cobra.Command {
 Each branch is named for what it proposes, so a set proposed once is not proposed again, closed or
 not: a person who closed it said no to it; a newer one closes the one it supersedes. Nothing is
 proposed when the pins are current. refresh.yml runs it as the release app: kernel, systemd and
-openssh every day, builders every week.`,
-		ValidArgs: []string{"kernel", "systemd", "openssh", "builders"},
+openssh every day, shirudo every hour, builders every week.`,
+		ValidArgs: []string{"kernel", "systemd", "openssh", "shirudo", "builders"},
 		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		RunE: func(c *cobra.Command, args []string) error {
 			w, err := open()
@@ -123,6 +126,8 @@ openssh every day, builders every week.`,
 				return versionsTool(c.Context(), c, w.root, "refresh", "-propose", "-label", "systemd", "systemd-source")
 			case "openssh":
 				return versionsTool(c.Context(), c, w.root, "refresh", "-propose", "-label", "openssh", "openssh-source")
+			case "shirudo":
+				return proposeShirudo(c.Context(), c, w)
 			}
 			return proposeBuilders(c.Context(), c, w)
 		},
@@ -179,7 +184,6 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 	if err := summary(body); err != nil {
 		return couldNot(err)
 	}
-	run := func(name string, args ...string) error { return command(ctx, c, w.root, name, args...) }
 	title := "builders: QEMU's and e2fsprogs' packages at what Alpine has today"
 	if !onMain {
 		// A branch's own builder - what its apk.list asks for - committed where it was asked.
@@ -187,34 +191,87 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 			{"git", "commit", "-q", "-m", title + "\n\n" + body, "--", versions.File},
 			{"git", "push", "origin", "HEAD:refs/heads/" + branch},
 		} {
-			if err := run(step[0], step[1:]...); err != nil {
+			if err := command(ctx, c, w.root, step[0], step[1:]...); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
+	_, err = propose(ctx, c, w.root, "refresh/builders-", branch, title, body)
+	return err
+}
+
+// proposeShirudo pins shirudo at the commit its branch is at now and proposes it, to merge itself
+// once its checks pass. A kernel patch the comparison names is a person's to carry or decline, so
+// that proposal is left to one, and the error says which.
+func proposeShirudo(ctx context.Context, c *cobra.Command, w workspace) error {
+	was, err := w.pins.Get("shirudo")
+	if err != nil {
+		return couldNot(err)
+	}
+	if err := versionsTool(ctx, c, w.root, "bump", "-by", bumpedBy, "shirudo"); err != nil {
+		return err
+	}
+	if w, err = open(); err != nil {
+		return err
+	}
+	now, err := w.pins.Get("shirudo")
+	if err != nil {
+		return couldNot(err)
+	}
+	if now.Pin == was.Pin {
+		say(c, "shirudo is current (%s)", now.Pin)
+		return nil
+	}
+	const prefix = "refresh/shirudo-"
+	branch := prefix + now.Pin[:12]
+	if proposedAlready(c, w.root, branch) {
+		return command(ctx, c, w.root, "git", "checkout", "-q", "--", versions.File)
+	}
+	patches, moved := build.ShirudoPatches(ctx, w.root, w.pins)
+	body := fmt.Sprintf("What spinbox gained: %s/compare/%s...%s\n\nshirudo's kernel patches against the ones carried here:\n\n```\n%s\n```\n",
+		strings.TrimSuffix(now.Source, ".git"), was.Pin, now.Pin, strings.TrimSpace(patches))
+	if moved != nil {
+		body += "\nThis waits for a person:\n\n```\n" + moved.Error() + "\n```\n"
+	}
+	url, err := propose(ctx, c, w.root, prefix, branch, "versions: shirudo "+now.Pin[:9], body)
+	if err != nil {
+		return err
+	}
+	if moved != nil {
+		return couldNot(moved)
+	}
+	if _, err := gh(ctx, "pr", "merge", url, "--auto", "--rebase"); err != nil {
+		return couldNot(err)
+	}
+	return nil
+}
+
+// propose commits versions.yaml on branch, opens its pull request and closes the open ones of
+// prefix it supersedes. It answers the pull request's URL.
+func propose(ctx context.Context, c *cobra.Command, root, prefix, branch, title, body string) (string, error) {
 	for _, step := range [][]string{
 		{"git", "switch", "-c", branch},
 		{"git", "commit", "-q", "-m", title, "--", versions.File},
 		{"git", "push", "origin", branch},
 	} {
-		if err := run(step[0], step[1:]...); err != nil {
-			return err
+		if err := command(ctx, c, root, step[0], step[1:]...); err != nil {
+			return "", err
 		}
 	}
 	url, err := openPR(c, branch, title, body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	open, err := gh(ctx, "pr", "list", "--state", "open", "--json", "number,headRefName", "--jq",
-		`.[] | select((.headRefName | startswith("refresh/builders-")) and .headRefName != "`+branch+`") | .number`)
+		`.[] | select((.headRefName | startswith("`+prefix+`")) and .headRefName != "`+branch+`") | .number`)
 	if err != nil {
-		return couldNot(err)
+		return "", couldNot(err)
 	}
 	for _, n := range strings.Fields(open) {
 		if _, err := gh(ctx, "pr", "close", n, "--delete-branch", "--comment", "Superseded by "+url+"."); err != nil {
-			return couldNot(err)
+			return "", couldNot(err)
 		}
 	}
-	return nil
+	return url, nil
 }

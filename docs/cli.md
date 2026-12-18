@@ -161,7 +161,7 @@ release.yml  compat.yml ; spin-machine-dev release version ; release ; release n
              report.yml ; pause: spin-machine-dev lab check checkpoint-pause|logind|modules|workspace ;
                     on a failure, spin-machine-dev releases failed TAG ;
              task trace ; task ship-it:wake
-refresh.yml  task git:app ; task dev -- refresh kernel|systemd|openssh ; spin-machine-dev refresh builders
+refresh.yml  task git:app ; task dev -- refresh kernel|systemd|openssh|shirudo ; spin-machine-dev refresh builders
 report.yml   task bin ; task vsock ; spin-machine-dev releases measure TAG... ; then in main's
              checkout: task bin ; spin-machine-dev releases record LADDER_JSON... ;
              spin-machine-dev releases flag LADDER_JSON... ;

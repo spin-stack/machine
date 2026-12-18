@@ -1418,14 +1418,18 @@ func TestAQEMUBumpSaysWhatNewerTypesChange(t *testing.T) {
 	}
 }
 
-// A shirudo bump reads shirudo's patches at the pin it moved to and fails on a carried one whose
-// change upstream does not have.
-func TestAShirudoBumpComparesTheCarriedPatches(t *testing.T) {
-	dir := checkout(t)
-	patch := func(added, note string) string {
-		return "From: A <a@example.com>\nSubject: [PATCH] tpm: a\n\nWhy.\n" + note +
-			"---\ndiff --git a/f.c b/f.c\n--- a/f.c\n+++ b/f.c\n@@ -1,1 +1,2 @@\n c\n+" + added + "\n"
-	}
+// carriedNote is what a kernel patch carried from shirudo says.
+const carriedNote = "[ spin-stack/machine: from shirudo's testing/kernel/patches. ]\n"
+
+func shirudoPatch(added, note string) string {
+	return "From: A <a@example.com>\nSubject: [PATCH] tpm: a\n\nWhy.\n" + note +
+		"---\ndiff --git a/f.c b/f.c\n--- a/f.c\n+++ b/f.c\n@@ -1,1 +1,2 @@\n c\n+" + added + "\n"
+}
+
+// shirudoUpstream is a shirudo whose one kernel patch adds x;, which dir carries adding carried. It
+// answers its commit, and git fetches it where versions.yaml names shirudo's repository.
+func shirudoUpstream(t *testing.T, dir, carried string) string {
+	t.Helper()
 	upstream := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -1437,25 +1441,32 @@ func TestAShirudoBumpComparesTheCarriedPatches(t *testing.T) {
 	}
 	git("init", "-q")
 	git("config", "uploadpack.allowAnySHA1InWant", "true")
-	put(t, filepath.Join(upstream, "kernel/patches/0020-a.patch"), patch("x;", ""), 0o644)
+	put(t, filepath.Join(upstream, "kernel/patches/0020-a.patch"), shirudoPatch("x;", ""), 0o644)
 	git("add", "-A")
 	git("commit", "-qm", "patches")
 	w, _ := open()
 	e, _ := w.pins.Get("shirudo")
-	raw := read(t, filepath.Join(dir, "versions.yaml"))
-	put(t, filepath.Join(dir, "versions.yaml"), strings.Replace(raw, e.Pin, git("rev-parse", "HEAD"), 1), 0o644)
-	// The pin's source stays the https URL versions.yaml holds it to; git fetches it from here.
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "url."+upstream+".insteadOf")
 	t.Setenv("GIT_CONFIG_VALUE_0", e.Source)
+	put(t, filepath.Join(dir, "kernel/patches/0027-a.patch"), shirudoPatch(carried, carriedNote), 0o644)
+	return git("rev-parse", "HEAD")
+}
+
+// A shirudo bump reads shirudo's patches at the pin it moved to and fails on a carried one whose
+// change upstream does not have.
+func TestAShirudoBumpComparesTheCarriedPatches(t *testing.T) {
+	dir := checkout(t)
+	raw := read(t, filepath.Join(dir, "versions.yaml"))
+	w, _ := open()
+	e, _ := w.pins.Get("shirudo")
+	at := shirudoUpstream(t, dir, "x;")
+	put(t, filepath.Join(dir, "versions.yaml"), strings.Replace(raw, e.Pin, at, 1), 0o644)
 	fakes(t, map[string]string{"versions": ""})
-	carried := filepath.Join(dir, "kernel/patches/0027-a.patch")
-	note := "[ spin-stack/machine: from shirudo's testing/kernel/patches. ]\n"
-	put(t, carried, patch("x;", note), 0o644)
 	if stdout, stderr, status := verb(t, "bump", "shirudo"); status != 0 || !strings.Contains(stdout, "0027-a.patch: as shirudo's 0020-a.patch") {
 		t.Errorf("the change upstream has: exit %d, %q %s", status, stdout, stderr)
 	}
-	put(t, carried, patch("y;", note), 0o644)
+	put(t, filepath.Join(dir, "kernel/patches/0027-a.patch"), shirudoPatch("y;", carriedNote), 0o644)
 	if _, stderr, status := verb(t, "bump", "shirudo"); status != 2 || !strings.Contains(stderr, "0027-a.patch: shirudo's 0020-a.patch changes it") {
 		t.Errorf("a change upstream does not have: exit %d, %q", status, stderr)
 	}
@@ -1474,6 +1485,82 @@ func TestRefreshProposesThroughVersionsOrTheBuilders(t *testing.T) {
 	}
 	if _, _, status := verb(t, "refresh", "nope"); status == 0 {
 		t.Error("refresh took what it does not refresh")
+	}
+}
+
+// shirudo moves to its branch's commit in a pull request that merges itself, once a commit; one
+// whose kernel patches moved is left to a person.
+func TestRefreshShirudoProposesABumpThatMergesItself(t *testing.T) {
+	for _, tc := range []struct {
+		name, carried, says string
+		status              int
+		merges              bool
+	}{
+		{"as carried", "x;", "https://x/pull/8", 0, true},
+		{"a patch moved", "y;", "0027-a.patch: shirudo's 0020-a.patch changes it", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := builderCheckout(t)
+			to := shirudoUpstream(t, dir, tc.carried)
+			for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "carried"}} {
+				if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+			}
+			w, _ := open()
+			e, _ := w.pins.Get("shirudo")
+			calls := fakes(t, map[string]string{
+				"versions": "sed -i s/" + e.Pin + "/" + to + "/ versions.yaml",
+				"gh":       `case "$1 $2" in "pr create") echo https://x/pull/8;; "pr list") echo 7;; esac`,
+			})
+			_, stderr, status := verb(t, "refresh", "shirudo")
+			if status != tc.status || !strings.Contains(stderr, tc.says) {
+				t.Fatalf("exit %d: %s", status, stderr)
+			}
+			got := read(t, calls)
+			for _, want := range []string{
+				"versions bump -by spin-machine-dev bump shirudo",
+				"gh pr create --base main --head refresh/shirudo-" + to[:12] + " --title versions: shirudo " + to[:9] + " --body ",
+				"/compare/" + e.Pin + "..." + to,
+				"gh pr close 7 --delete-branch --comment Superseded by https://x/pull/8.",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("ran %q, without %q", got, want)
+				}
+			}
+			if merges := strings.Contains(got, "gh pr merge https://x/pull/8 --auto --rebase"); merges != tc.merges {
+				t.Errorf("merges itself: %v, want %v", merges, tc.merges)
+			}
+			if tc.merges == strings.Contains(got, "waits for a person") {
+				t.Errorf("the pull request says %q", got)
+			}
+			if out, err := exec.Command("git", "-C", dir, "checkout", "-q", "main").CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if _, stderr, status := verb(t, "refresh", "shirudo"); status != 0 || !strings.Contains(stderr, "was proposed already") {
+				t.Errorf("the same commit again: exit %d, %q", status, stderr)
+			}
+			if w, _ := open(); w.pins != nil {
+				if left, _ := w.pins.Get("shirudo"); left.Pin != e.Pin {
+					t.Errorf("the checkout was left at %s", left.Pin)
+				}
+			}
+		})
+	}
+}
+
+func TestRefreshShirudoProposesNothingWhenCurrent(t *testing.T) {
+	checkout(t)
+	calls := fakes(t, map[string]string{"versions": "", "gh": ""})
+	if _, stderr, status := verb(t, "refresh", "shirudo"); status != 0 || !strings.Contains(stderr, "shirudo is current") {
+		t.Errorf("exit %d, %q", status, stderr)
+	}
+	if got := read(t, calls); strings.Contains(got, "gh ") {
+		t.Errorf("ran %q", got)
+	}
+	fakes(t, map[string]string{"versions": "exit 1"})
+	if _, _, status := verb(t, "refresh", "shirudo"); status != 1 {
+		t.Errorf("a bump that failed exited %d", status)
 	}
 }
 
