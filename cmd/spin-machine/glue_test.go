@@ -35,7 +35,8 @@ func TestMain(m *testing.M) {
 }
 
 // fakeQEMU is a QEMU whose machine is status: it writes its command line to
-// $SPIN_MACHINE_FAKE_ARGV and, when $SPIN_MACHINE_FAKE_STDIN names a file, what it read on its
+// $SPIN_MACHINE_FAKE_ARGV, each command its monitors are asked to $SPIN_MACHINE_FAKE_ASKED when
+// that is set, and, when $SPIN_MACHINE_FAKE_STDIN names a file, what it read on its
 // stdin to its end, answers on every monitor it is handed, and exits 7 once the machine is
 // let go, 0 once it is quit. A machine held for a checkpoint exits 7 once its monitor has been
 // greeted, as if a restore had run it and it had ended.
@@ -68,11 +69,16 @@ func fakeQEMU(status string, args []string) int {
 					for in.Scan() {
 						var req qmpRequest
 						_ = json.Unmarshal(in.Bytes(), &req)
+						if asked := os.Getenv("SPIN_MACHINE_FAKE_ASKED"); asked != "" {
+							f, _ := os.OpenFile(asked, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+							_, _ = fmt.Fprintln(f, req.Execute)
+							_ = f.Close()
+						}
 						reply := ok
 						switch req.Execute {
 						case "query-status":
 							reply = `{"return": {"status": "` + status + `"}}`
-						case "query-block":
+						case "query-block", "qom-list":
 							reply = `{"return": []}`
 						}
 						_, _ = io.WriteString(c, reply[:len(reply)-1]+`, "id": `+string(req.ID)+"}\n")
@@ -621,15 +627,20 @@ func TestBootRefusesBeforeStartingAnything(t *testing.T) {
 	invalid.Memory.BaseMB = 0
 	absent := spec
 	absent.QEMU = filepath.Join(dir, "absent")
+	noDisk := machineFlags{disks: diskFlags{path: "-"}}
 	for _, tc := range []struct {
 		name string
 		spec machine.Spec
 		o    machineFlags
 		want string
 	}{
-		{"a machine that cannot be", invalid, machineFlags{}, "memory is 0"},
-		{"no QEMU", absent, machineFlags{}, "no such file"},
-		{"a QEMU that is not a program", spec, machineFlags{}, "exec format error"},
+		{"a machine that cannot be", invalid, noDisk, "memory is 0"},
+		{"no QEMU", absent, noDisk, "no such file"},
+		{"a QEMU that is not a program", spec, noDisk, "exec format error"},
+		{"a disk that cannot be opened", spec, machineFlags{disks: diskFlags{path: filepath.Join(dir, "none"), serial: "root"}}, "none"},
+		{"an extension that cannot be opened", spec, machineFlags{disks: diskFlags{path: "-"},
+			extensions: []machine.DiskPath{{Serial: "e", Readonly: true, Path: filepath.Join(dir, "none"), Format: "qcow2"}}}, "none"},
+		{"an extension on a machine held", spec, machineFlags{qmp: "/q", held: true, extensions: []machine.DiskPath{{Serial: "e"}}}, "--extension"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := boot(tc.spec, tc.o); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -788,4 +799,33 @@ func kernelIn(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// A boot attaches its extensions to the hotplug controller before it lets the machine go, over
+// the monitor it boots it through, as spin's runner does a workspace's.
+func TestABootAttachesItsExtensionsBeforeTheMachineRuns(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	asked := filepath.Join(dir, "asked")
+	t.Setenv("SPIN_MACHINE_FAKE_QEMU", "prelaunch")
+	t.Setenv("SPIN_MACHINE_FAKE_ARGV", filepath.Join(dir, "argv"))
+	t.Setenv("SPIN_MACHINE_FAKE_ASKED", asked)
+	s := machine.Spec{QEMU: self, Kernel: kernelIn(t, dir), Firmware: dir, Accel: "tcg", BootCPUs: 1,
+		Memory: machine.Memory{BaseMB: 64}, HotplugDisks: 2}
+	o := machineFlags{disks: diskFlags{path: "-"}, extensions: []machine.DiskPath{{Serial: "supervisor", Readonly: true, Path: rawFile(t), Format: "raw"}}}
+	if err := boot(s, o); err != exitCode(7) {
+		t.Fatalf("boot = %v, want QEMU's exit", err)
+	}
+	b, err := os.ReadFile(asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmds := strings.Fields(string(b))
+	attached, cont := slices.Index(cmds, "device_add"), slices.Index(cmds, "cont")
+	if attached < 0 || cont < 0 || attached > cont {
+		t.Errorf("the monitor was asked %q: want the extension's device_add before cont", cmds)
+	}
 }

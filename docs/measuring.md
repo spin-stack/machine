@@ -41,7 +41,8 @@ stand, where their time goes, and what was kept, rejected and is open are in
    a lead.
    **Boot what spin boots.** `ssh-first`'s default is `machine=spin`: the machine made by the spin
    release versions.yaml pins (`spin`), with its vminitd initrd, its Spec, its TPM and its Handoff,
-   all by spin's own `runner lab` (internal/lab/spin.go, #1148). A win on machine's own dracut or
+   all by spin's own `runner lab` (internal/lab/spin.go, #1148), and booted as one launch of that
+   Spec (`spin-machine boot --spec`), the lab giving only each launch's own. A win on machine's own dracut or
    plain machine is a lead until it moves `machine=spin`: #1067, #1066 and #686 won there and did
    not reach a workspace. What the lab still does not boot as spin does is each an issue (#1150,
    #1151, #1152, #1153, #1155).
