@@ -40,7 +40,8 @@ import (
 // numbers are where the time goes, not how much a boot without tracing takes.
 //
 // The machine is spin's shape, as spin's internal/runner/vmm/vmm.go boots a workspace, with no
-// disk, the probe's initrd and four hotplug targets.
+// disk, the probe's initrd, four hotplug targets and the workspace's TPM, which qboot measures
+// the boot into.
 //
 //	SPIN_FIRMWARE_STAGES=1   run at all
 //	REPS=<n>                 boots (default 10)
@@ -60,6 +61,7 @@ func TestFirmwareStages(t *testing.T) {
 		s.Places = nil
 		s.Cmdline.Root = ""
 		s.Initrd = initrd
+		s.TPM = workspaceTPM(t, release, s)
 		return s
 	}
 	type variant struct {
@@ -88,6 +90,32 @@ func TestFirmwareStages(t *testing.T) {
 	}
 }
 
+// workspaceTPM is the TPM a workspace's machine boots with, as spin's runner gives it one: a state
+// made once and booted again by every machine of the workspace, so only the first boot of a tree
+// pays for swtpm making it, in QEMU's start. A release with no swtpm boots without one.
+func workspaceTPM(t *testing.T, release string, s machine.Spec) machine.TPM {
+	t.Helper()
+	rel, err := machine.OpenRelease(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swtpm, err := rel.SWTPM()
+	if err != nil {
+		t.Logf("booting without a TPM: %v", err)
+		return machine.TPM{}
+	}
+	tpm := machine.TPM{SWTPM: swtpm, State: t.TempDir()}
+	for _, f := range []struct {
+		path   string
+		digest *[32]byte
+	}{{s.Kernel, &tpm.Kernel}, {s.Initrd, &tpm.Initrd}} {
+		if *f.digest, err = machine.FileSHA256(f.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tpm
+}
+
 // stage is one step's wall time and the exits to QEMU inside it.
 type stage struct {
 	ms    float64
@@ -107,6 +135,8 @@ func traceOneBoot(t *testing.T, s machine.Spec) (map[string]stage, map[string]fl
 		// QEMU's start: what it allocates, creates and maps, then each ROM it copies at reset.
 		"fw_cfg_add_file", "qemu_anon_ram_alloc", "kvm_init_vcpu", "kvm_set_user_memory", "cpu_reset",
 		"loader_write_rom", "runstate_set",
+		// The TPM's commands, which qboot measures the boot with (qemu/qboot/0005-tpm.patch).
+		"tpm_crb_mmio_write",
 	} {
 		trace = append(trace, "-trace", "enable="+ev)
 	}
@@ -275,7 +305,7 @@ func parseTrace(trace string) []event {
 				files = append(files, f[1])
 				ev.what = f[1]
 			}
-		case "loader_write_rom", "kvm_run_exit", "runstate_set":
+		case "loader_write_rom", "kvm_run_exit", "runstate_set", "tpm_crb_mmio_write":
 			ev.what = m[3]
 		case "fw_cfg_select":
 			s := reSelect.FindStringSubmatch(m[3])
@@ -320,6 +350,8 @@ func stageOf(what string) string {
 		return "e820"
 	case strings.HasPrefix(name, "etc/smbios"):
 		return "SMBIOS"
+	case name == "opt/org.spin-stack/tpm-events": // qemu/qboot/0005-tpm.patch, to the handoff
+		return "TPM measuring"
 	case key == "0x14" || key == "0x15": // command line size and data
 		return "command line"
 	case key == "0x0b" || key == "0x0a" || key == "0x12": // initrd size, address, data
@@ -405,14 +437,19 @@ func stages(evs []event, exec0, ready time.Time, kc kernelClock) map[string]stag
 // QEMU traces a configuration write before it applies it, so the time after one is that write's
 // cost - a register that remaps memory makes QEMU rebuild its memory map. It traces a select
 // after the entry's callback has run, so the time before one is the callback's - the ACPI tables
-// are built again on the first read of the loader. Any other interval is the firmware's own code,
-// or an exit the trace does not name.
+// are built again on the first read of the loader. From a TPM command's start (CRB_CTRL_START) to
+// the firmware's next write to the TPM is the TPM answering it, the firmware's polls included. Any
+// other interval is the firmware's own code, or an exit the trace does not name.
 func waits(all []event) map[string]float64 {
 	var evs []event
+	commands := 0
 	for _, ev := range all {
 		switch ev.kind {
-		case "kvm_run_exit", "pci_cfg_read", "pci_cfg_write", "fw_cfg_select":
+		case "kvm_run_exit", "pci_cfg_read", "pci_cfg_write", "fw_cfg_select", "tpm_crb_mmio_write":
 			evs = append(evs, ev)
+		}
+		if isCRBStart(ev) {
+			commands++
 		}
 	}
 	first, last := -1, -1
@@ -428,10 +465,20 @@ func waits(all []event) map[string]float64 {
 	if first < 0 || last < 0 {
 		return out
 	}
+	answering, command := "", 0
 	for i := first; i < last; i++ {
 		prev, next := evs[i], evs[i+1]
+		switch {
+		case isCRBStart(prev):
+			answering = "the TPM answering " + tpmCommand(command, commands)
+			command++
+		case prev.kind == "tpm_crb_mmio_write":
+			answering = ""
+		}
 		var on string
 		switch {
+		case answering != "":
+			on = answering
 		case prev.kind == "pci_cfg_write":
 			on = "config write " + prev.what
 		case next.kind == "fw_cfg_select":
@@ -442,6 +489,27 @@ func waits(all []event) map[string]float64 {
 		out[on] += float64(next.at.Sub(prev.at).Microseconds()) / 1000
 	}
 	return out
+}
+
+// isCRBStart is the firmware starting a TPM command: a write of 1 to tpm-crb's CRB_CTRL_START.
+func isCRBStart(ev event) bool {
+	return ev.kind == "tpm_crb_mmio_write" && strings.HasPrefix(ev.what, "CRB write 0x000000000000004c ") &&
+		strings.HasSuffix(ev.what, "val: 0x1")
+}
+
+// tpmCommand names the i-th of n commands qboot sends, in 0005-tpm.patch's order: TPM2_Startup,
+// TPM2_GetCapability for the banks, a TPM2_PCR_Extend for each event, and TPM2_HierarchyControl
+// last. The extends are one name, so their row is what every event's costs together.
+func tpmCommand(i, n int) string {
+	switch {
+	case i == 0:
+		return "TPM2_Startup"
+	case i == 1:
+		return "TPM2_GetCapability"
+	case i == n-1:
+		return "TPM2_HierarchyControl"
+	}
+	return "TPM2_PCR_Extend, every event"
 }
 
 // startWaits is QEMU's start, from the exec to the firmware's first exit, by what each interval
@@ -477,7 +545,7 @@ func startWaits(evs []event, exec0 time.Time) map[string]float64 {
 // stageTable is the p50 of each step over the boots, in the order a boot takes them.
 func stageTable(runs []map[string]stage) string {
 	order := []string{"QEMU start", "firmware start", "PCI walk", "fw_cfg directory", "ACPI tables", "e820",
-		"SMBIOS", "command line", "initrd", "kernel handoff", "kernel load",
+		"SMBIOS", "TPM measuring", "command line", "initrd", "kernel handoff", "kernel load",
 		"to the kernel's clock", "kernel to Freeing", "Freeing to SPIN-READY"}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nbefore the kernel, p50 over %d traced boots (tracing inflates every step a little)\n\n", len(runs))
@@ -614,6 +682,45 @@ func TestQEMUsStartIsNamedByWhatEndsEachInterval(t *testing.T) {
 	} {
 		if d := got[on] - ms; d > 1e-6 || d < -1e-6 {
 			t.Errorf("%q = %v, want %v (all: %v)", on, got[on], ms, got)
+		}
+	}
+}
+
+func TestTheTPMsMeasuringIsAStepAndEachCommandAWait(t *testing.T) {
+	trace := `1970-01-01T00:16:39.900000Z fw_cfg_add_file 0x55 #0: opt/org.spin-stack/tpm-events (300 bytes)
+1970-01-01T00:16:40.030000Z kvm_run_exit cpu_index 0, reason 2
+1970-01-01T00:16:40.031000Z fw_cfg_select 0x55 key 0x0019 'file_dir', ret: 1
+1970-01-01T00:16:40.032000Z fw_cfg_select 0x55 key 0x0020 'unknown', ret: 1
+1970-01-01T00:16:40.032100Z tpm_crb_mmio_write CRB write 0x0000000000000008 len:4 val: 0x1
+1970-01-01T00:16:40.032200Z tpm_crb_mmio_write CRB write 0x0000000000000040 len:4 val: 0x1
+1970-01-01T00:16:40.032300Z tpm_crb_mmio_write CRB write 0x000000000000004c len:4 val: 0x1
+1970-01-01T00:16:40.033300Z kvm_run_exit cpu_index 0, reason 6
+1970-01-01T00:16:40.034300Z tpm_crb_mmio_write CRB write 0x0000000000000040 len:4 val: 0x1
+1970-01-01T00:16:40.034400Z tpm_crb_mmio_write CRB write 0x000000000000004c len:4 val: 0x1
+1970-01-01T00:16:40.034600Z tpm_crb_mmio_write CRB write 0x0000000000000040 len:4 val: 0x1
+1970-01-01T00:16:40.034700Z tpm_crb_mmio_write CRB write 0x000000000000004c len:4 val: 0x1
+1970-01-01T00:16:40.035000Z tpm_crb_mmio_write CRB write 0x0000000000000040 len:4 val: 0x1
+1970-01-01T00:16:40.035100Z tpm_crb_mmio_write CRB write 0x000000000000004c len:4 val: 0x1
+1970-01-01T00:16:40.035400Z tpm_crb_mmio_write CRB write 0x0000000000000040 len:4 val: 0x1
+1970-01-01T00:16:40.035500Z tpm_crb_mmio_write CRB write 0x000000000000004c len:4 val: 0x1
+1970-01-01T00:16:40.035600Z tpm_crb_mmio_write CRB write 0x0000000000000008 len:4 val: 0x2
+1970-01-01T00:16:40.036000Z fw_cfg_select 0x55 key 0x0014 'cmdline_size', ret: 1
+1970-01-01T00:16:40.037000Z fw_cfg_select 0x55 key 0x0010 'kernel_entry', ret: 1
+`
+	evs := parseTrace(trace)
+	st := stages(evs, time.Unix(1000, 0), time.Unix(1000, 100_000_000), kernelClock{start: time.Unix(1000, 40_000_000)})
+	if got := st["TPM measuring"]; got.ms < 4-1e-6 || got.ms > 4+1e-6 || got.exits != 1 {
+		t.Errorf("TPM measuring: %+v, want 4 ms and the one exit (all: %v)", got, st)
+	}
+	w := waits(evs)
+	for on, ms := range map[string]float64{
+		"the TPM answering TPM2_Startup":                 2,
+		"the TPM answering TPM2_GetCapability":           0.2,
+		"the TPM answering TPM2_PCR_Extend, every event": 0.6,
+		"the TPM answering TPM2_HierarchyControl":        0.1,
+	} {
+		if d := w[on] - ms; d > 1e-6 || d < -1e-6 {
+			t.Errorf("waits[%q] = %v, want %v (all: %v)", on, w[on], ms, w)
 		}
 	}
 }
