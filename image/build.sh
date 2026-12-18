@@ -55,13 +55,15 @@ chmod 1777 "$tree/tmp"
 # files, which the modules above brought.
 chroot "$tree" /bin/bash -euc '
 reads=/usr/lib/spin-machine/boot-reads
-while read -r pattern; do
+while read -r pattern || [ -n "$pattern" ]; do
     found=
     for f in $pattern; do
         if [ -f "$f" ]; then found=1; echo "$f"; fi
     done
     [ -n "$found" ] || { echo "ERROR: $reads names $pattern, which the image does not have" >&2; exit 1; }
 done < "$reads" > "$reads.new"
+size=$(wc -c < "$reads.new")
+[ "$size" -le 65535 ] || { echo "ERROR: $reads is $size bytes expanded, and spin-machine-init reads 65535" >&2; exit 1; }
 mv "$reads.new" "$reads"'
 
 # docs/image.md, "The filesystem"

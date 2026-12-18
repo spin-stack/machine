@@ -338,7 +338,7 @@ func (m *Measurement) Workspace(name string, edits ...Edit) (Workspace, error) {
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, cid uint32, qmp string, extra ...string) (mc *Machine, handedOff func() error, err error) {
 	if m.spin == nil {
-		args := append([]string{"--vsock-cid", strconv.FormatUint(uint64(cid), 10), "--qmp", qmp, "--append", m.Tree.Cmdline(m.Key.Init())}, extra...)
+		args := append([]string{"--vsock-cid", strconv.FormatUint(uint64(cid), 10), "--qmp", qmp, "--append", m.cmdline(m.Key.Init())}, extra...)
 		mc, err := m.Launch(stdout, m.BootArgs(ws.Overlay, args...)...)
 		return mc, func() error { return nil }, err
 	}

@@ -275,7 +275,10 @@ laid out as one (`--from _output`). It replaces what its flags ask for:
 - `--edit bootchart`: systemd-bootchart as PID 1, the static binary of spin-stack's fork at the
   release versions.yaml pins, which samples the boot and execs systemd. On the shirudo
   machine it is the initrd's PID 1: the tree's shirudo initrd carries it as `/init`, in an
-  archive after the operator's, and the root's `/sbin/init` stays the image's. On the plain machine the sampler execs what `/sbin/init` was. The `bootchart` probe draws only a tree that carries
+  archive after the operator's, and the root's `/sbin/init` stays the image's. The shirudo
+  machine's boots name no `init=` for `/sbin/init`, so the initrd's systemd execs the root's
+  systemd and hands it its state, which it hands no other init (docs/image.md, "PID 1's first
+  program"); spin's handoff, named on spin's path, runs without it, as before. On the plain machine the sampler execs what `/sbin/init` was. The `bootchart` probe draws only a tree that carries
   it (measuring.md, "Boot charts").
 - `--edit ledger`: sshd at LogLevel DEBUG1 and the `ledger` probe's two scripts. Its tree also
   records the scheduler's tracepoints from the kernel's start, `--append '<lab.LedgerAppend>'`,

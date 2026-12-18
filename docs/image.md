@@ -1016,9 +1016,12 @@ the PAM session waits for root's manager).
 
 **What it does.** `/sbin/init` is `/usr/libexec/spin-machine-init`, a static program with no C
 library (`image/init/spin-machine-init.c`), so that it reads nothing but itself. It forks; the child,
-at nice 19, opens each file `/usr/lib/spin-machine/boot-reads` names and asks for it with
-`posix_fadvise(POSIX_FADV_WILLNEED)`, which queues the whole file's reads and returns, then exits.
-The parent execs `/usr/lib/systemd/systemd` as PID 1, with the kernel's arguments and environment.
+at nice 19, opens each file `/usr/lib/spin-machine/boot-reads` names (without blocking, and
+skipping any that is not a regular file, so a FIFO a workspace put there does not hold it) and
+asks for it with `posix_fadvise(POSIX_FADV_WILLNEED)`, which queues the whole file's reads and
+returns, then exits.
+The parent execs `/usr/lib/systemd/systemd` as PID 1, with the kernel's arguments and environment,
+and says so on the console before it exits 127 if that exec fails.
 The reads are then in flight together, and systemd and the login find the pages in the cache. The
 idle from systemd's exec to the login's end fell from 22.2 to 4.0 ms (lab 50233830179).
 
@@ -1043,6 +1046,15 @@ read (`/dev/vda` ranges) gained ~6 ms more (−33.1 [−41.5, −25.6], 40 a sid
 Without nice 19 the child ran first and systemd's exec came ~6 ms later; with it the first login
 moved the same (−35.0 [−40.7, −27.0] against −34.0, lab 50234307001), so nice 19 stays for the
 exec's sake. A restore does not run it: PID 1 is already running.
+
+**Under systemd's initrd.** The shirudo machine boots systemd's initrd, whose systemd switches to
+the root and hands its state (the initrd's timestamps and units) only to an `init=` that is the
+root's systemd itself, by inode; any other init starts the root's systemd cold. `/sbin/init` is
+now this program, so a boot with that initrd names no `init=`: the lab's shirudo machine
+(`internal/lab`, `Measurement.cmdline`) and `boot:shirudo`'s guest leave it out, and
+`shirudo-check.sh` fails a root whose systemd has no initrd timestamp. Those boots do not read
+ahead. spin's path is unchanged: vminitd, or the lab's handoff, execs `/sbin/init`, and the read
+ahead runs.
 
 **Bootchart.** The lab's `--edit bootchart` gives the sampler `Init=` the program `/sbin/init`
 was, so a chart of the plain machine still runs it.

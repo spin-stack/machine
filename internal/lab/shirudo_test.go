@@ -253,3 +253,19 @@ func TestATreeWhoseShirudoIsBuiltRunsOnlyOnTheShirudoMachine(t *testing.T) {
 		t.Errorf("CanRun on the plain machine = %v", err)
 	}
 }
+
+// The shirudo machine's boots name no init= for /sbin/init, so its initrd's systemd hands its
+// state to the root's; spin's handoff is still named, and the plain machine's /sbin/init too.
+func TestTheShirudoMachineLetsItsInitrdPickTheRootsSystemd(t *testing.T) {
+	tree := &Tree{Manifest: Manifest{Append: "quiet"}}
+	for _, c := range []struct{ machine, init, want string }{
+		{machineShirudo, "/sbin/init", "quiet"},
+		{machineShirudo, spinHandoffInit, "init=" + spinHandoffInit + " quiet"},
+		{machinePlain, "/sbin/init", "init=/sbin/init quiet"},
+	} {
+		m := &Measurement{Tree: tree, Options: Options{"machine": c.machine}}
+		if got := m.cmdline(c.init); got != c.want {
+			t.Errorf("%s with %s: %q, want %q", c.machine, c.init, got, c.want)
+		}
+	}
+}
