@@ -11,23 +11,29 @@ thread, before the main loop starts: for a 40 MB vmlinux, 37.4 MB of
 data, that copy was 9.1 ms of QEMU's start (p50 of 20, p95 9.3, a nested
 KVM host), and the monitor answered nothing until it was done.
 
-At the first reset, before any vCPU has run, copy the segments that lie
-wholly in one RAM region of system memory in a thread of their own, and
-wait for it before anything reads that RAM: the vCPUs' start (a VM
-change state handler that runs first), a migration's setup, the next
-reset (which a snapshot's load begins with) and QEMU's exit.  The main
-loop answers the monitor while the copy runs.  A machine made for an
-incoming migration copies nothing at reset, as before.  Later resets
-copy on the main thread, as before.
+Once the board has made its RAM and loaded the kernel, copy the segments
+that lie wholly in one RAM region of system memory in a thread of their
+own, and leave them to the thread at the first reset. QEMU creates the
+machine's devices and starts its main loop while they are copied.
+Faulting in and filling fresh guest RAM is most of the copy, and it was
+still running when the vCPUs were started, which waited 11.4 ms for it
+(p50 of 20, a nested KVM host). Wait for the copy before anything reads
+that RAM: the vCPUs' start (a VM change state handler that runs first),
+a migration's setup, the next reset (which a snapshot's load begins
+with) and QEMU's exit. A machine made for an incoming migration copies
+nothing, as before. Later resets copy on the main thread, as before, and
+so does the first reset for a segment loaded after the board.
 
 A monitor command that reads guest memory before the vCPUs first start
 (pmemsave, dump-guest-memory) can read a kernel half copied.
 ---
- hw/core/loader.c | 129 +++++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 129 insertions(+)
+ hw/core/loader.c         | 151 +++++++++++++++++++++++++++++++++++++++
+ include/hw/core/loader.h |   5 ++
+ system/vl.c              |   1 +
+ 3 files changed, 157 insertions(+)
 
 diff --git a/hw/core/loader.c b/hw/core/loader.c
-index 5cbfba0a8..bb1c298ea 100644
+index 5cbfba0a8..77cca9448 100644
 --- a/hw/core/loader.c
 +++ b/hw/core/loader.c
 @@ -64,6 +64,8 @@
@@ -39,17 +45,27 @@ index 5cbfba0a8..bb1c298ea 100644
  #include "tcg/debuginfo.h"
  
  #include <zlib.h>
-@@ -1239,10 +1241,129 @@ ssize_t rom_add_option(const char *file, int32_t bootindex)
+@@ -985,6 +987,7 @@ struct Rom {
+     GMappedFile *mapped_file;
+ 
+     bool committed;
++    bool copying;
+ 
+     hwaddr addr;
+     QTAILQ_ENTRY(Rom) next;
+@@ -1239,10 +1242,152 @@ ssize_t rom_add_option(const char *file, int32_t bootindex)
      return rom_add_file(file, "genroms", 0, bootindex, true, NULL, NULL);
  }
  
 +/*
-+ * A machine's first reset, before any vCPU has run, copies an ELF kernel's
-+ * segments into guest RAM in a thread of their own, so that QEMU's main loop
-+ * starts while they are copied.  The copy is waited for before the guest or
-+ * a migration can read that RAM: the vCPUs' start, a migration's setup, the
-+ * next reset, which a snapshot's load begins with, and QEMU's exit.  For a 40 MB vmlinux
-+ * the copy was 9.1 ms of a cold boot's QEMU start (bench, nested, #698).
++ * Once the board has made its RAM and loaded an ELF kernel, its segments are
++ * copied into guest RAM in a thread of their own, so that QEMU creates the
++ * machine's devices and starts its main loop while they are copied.  The
++ * first reset leaves them to the thread.  The copy is waited for before the
++ * guest or a migration can read that RAM: the vCPUs' start, a migration's
++ * setup, the next reset, which a snapshot's load begins with, and QEMU's
++ * exit.  For a 40 MB vmlinux the copy was 9.1 ms of a cold boot's QEMU start
++ * (bench, nested, #698).
 + */
 +typedef struct RomCopy {
 +    void *host;
@@ -118,7 +134,7 @@ index 5cbfba0a8..bb1c298ea 100644
 +
 +/*
 + * Queue @rom's copy for the thread when it is an ELF segment that lies
-+ * wholly in one RAM region of system memory; false when it is copied here.
++ * wholly in one RAM region of system memory; false when the reset copies it.
 + */
 +static bool rom_copy_queue(Rom *rom)
 +{
@@ -158,6 +174,25 @@ index 5cbfba0a8..bb1c298ea 100644
 +    return true;
 +}
 +
++void rom_copy_start(void)
++{
++    Rom *rom;
++
++    if (runstate_check(RUN_STATE_INMIGRATE)) {
++        return;
++    }
++    QTAILQ_FOREACH(rom, &roms, next) {
++        if (!rom->fw_file && rom->data && rom_copy_queue(rom)) {
++            rom->copying = true;
++        }
++    }
++    if (rom_copies && rom_copies->len) {
++        qemu_thread_create(&rom_copy_thread, "rom-copy", rom_copy_run, NULL,
++                           QEMU_THREAD_JOINABLE);
++        rom_copying = true;
++    }
++}
++
  static void rom_reset(void *unused)
  {
 +    static bool reset_before;
@@ -165,32 +200,53 @@ index 5cbfba0a8..bb1c298ea 100644
      Rom *rom;
  
 +    reset_before = true;
-+    rom_copy_wait();
++    if (!first) {
++        rom_copy_wait();
++    }
      QTAILQ_FOREACH(rom, &roms, next) {
          if (rom->fw_file) {
              continue;
-@@ -1266,6 +1387,9 @@ static void rom_reset(void *unused)
+@@ -1266,6 +1411,12 @@ static void rom_reset(void *unused)
          if (rom->data == NULL) {
              continue;
          }
-+        if (first && rom_copy_queue(rom)) {
-+            continue;
++        if (rom->copying) {
++            rom->copying = false;
++            if (first) {
++                continue;
++            }
 +        }
          if (rom->mr) {
              void *host = memory_region_get_ram_ptr(rom->mr);
              memcpy(host, rom->data, rom->datasize);
-@@ -1291,6 +1415,11 @@ static void rom_reset(void *unused)
+diff --git a/include/hw/core/loader.h b/include/hw/core/loader.h
+index d9431e8a8..9aa1e8313 100644
+--- a/include/hw/core/loader.h
++++ b/include/hw/core/loader.h
+@@ -272,6 +272,11 @@ int rom_add_elf_program(const char *name, GMappedFile *mapped_file, void *data,
+                         size_t datasize, size_t romsize, hwaddr addr,
+                         AddressSpace *as);
+ int rom_check_and_register_reset(void);
++/**
++ * rom_copy_start: Copy the ELF segments loaded so far into guest RAM in a
++ * thread, once the board has made that RAM.  The vCPUs' start waits for it.
++ */
++void rom_copy_start(void);
+ void rom_set_fw(FWCfgState *f);
  
-         trace_loader_write_rom(rom->name, rom->addr, rom->datasize, rom->isrom);
+ /**
+diff --git a/system/vl.c b/system/vl.c
+index 4bc6fdac1..fd487d439 100644
+--- a/system/vl.c
++++ b/system/vl.c
+@@ -2836,6 +2836,7 @@ void qmp_x_exit_preconfig(Error **errp)
      }
-+    if (rom_copies && rom_copies->len) {
-+        qemu_thread_create(&rom_copy_thread, "rom-copy", rom_copy_run, NULL,
-+                           QEMU_THREAD_JOINABLE);
-+        rom_copying = true;
-+    }
- }
  
- /* Return true if two consecutive ROMs in the ROM list overlap */
+     qemu_init_board();
++    rom_copy_start();
+     /*
+      * Each device added and each machine-done notifier changes the memory
+      * map, and each change outside a transaction rebuilds the flat view of
 -- 
 2.53.0
 
