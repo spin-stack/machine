@@ -111,6 +111,8 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 		s.NICs = []machine.NIC{{Passt: passt, MAC: "52:54:00:12:34:56"}}
 		s.Cmdline.Lockdown = machine.LockdownShirudo
 		s.Initrd = work.Initrd()
+		// No init=: the initrd's systemd hands its state to the root's (shirudo-check.sh).
+		s.Cmdline.Init = ""
 		s.TPM = machine.TPM{SWTPM: swtpm, State: t.TempDir()}
 		// The digests of what the firmware measures, as a caller makes them, once a file.
 		for path, digest := range map[string]*[32]byte{s.Kernel: &s.TPM.Kernel, s.Initrd: &s.TPM.Initrd} {

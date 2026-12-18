@@ -56,8 +56,9 @@ ControlGroup=yes
 //
 // That is the plain machine. On the shirudo machine the sampler is the initrd's /init instead
 // (chartInitrd), and the root's /sbin/init stays the image's. Pointed at the sampler, it would start a
-// second one, run by spin's handoff or by the initrd's systemd, which execs an init that is not
-// systemd in place of handing its state to the root's. shirudo.service is the unit
+// second one, run by spin's handoff. The lane's boots there name no init= (Measurement.cmdline), so
+// the initrd's systemd execs the root's systemd and hands it its state; it would hand none to the
+// sampler, nor to /sbin/init, the image's first program. shirudo.service is the unit
 // shirudo.Work.Install enables, which no root but the shirudo machine's has.
 func bootchartEdit(checkout, dir string) (Edit, error) {
 	pins, err := versions.Load(filepath.Join(checkout, versions.File))
@@ -351,7 +352,7 @@ func (bootchart) Measure(_ context.Context, m *Measurement) error {
 	cid := NewCID()
 	t0 := time.Now()
 	qmp := filepath.Join(m.Socks, "m.qmp")
-	args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--append", m.Tree.Cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
+	args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--append", m.cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
 	mc, err := m.Launch(nil, m.BootArgs(overlay, args...)...)
 	if err != nil {
 		return err

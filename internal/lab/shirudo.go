@@ -156,6 +156,18 @@ func (m *Measurement) shirudoFlags() []string {
 	return append([]string{"--initrd", m.Tree.ShirudoInitrd(), "--tpm", tpm, "--lockdown", machineShirudo}, m.diskUnder()...)
 }
 
+// cmdline is the kernel command line of m's boots that run init: the tree's, with no init= for
+// /sbin/init on the shirudo machine. There the initrd's systemd switches to the root, and hands
+// its state only to an init= that is the root's systemd itself; /sbin/init is the image's first
+// program, which execs it (docs/image.md, "PID 1's first program"). With none named the initrd's
+// systemd execs the root's. Another init, spin's handoff, it runs without its state, as before.
+func (m *Measurement) cmdline(init string) string {
+	if init == "/sbin/init" && m.Options["machine"] == machineShirudo {
+		init = ""
+	}
+	return m.Tree.Cmdline(init)
+}
+
 // diskUnder is the flag that lets a command of the tree's spin-machine open a disk of the shirudo
 // machine, whose root is not the release's base, when m's options boot it.
 func (m *Measurement) diskUnder() []string {

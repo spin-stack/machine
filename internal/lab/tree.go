@@ -188,9 +188,13 @@ func (t *Tree) Kernel() (string, error) { return partFile(t.Dir, "kernel") }
 // Rootfs is the base image every overlay of the tree is backed by. It is never opened for writing.
 func (t *Tree) Rootfs() string { return filepath.Join(t.Dir, "image", "rootfs.qcow2") }
 
-// Cmdline is the kernel command line a boot of the tree that runs init starts from. The tree's
-// own --append comes after, and the kernel takes the last init= it is given.
+// Cmdline is the kernel command line a boot of the tree that runs init starts from, none named
+// when init is empty. The tree's own --append comes after, and the kernel takes the last init= it
+// is given.
 func (t *Tree) Cmdline(init string) string {
+	if init == "" {
+		return t.Manifest.Append
+	}
 	return strings.TrimSpace("init=" + init + " " + t.Manifest.Append)
 }
 
