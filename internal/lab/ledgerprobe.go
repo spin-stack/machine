@@ -247,13 +247,16 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 		{"trace", asRoot + "cat /sys/kernel/tracing/trace"},
 		{"journal", asRoot + "journalctl -b -o short-monotonic --no-pager"},
 		{"units", asRoot + "sh " + ledgerUnits},
+		{"chain", asRoot + "sh -c 'systemctl show -p UserspaceTimestampMonotonic; systemd-analyze critical-chain --no-pager ssh.service spin-supervisor.service systemd-logind.service user@0.service; " +
+			"systemd-analyze blame --no-pager; systemctl show --all -p Id,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,After,Wants,WantedBy \\*' 2>&1"},
 	} {
 		if _, fetched[f.name], err = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, f.command); err != nil {
 			return Miss("fetching the %s: %v", f.name, err)
 		}
 	}
 	text, data, trace, journal := LedgerFiles(m.Tree.Name(), m.Rep+1)
-	for name, body := range map[string]string{trace: fetched["trace"], journal: fetched["journal"]} {
+	for name, body := range map[string]string{trace: fetched["trace"], journal: fetched["journal"],
+		strings.TrimSuffix(journal, ".journal.txt") + ".chain.txt": fetched["chain"]} {
 		if err := os.WriteFile(filepath.Join(m.Keep, name), []byte(body), 0o644); err != nil { //nolint:gosec // for a person, and for Perfetto
 			return fmt.Errorf("keeping %s: %w", name, err)
 		}
