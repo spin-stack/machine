@@ -22,6 +22,17 @@ RUN git init -q . && git remote add origin "${SHIRUDO_SOURCE}" && \
         >"$etc/systemd/system/shirudo-xdp-reconcile.service" && \
     ! grep -rn '@[a-z_]*@' /out
 
+# PID 1's first program, with no C library so that it reads nothing but itself before systemd, and
+# the files it reads ahead (docs/image.md, "PID 1's first program").
+FROM ${UBUNTU_IMAGE} AS init
+RUN apt-get update && apt-get install --no-install-recommends -y gcc && rm -rf /var/lib/apt/lists/*
+COPY image/init/spin-machine-init.c image/init/boot-reads /src/
+RUN rootfs=/out/usr/local/lib/spin-base/rootfs && \
+    install -d "$rootfs/usr/libexec" "$rootfs/usr/lib/spin-machine" && \
+    gcc -Os -static -nostdlib -fno-stack-protector -fno-builtin -fno-asynchronous-unwind-tables \
+        -Wl,--build-id=none -s -o "$rootfs/usr/libexec/spin-machine-init" /src/spin-machine-init.c && \
+    install -m 0644 /src/boot-reads "$rootfs/usr/lib/spin-machine/boot-reads"
+
 FROM ${UBUNTU_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -88,6 +99,7 @@ ENV TASK_VERSION=${TASK_VERSION} TASK_SHA256=${TASK_SHA256_LINUX_AMD64} \
 COPY image/mkosi.conf image/mkosi.postinst.chroot /work/
 COPY image/mkosi.extra /work/mkosi.extra
 COPY --from=shirudo /out /work/mkosi.extra
+COPY --from=init /out /work/mkosi.extra
 COPY image/deviations.py image/deviations.txt image/spin-owner.conf /usr/local/share/spin-image/
 COPY image/build.sh /usr/local/bin/build-base-image
 RUN chmod +x /usr/local/bin/build-base-image /work/mkosi.postinst.chroot \

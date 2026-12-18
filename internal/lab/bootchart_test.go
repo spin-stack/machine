@@ -155,11 +155,12 @@ func TestBootchartChartsTheShirudoMachineUnlessAskedForThePlainOne(t *testing.T)
 	}
 }
 
-// The edit points the root's /sbin/init at the sampler on the plain machine only. On the shirudo
-// machine's root, which shirudo's unit is installed in, /sbin/init stays systemd, for the initrd's
+// The edit points the root's /sbin/init at the sampler on the plain machine only, and the sampler
+// execs what /sbin/init was: systemd, or the image's spin-machine-init. On the shirudo machine's
+// root, which shirudo's unit is installed in, /sbin/init stays the image's, for the initrd's
 // systemd to hand its state to; the sampler there is the initrd's. Either way the root has the
-// binary the release published, and a root whose /sbin/init is not systemd, or a kept binary that
-// is no longer the pin, is refused.
+// binary the release published, and a root whose /sbin/init is neither, or a kept binary that is
+// no longer the pin, is refused.
 func TestTheBootchartEditPointsInitAtTheSamplerOnThePlainMachineOnly(t *testing.T) {
 	dir := t.TempDir()
 	e, err := namedEdit("bootchart", checkoutPinning(t, "the binary", sha("the binary")), dir)
@@ -178,6 +179,7 @@ func TestTheBootchartEditPointsInitAtTheSamplerOnThePlainMachineOnly(t *testing.
 		if shirudo {
 			write(t, filepath.Join(mnt, "etc/systemd/system/shirudo.service"), []byte("[Unit]\n"))
 		}
+		write(t, filepath.Join(mnt, "etc/systemd/bootchart.conf"), []byte(e.Files["/etc/systemd/bootchart.conf"]))
 		return mnt
 	}
 	setup := func(mnt string) error {
@@ -190,16 +192,25 @@ func TestTheBootchartEditPointsInitAtTheSamplerOnThePlainMachineOnly(t *testing.
 		return nil
 	}
 	for _, tc := range []struct {
-		machine string
-		shirudo bool
-		init    string
-	}{{"plain", false, "/usr/lib/systemd/systemd-bootchart"}, {"shirudo", true, "../lib/systemd/systemd"}} {
-		mnt := root("../lib/systemd/systemd", tc.shirudo)
+		machine, image string
+		shirudo        bool
+		init, execs    string
+	}{
+		{"plain", "../lib/systemd/systemd", false, "/usr/lib/systemd/systemd-bootchart", "/usr/lib/systemd/systemd"},
+		{"plain", "../libexec/spin-machine-init", false, "/usr/lib/systemd/systemd-bootchart", "/usr/libexec/spin-machine-init"},
+		{"shirudo", "../lib/systemd/systemd", true, "../lib/systemd/systemd", ""},
+		{"shirudo", "../libexec/spin-machine-init", true, "../libexec/spin-machine-init", ""},
+	} {
+		mnt := root(tc.image, tc.shirudo)
 		if err := setup(mnt); err != nil {
-			t.Fatalf("the %s machine's root: %v", tc.machine, err)
+			t.Fatalf("the %s machine's root, /sbin/init %s: %v", tc.machine, tc.image, err)
 		}
 		if got, err := os.Readlink(filepath.Join(mnt, "usr/sbin/init")); err != nil || got != tc.init {
 			t.Errorf("the %s machine's /sbin/init is %q, %v; want %q", tc.machine, got, err, tc.init)
+		}
+		conf, err := os.ReadFile(filepath.Join(mnt, "etc/systemd/bootchart.conf"))
+		if execs := strings.TrimPrefix(strings.TrimPrefix(string(conf), bootchartConf), "Init="); err != nil || execs != tc.execs+map[bool]string{true: "\n"}[tc.execs != ""] {
+			t.Errorf("the %s machine's sampler, /sbin/init %s, execs %q, %v; want %q", tc.machine, tc.image, execs, err, tc.execs)
 		}
 		if b, err := os.ReadFile(filepath.Join(mnt, "usr/lib/systemd/systemd-bootchart")); err != nil || string(b) != "the binary" {
 			t.Errorf("the %s machine's root has the sampler %q, %v", tc.machine, b, err)
