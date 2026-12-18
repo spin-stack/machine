@@ -38,14 +38,14 @@ func (usage) About() string {
 }
 
 func (usage) Options() []Option {
-	return append(shape, Option{"calls", "200", "DiskUsage and query-status round trips timed in each phase"},
+	return append(onSpinsMachine(), Option{"calls", "200", "DiskUsage and query-status round trips timed in each phase"},
 		Option{"depth", "1", "images in the root disk's chain above the base: 1 is the overlay every workspace boots, and each seal adds one"})
 }
 func (usage) Rows(Options) []string { return []string{"running"} }
 func (usage) Phases() int           { return 1 }
 
 func (usage) Needs(o Options) []Need {
-	needs := append(append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "qmp"}), plugNeeds(o)...)
+	needs := bootsNeeds(o)
 	if o.Int("depth") > 1 {
 		needs = append(needs, Need{"boot", "disk-under"})
 	}
@@ -65,24 +65,27 @@ func (usage) Metrics() []Metric {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (usage) Measure(_ context.Context, m *Measurement) error {
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+func (usage) Measure(ctx context.Context, m *Measurement) error {
+	ws, err := m.Workspace("overlay.qcow2")
 	if err != nil {
 		return err
 	}
-	under, err := deepen(m, overlay, m.Options.Int("depth"))
+	under, err := deepen(m, ws.Overlay, m.Options.Int("depth"))
 	if err != nil {
 		return err
 	}
 	cid := NewCID()
 	sock := filepath.Join(m.Socks, "usage.qmp")
-	args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--qmp", sock, "--append", m.Tree.Cmdline(m.Key.Init())}, under...)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	t0 := time.Now()
-	mc, err := m.Launch(nil, m.BootArgs(overlay, args...)...)
+	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, sock, under...)
+	if mc != nil {
+		defer mc.Stop()
+	}
 	if err != nil {
 		return err
 	}
-	defer mc.Stop()
 	plugged := m.Plug(sock)
 	if _, err := m.Key.LoggedIn(mc, cid, t0); err != nil {
 		return err
@@ -90,13 +93,16 @@ func (usage) Measure(_ context.Context, m *Measurement) error {
 	if err := plugged(); err != nil {
 		return err
 	}
+	if err := handedOff(); err != nil {
+		return err
+	}
 	pid := mc.PID()
 	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
 		return fmt.Errorf("connecting to %s: %w", sock, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	ctx, cancelCalls := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancelCalls()
 	q, err := qmp.New(ctx, qmp.Unix(c), qmp.Observer{})
 	if err != nil {
 		return fmt.Errorf("the monitor %s: %w", sock, err)

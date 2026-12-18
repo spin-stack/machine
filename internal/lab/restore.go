@@ -47,7 +47,7 @@ type restoreFirst struct{}
 
 func (restoreFirst) Name() string { return "restore-first" }
 func (restoreFirst) About() string {
-	return "ms from the moment before QEMU is exec'd to the first SSH login, booted cold and restored from a saved state"
+	return "ms from the moment before QEMU is exec'd to the first SSH login, booted cold and restored from a saved state; on the lab's machine, not spin's: spin's machine resumes through spin's own path, which the lab cannot drive yet (#1152)"
 }
 
 func (restoreFirst) Options() []Option {

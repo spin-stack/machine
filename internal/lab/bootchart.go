@@ -189,7 +189,7 @@ type bootchart struct{}
 
 func (bootchart) Name() string { return bootchartName }
 func (bootchart) About() string {
-	return "a boot drawn by systemd-bootchart to the first login, which stops it, and by systemd-analyze plot, with the login's critical chains and their ordering graph: kept beside result.json"
+	return "a boot drawn by systemd-bootchart to the first login, which stops it, and by systemd-analyze plot, with the login's critical chains and their ordering graph: kept beside result.json; on the lab's machine, not spin's: its sampler is the boot's first process, in place of the initrd's or the root's, which spin's Spec fixes"
 }
 func (bootchart) Options() []Option     { return shape }
 func (bootchart) Rows(Options) []string { return []string{"boot"} }

@@ -35,7 +35,7 @@ const (
 
 func (prestart) Name() string { return "prestart" }
 func (prestart) About() string {
-	return "ms to the first SSH login from before QEMU's exec, or for a prestarted QEMU from before the request"
+	return "ms to the first SSH login from before QEMU's exec, or for a prestarted QEMU from before the request; on the lab's machine, not spin's: spin launches in one process and never holds a QEMU (--held) for another to start, and its restores are restore-first's (#1152)"
 }
 func (prestart) Options() []Option { return append(shape, channelsOption) }
 func (prestart) Rows(o Options) []string {

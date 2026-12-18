@@ -34,24 +34,15 @@ func (sshFirst) About() string {
 	return "ms from the moment before QEMU is exec'd to sshd accepting on vsock, and to `true` run over SSH, as spin or, on spin's login, root"
 }
 
-// Options are the shape's, on spin's machine unless a run asks for another: the goal is measured
-// on what spin boots (spin.go).
+// Options are spin's shape: the goal is measured on what spin boots (spin.go).
 func (sshFirst) Options() []Option {
-	o := slices.Clone(shape)
-	o[slices.IndexFunc(o, func(o Option) bool { return o.Name == "machine" })] = Option{"machine", machineSpin,
-		"spin: the machine a spin host boots a shirudo workspace on, made by versions.yaml's spin; shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"}
-	return append(o, Option{"settled", "false",
+	return append(onSpinsMachine(), Option{"settled", "false",
 		"true: after the second login, the jobs left and each unit's CPU and span are logged, the boot's end is waited for (boot_done), the guest checked (guest_*), and the phased login (login_*) taken after; false: the phased login follows the second login"})
 }
 func (sshFirst) Rows(Options) []string { return []string{"boot"} }
 func (sshFirst) Phases() int           { return 1 }
 
-func (sshFirst) Needs(o Options) []Need {
-	if o["machine"] == machineSpin {
-		return append(slices.Clone(spinNeeds), plugNeeds(o)...)
-	}
-	return append(append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "console"}, Need{"boot", "append"}), plugNeeds(o)...)
-}
+func (sshFirst) Needs(o Options) []Need { return bootsNeeds(o, Need{"boot", "console"}) }
 
 // Metrics end with a third login's phases (clientPhases), where a login's time goes.
 func (sshFirst) Metrics() []Metric {
@@ -95,39 +86,18 @@ echo guest_exec $(( ($(date +%s%N)-t)/1000000 ))
 
 // mutate-lane: TestEveryProbeMeasuresATree
 func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
-	spin := m.Options["machine"] == machineSpin
-	edits := m.Key.Edits()
-	if spin {
-		edits = spinEdits(m.Key)
-		m.Key = m.Key.Certified()
-	}
-	overlay, err := m.Overlay("overlay.qcow2", edits...)
+	ws, err := m.Workspace("overlay.qcow2")
 	if err != nil {
 		return err
-	}
-	tpm := ""
-	if spin {
-		// A start enrolls its workspace's TPM before it launches the machine.
-		if tpm, err = m.spinTPM(); err != nil {
-			return err
-		}
 	}
 	cid := NewCID()
 	console, w := io.Pipe()
 	qmp := filepath.Join(m.Socks, "m.qmp")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	// t0 before the exec, so QEMU's start and the firmware are inside what is measured.
 	t0 := time.Now()
-	var mc *Machine
-	handedOff := func() error { return nil }
-	if spin {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		mc, handedOff, err = m.launchSpin(ctx, w, overlay, tpm, qmp, cid, "--console", "file:/dev/stdout")
-	} else {
-		args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--console", "file:/dev/stdout", "--append", m.Tree.Cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
-		mc, err = m.Launch(w, m.BootArgs(overlay, args...)...)
-	}
+	mc, handedOff, err := m.Boot(ctx, w, ws, cid, qmp, "--console", "file:/dev/stdout")
 	if err != nil {
 		_ = console.Close()
 		if mc != nil {

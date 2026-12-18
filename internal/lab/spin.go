@@ -31,7 +31,7 @@ import (
 // canonical shape, the TPM it enrolls - and asks the guest to hand off as a start does (spin's
 // `runner lab`); spin's control plane makes the shirudo bootstrap and root extension a first
 // installation's control plane makes (`controlplane lab-shirudo`); the supervisor's extension is
-// spin's own. The lab boots spin's Spec as it is, in one launch as a start's (launchSpin), and gives
+// spin's own. The lab boots spin's Spec as it is, in one launch as a start's (Measurement.Boot), and gives
 // only what is each launch's own. It stands in for what needs spin's host or control plane
 // (spinSupervisor), and the machine has no NIC, where spin's has a TAP (#1150).
 const machineSpin = "spin"
@@ -61,7 +61,7 @@ func (s *Spin) Supervisor() string {
 }
 
 // spinMachine is a tree's machineSpin, made by spin for one experiment: what spin's runner wrote
-// (spin's vmm.LabMachine), which the lab boots as it is (launchSpin).
+// (spin's vmm.LabMachine), which the lab boots as it is (Measurement.Boot).
 type spinMachine struct {
 	Guest string
 	Spec  machine.Spec
@@ -405,47 +405,17 @@ func spinTPM(spin *Spin, t *Tree, state string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// spinTPM is a copy of the TPM spin's runner enrolled for m's spin machine, in a directory of m's:
-// a new workspace's, which is what a boot of it is given. Each boot writes its TPM's state, and the
-// next must not start from what one before it wrote.
+// spinTPM is a copy of the TPM spin's runner enrolled for m's spin machine, in a directory of m's
+// own for this boot: a new workspace's, which is what a boot of it is given. Each boot writes its
+// TPM's state, and neither the next nor one running beside it, as density's crowd does, may start
+// from what another wrote.
 func (m *Measurement) spinTPM() (string, error) {
-	dir := filepath.Join(m.Dir, "spin-tpm")
-	if err := os.RemoveAll(dir); err != nil {
-		return "", err
-	}
+	m.tpms++
+	dir := filepath.Join(m.Dir, fmt.Sprintf("spin-tpm%d", m.tpms))
 	if err := os.CopyFS(dir, os.DirFS(m.spin.tpm)); err != nil {
 		return "", fmt.Errorf("copying the TPM spin's runner enrolled: %w", err)
 	}
 	return dir, nil
-}
-
-// launchSpin boots m's spin machine as a spin start launches it, the root overlay at overlay: one
-// spin-machine boot of spin's Spec, its disks opened before the exec and its extensions attached
-// before the boot over the monitor it boots it through. The guest is asked to hand off by spin's
-// runner, beside the boot. extra are the probe's flags. handedOff says whether the guest did; a
-// measurement of one that did not is lost.
-// mutate-lane: TestEveryProbeMeasuresATree
-// A miss after the launch returns the machine with it, for the caller to stop; the handoff's runner
-// ends with ctx.
-func (m *Measurement) launchSpin(ctx context.Context, stdout io.Writer, overlay, tpm, qmp string, cid uint32, extra ...string) (mc *Machine, handedOff func() error, err error) {
-	if mc, err = m.Launch(stdout, m.spin.bootArgs(m.Tree, m.Options, overlay, tpm, qmp, cid, extra...)...); err != nil {
-		return nil, nil, err
-	}
-	done := make(chan error, 1)
-	// ctx-lifetime: the measurement's; the handoff's runner is killed when the measurement ends
-	go func() {
-		out, err := exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)).CombinedOutput()
-		if err != nil {
-			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
-		}
-		done <- err
-	}()
-	return mc, func() error {
-		if err := <-done; err != nil {
-			return Miss("spin's runner did not see the guest hand off: %v", err)
-		}
-		return nil
-	}, nil
 }
 
 // spinEdits are what a boot of the spin machine logged into with k needs in its overlay: k's own

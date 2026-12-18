@@ -35,7 +35,7 @@ type transport struct{}
 
 func (transport) Name() string { return "transport" }
 func (transport) About() string {
-	return "what QMP and vsock cost the goal's paths: QEMU traced, cold from before its exec and restored, and their round trips timed"
+	return "what QMP and vsock cost the goal's paths: QEMU traced, cold from before its exec and restored, and their round trips timed; on the lab's machine, not spin's: QEMU is a traced wrapper (--qemu), a binary spin's Spec fixes, and its restores are restore-first's (#1152)"
 }
 func (transport) Options() []Option {
 	return append(shape, Option{"echoes", "200", "round trips timed of each kind after the cold login"})

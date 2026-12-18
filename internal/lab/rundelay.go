@@ -35,7 +35,7 @@ type runDelay struct{}
 
 func (runDelay) Name() string { return "run-delay" }
 func (runDelay) About() string {
-	return "ms QEMU's threads waited for a CPU between the moment before its exec and the first login, cold and restored, with the row's crowd running"
+	return "ms QEMU's threads waited for a CPU between the moment before its exec and the first login, cold and restored, with the row's crowd running; on the lab's machine, not spin's: QEMU is a traced wrapper (--qemu), a binary spin's Spec fixes, and its restores are restore-first's (#1152)"
 }
 
 func (runDelay) Options() []Option {
@@ -72,12 +72,12 @@ func (runDelay) Metrics() []Metric {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (runDelay) Measure(_ context.Context, m *Measurement) error {
+func (runDelay) Measure(ctx context.Context, m *Measurement) error {
 	n, nice, err := crowdRow(m.Row)
 	if err != nil {
 		return err
 	}
-	stop, err := m.bootCrowd(n, m.Options["load"], nice)
+	stop, err := m.bootCrowd(ctx, n, m.Options["load"], nice)
 	defer stop()
 	if err != nil {
 		return err

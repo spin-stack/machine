@@ -32,7 +32,7 @@ type initcalls struct{}
 
 func (initcalls) Name() string { return "initcalls" }
 func (initcalls) About() string {
-	return "ms of the kernel's boot from its ring buffer, initcall_debug with the console quiet"
+	return "ms of the kernel's boot from its ring buffer, initcall_debug with the console quiet; on the lab's machine, not spin's: the kernel's own time, before an initrd or PID 1 runs, and --profile changes the command line spin's Spec fixes"
 }
 func (initcalls) Options() []Option {
 	return append(shape, Option{"top", "30", "how many initcalls, and half as many gaps, to list"})

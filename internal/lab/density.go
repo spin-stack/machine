@@ -31,7 +31,7 @@ func (density) About() string {
 }
 
 func (density) Options() []Option {
-	return append(shape,
+	return append(onSpinsMachine(),
 		Option{"crowds", "0 8 16 32", "the numbers of workspaces already running, a row each"},
 		Option{"load", "idle", "what the running ones do: idle, or cpu (each vCPU busy)"},
 		Option{"settle", "10", "seconds the crowd runs before the measured boot"})
@@ -40,9 +40,7 @@ func (density) Options() []Option {
 func (density) Rows(o Options) []string { return o.Fields("crowds") }
 func (density) Phases() int             { return 1 }
 
-func (density) Needs(o Options) []Need {
-	return append(append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "console"}, Need{"boot", "append"}), plugNeeds(o)...)
-}
+func (density) Needs(o Options) []Need { return bootsNeeds(o, Need{"boot", "console"}) }
 
 func (density) Metrics() []Metric {
 	return []Metric{
@@ -52,13 +50,13 @@ func (density) Metrics() []Metric {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (density) Measure(_ context.Context, m *Measurement) error {
+func (density) Measure(ctx context.Context, m *Measurement) error {
 	n, err := strconv.Atoi(m.Row)
 	if err != nil || n < 0 {
 		return fmt.Errorf("a crowd of %q workspaces is not a number of them", m.Row)
 	}
 	t0 := time.Now()
-	stop, err := m.bootCrowd(n, m.Options["load"], 0)
+	stop, err := m.bootCrowd(ctx, n, m.Options["load"], 0)
 	defer stop()
 	if err != nil {
 		return err
@@ -66,7 +64,7 @@ func (density) Measure(_ context.Context, m *Measurement) error {
 	m.RecordMs("crowd_up", time.Since(t0))
 	time.Sleep(time.Duration(m.Options.Int("settle")) * time.Second)
 
-	mc, _, login, err := m.bootLoggedIn("measured.qcow2")
+	mc, _, login, err := m.bootLoggedIn(ctx, "measured.qcow2")
 	if mc != nil {
 		defer mc.Stop()
 	}
@@ -84,7 +82,7 @@ func (density) Measure(_ context.Context, m *Measurement) error {
 // has: a first run of density left every crowd up, and the rows measured a host carrying hundreds
 // of machines (lab 44665519945, 2026-11-20).
 // mutate-lane: TestEveryProbeMeasuresATree
-func (m *Measurement) bootCrowd(n int, load string, nice int) (func(), error) {
+func (m *Measurement) bootCrowd(ctx context.Context, n int, load string, nice int) (func(), error) {
 	var crowd []*Machine
 	stop := func() {
 		for _, mc := range crowd {
@@ -92,7 +90,7 @@ func (m *Measurement) bootCrowd(n int, load string, nice int) (func(), error) {
 		}
 	}
 	for i := range n {
-		mc, cid, _, err := m.bootLoggedIn(fmt.Sprintf("crowd%d.qcow2", i))
+		mc, cid, _, err := m.bootLoggedIn(ctx, fmt.Sprintf("crowd%d.qcow2", i))
 		if mc != nil {
 			crowd = append(crowd, mc)
 		}
@@ -140,24 +138,25 @@ func renice(pid, nice int) error {
 // logged into. A machine that started is returned with any error.
 // mutate-lane: TestEveryProbeMeasuresATree, whose density crowds boot real machines: an overlay a
 // test can make here is edited through NBD, which only the VM lane has.
-func (m *Measurement) bootLoggedIn(name string) (*Machine, uint32, time.Duration, error) {
-	overlay, err := m.Overlay(name, m.Key.Edits()...)
+func (m *Measurement) bootLoggedIn(ctx context.Context, name string) (*Machine, uint32, time.Duration, error) {
+	ws, err := m.Workspace(name)
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	cid := NewCID()
 	qmp := filepath.Join(m.Socks, name+".qmp")
-	args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--console", "file:" + m.Dir + "/" + name + ".console",
-		"--append", m.Tree.Cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
 	t0 := time.Now()
-	mc, err := m.Launch(nil, m.BootArgs(overlay, args...)...)
+	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, qmp, "--console", "file:"+m.Dir+"/"+name+".console")
 	if err != nil {
-		return nil, 0, 0, err
+		return mc, 0, 0, err
 	}
 	plugged := m.Plug(qmp)
 	login, err := m.Key.LoggedIn(mc, cid, t0)
 	if err != nil {
 		return mc, 0, 0, err
 	}
-	return mc, cid, login, plugged()
+	if err := plugged(); err != nil {
+		return mc, 0, 0, err
+	}
+	return mc, cid, login, handedOff()
 }
