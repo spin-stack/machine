@@ -19,10 +19,14 @@ programs walked its 43,000 records some 250 times.
 Before such an update, look the records up by the entries of the ops'
 hashes and hand ftrace_rec_iter, and through it the arch's
 ftrace_replace_code(), that sorted list instead of every record. The
-generic ftrace_replace_code() goes through the iterator too. An ops
-that shares the global hash, traces every function, or comes from an
-empty hash, and an update that finds no memory for the list, visits
-every record as before.
+generic ftrace_replace_code() goes through the iterator too. The list
+is made where both hashes are known to be alive: in ftrace_startup()
+and ftrace_shutdown(), and in ftrace_ops_update_code() before the old
+filter hash is freed. Other callers of ftrace_run_modify_code(), such
+as the function probe removal, whose old hash is already queued for
+freeing, visit every record as before. So do an ops that shares the
+global hash, one that traces every function or came from an empty
+hash, and an update that finds no memory for the list.
 
 Measured in a KVM guest of spin's release kernel, one vCPU, attaching
 the 56 LSM programs of shirudo's two objects that do not guard bpf():
@@ -31,7 +35,8 @@ __ftrace_hash_rec_update() 16%; this patch took the 56 attaches from
 103.8-113.7 ms to 17.9-18.6 ms (5 boots each, interleaved).
 enabled_functions and each program's run count match the unpatched
 kernel after attaching, tracing a hooked function, detaching half and
-detaching all.
+detaching all, and while function probes are added and removed.
+Under KASAN and lockdep the same sequence reports nothing.
 
 Upstream relevance: upstream has the same walks; any user that attaches
 many fentry, fexit or LSM programs one by one pays them per attach.
@@ -40,14 +45,14 @@ Local patch for this machine. Not upstream.
 
 Assisted-by: Claude:claude-opus-5-5
 ---
- kernel/trace/ftrace.c | 113 ++++++++++++++++++++++++++++++++++++++++--
- 1 file changed, 110 insertions(+), 3 deletions(-)
+ kernel/trace/ftrace.c | 129 ++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 123 insertions(+), 6 deletions(-)
 
 diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
-index a41ac4fb9..18e47ca43 100644
+index a41ac4fb9..82d1b68e2 100644
 --- a/kernel/trace/ftrace.c
 +++ b/kernel/trace/ftrace.c
-@@ -2850,10 +2850,101 @@ __ftrace_replace_code(struct dyn_ftrace *rec, bool enable)
+@@ -2850,10 +2850,103 @@ __ftrace_replace_code(struct dyn_ftrace *rec, bool enable)
  	return -1; /* unknown ftrace bug */
  }
  
@@ -57,7 +62,7 @@ index a41ac4fb9..18e47ca43 100644
 + * Protected by ftrace_lock.
 + */
 +static struct dyn_ftrace **ftrace_update_recs;
-+static int ftrace_update_nr;
++static unsigned int ftrace_update_nr;
 +
 +static int ftrace_cmp_rec_addrs(const void *a, const void *b)
 +{
@@ -69,8 +74,9 @@ index a41ac4fb9..18e47ca43 100644
 +	return x->ip > y->ip;
 +}
 +
-+static int ftrace_add_hash_recs(struct dyn_ftrace **recs, int nr,
-+				struct ftrace_hash *hash)
++static unsigned int ftrace_add_hash_recs(struct dyn_ftrace **recs,
++					 unsigned int nr,
++					 struct ftrace_hash *hash)
 +{
 +	struct ftrace_func_entry *entry;
 +	struct dyn_ftrace *rec;
@@ -90,34 +96,33 @@ index a41ac4fb9..18e47ca43 100644
 +/*
 + * Starting, shutting down or changing the filter of an ops with a hash
 + * of its own, one that names functions and does not trace them all,
-+ * changes the state of no record outside that hash, before and after
-+ * the change. Have the update that follows visit those records only,
-+ * looked up by the hash's entries, instead of every record in the
-+ * kernel. Without the memory to list them, it visits every record.
++ * changes the state of no record outside that hash and @old_hash, the
++ * filter it had before a change, or NULL. Have the update that follows
++ * visit those records only, looked up by the hashes' entries, instead
++ * of every record in the kernel. Without the memory to list them, it
++ * visits every record.
++ *
++ * Both hashes must stay alive until ftrace_update_recs_release().
 + */
-+static void ftrace_update_recs_collect(struct ftrace_ops *ops)
++static void ftrace_update_recs_collect(struct ftrace_ops *ops,
++				       struct ftrace_hash *old_hash)
 +{
-+	struct ftrace_hash *new_hash, *old_hash = NULL;
++	struct ftrace_hash *new_hash;
 +	struct dyn_ftrace **recs;
-+	int nr, i, j;
++	unsigned int nr, i, j;
++
++	lockdep_assert_held(&ftrace_lock);
 +
 +	new_hash = rcu_dereference_protected(ops->func_hash->filter_hash,
 +					     lockdep_is_held(&ftrace_lock));
 +	if (ops->func_hash == &global_ops.local_hash ||
 +	    ftrace_hash_empty(new_hash))
 +		return;
-+
-+	if (ops->flags & (FTRACE_OPS_FL_MODIFYING | FTRACE_OPS_FL_REMOVING)) {
-+		old_hash = rcu_dereference_protected(ops->old_hash.filter_hash,
-+						     lockdep_is_held(&ftrace_lock));
-+		if (ftrace_hash_empty(old_hash))
-+			return;
-+		if (old_hash == new_hash)
-+			old_hash = NULL;
-+	}
++	if (old_hash == new_hash)
++		old_hash = NULL;
 +
 +	nr = new_hash->count + (old_hash ? old_hash->count : 0);
-+	recs = kmalloc_array(nr, sizeof(*recs), GFP_KERNEL);
++	recs = kvmalloc_array(nr ?: 1, sizeof(*recs), GFP_KERNEL);
 +	if (!recs)
 +		return;
 +
@@ -137,7 +142,9 @@ index a41ac4fb9..18e47ca43 100644
 +
 +static void ftrace_update_recs_release(void)
 +{
-+	kfree(ftrace_update_recs);
++	lockdep_assert_held(&ftrace_lock);
++
++	kvfree(ftrace_update_recs);
 +	ftrace_update_recs = NULL;
 +	ftrace_update_nr = 0;
 +}
@@ -150,7 +157,7 @@ index a41ac4fb9..18e47ca43 100644
  	bool enable = mod_flags & FTRACE_MODIFY_ENABLE_FL;
  	int schedulable = mod_flags & FTRACE_MODIFY_MAY_SLEEP_FL;
  	int failed;
-@@ -2861,7 +2952,8 @@ void __weak ftrace_replace_code(int mod_flags)
+@@ -2861,7 +2954,8 @@ void __weak ftrace_replace_code(int mod_flags)
  	if (unlikely(ftrace_disabled))
  		return;
  
@@ -160,7 +167,7 @@ index a41ac4fb9..18e47ca43 100644
  
  		if (skip_record(rec))
  			continue;
-@@ -2874,7 +2966,7 @@ void __weak ftrace_replace_code(int mod_flags)
+@@ -2874,7 +2968,7 @@ void __weak ftrace_replace_code(int mod_flags)
  		}
  		if (schedulable)
  			cond_resched();
@@ -169,7 +176,17 @@ index a41ac4fb9..18e47ca43 100644
  }
  
  struct ftrace_rec_iter {
-@@ -2903,6 +2995,9 @@ struct ftrace_rec_iter *ftrace_rec_iter_start(void)
+@@ -2887,7 +2981,8 @@ struct ftrace_rec_iter {
+  *
+  * Returns: an iterator handle that is used to iterate over all
+  * the records that represent address locations where functions
+- * are traced.
++ * are traced, or, during an update that changes only the records an
++ * ops covers, over those records only.
+  *
+  * May return NULL if no records are available.
+  */
+@@ -2903,6 +2998,9 @@ struct ftrace_rec_iter *ftrace_rec_iter_start(void)
  	iter->pg = ftrace_pages_start;
  	iter->index = 0;
  
@@ -179,7 +196,15 @@ index a41ac4fb9..18e47ca43 100644
  	/* Could have empty pages */
  	while (iter->pg && !iter->pg->index)
  		iter->pg = iter->pg->next;
-@@ -2923,6 +3018,9 @@ struct ftrace_rec_iter *ftrace_rec_iter_next(struct ftrace_rec_iter *iter)
+@@ -2917,12 +3015,16 @@ struct ftrace_rec_iter *ftrace_rec_iter_start(void)
+  * ftrace_rec_iter_next - get the next record to process.
+  * @iter: The handle to the iterator.
+  *
+- * Returns: the next iterator after the given iterator @iter.
++ * Returns: the next iterator after the given iterator @iter, in the
++ * set of records ftrace_rec_iter_start() chose.
+  */
+ struct ftrace_rec_iter *ftrace_rec_iter_next(struct ftrace_rec_iter *iter)
  {
  	iter->index++;
  
@@ -189,7 +214,13 @@ index a41ac4fb9..18e47ca43 100644
  	if (iter->index >= iter->pg->index) {
  		iter->pg = iter->pg->next;
  		iter->index = 0;
-@@ -2946,6 +3044,9 @@ struct ftrace_rec_iter *ftrace_rec_iter_next(struct ftrace_rec_iter *iter)
+@@ -2942,10 +3044,14 @@ struct ftrace_rec_iter *ftrace_rec_iter_next(struct ftrace_rec_iter *iter)
+  * ftrace_rec_iter_record - get the record at the iterator location
+  * @iter: The current iterator location
+  *
+- * Returns: the record that the current @iter is at.
++ * Returns: the record that the current @iter is at, in the set of
++ * records ftrace_rec_iter_start() chose.
   */
  struct dyn_ftrace *ftrace_rec_iter_record(struct ftrace_rec_iter *iter)
  {
@@ -199,33 +230,44 @@ index a41ac4fb9..18e47ca43 100644
  	return &iter->pg->records[iter->index];
  }
  
-@@ -3097,7 +3198,9 @@ static void ftrace_run_modify_code(struct ftrace_ops *ops, int command,
- 	ops->flags |= FTRACE_OPS_FL_MODIFYING;
- 	ops->old_hash.filter_hash = old_hash->filter_hash;
- 	ops->old_hash.notrace_hash = old_hash->notrace_hash;
-+	ftrace_update_recs_collect(ops);
- 	ftrace_run_update_code(command);
-+	ftrace_update_recs_release();
- 	ops->old_hash.filter_hash = NULL;
- 	ops->old_hash.notrace_hash = NULL;
- 	ops->flags &= ~FTRACE_OPS_FL_MODIFYING;
-@@ -3212,7 +3315,9 @@ int ftrace_startup(struct ftrace_ops *ops, int command)
+@@ -3212,7 +3318,9 @@ int ftrace_startup(struct ftrace_ops *ops, int command)
  	if (ftrace_hash_rec_enable(ops))
  		command |= FTRACE_UPDATE_CALLS;
  
-+	ftrace_update_recs_collect(ops);
++	ftrace_update_recs_collect(ops, NULL);
  	ftrace_startup_enable(command);
 +	ftrace_update_recs_release();
  
  	/*
  	 * If ftrace is in an undefined state, we just remove ops from list
-@@ -3275,7 +3380,9 @@ int ftrace_shutdown(struct ftrace_ops *ops, int command)
+@@ -3275,7 +3383,9 @@ int ftrace_shutdown(struct ftrace_ops *ops, int command)
  	ops->old_hash.filter_hash = ops->func_hash->filter_hash;
  	ops->old_hash.notrace_hash = ops->func_hash->notrace_hash;
  
-+	ftrace_update_recs_collect(ops);
++	ftrace_update_recs_collect(ops, NULL);
  	ftrace_run_update_code(command);
 +	ftrace_update_recs_release();
  
  	/*
  	 * If there's no more ops registered with ftrace, run a
+@@ -5115,13 +5225,20 @@ ftrace_match_records(struct ftrace_hash *hash, char *buff, int len)
+ static void ftrace_ops_update_code(struct ftrace_ops *ops,
+ 				   struct ftrace_ops_hash *old_hash)
+ {
++	struct ftrace_hash *old_filter;
+ 	struct ftrace_ops *op;
+ 
+ 	if (!ftrace_enabled)
+ 		return;
+ 
+ 	if (ops->flags & FTRACE_OPS_FL_ENABLED) {
++		/* An old filter that traced every function touched every record */
++		old_filter = rcu_dereference_protected(old_hash->filter_hash,
++						       lockdep_is_held(&ftrace_lock));
++		if (!ftrace_hash_empty(old_filter))
++			ftrace_update_recs_collect(ops, old_filter);
+ 		ftrace_run_modify_code(ops, FTRACE_UPDATE_CALLS, old_hash);
++		ftrace_update_recs_release();
+ 		return;
+ 	}
+ 
