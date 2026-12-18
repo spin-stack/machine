@@ -18,6 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/spin-stack/machine/internal/build"
 	"github.com/spin-stack/machine/machine"
@@ -68,6 +71,8 @@ type spinMachine struct {
 	Extensions []struct{ Serial, Path string }
 
 	plan string
+	// tpm is the TPM spin's runner enrolled for the machine, which each boot is given a copy of.
+	tpm string
 	// flags are spin-machine boot's for Spec (spinBoot), without what each boot gives its own.
 	flags []string
 }
@@ -134,10 +139,14 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if err != nil {
 		return nil, err
 	}
+	shirudo := filepath.Join(dir, "shirudo.qcow2")
+	if err := sealExtension(shirudo); err != nil {
+		return nil, err
+	}
 	plan := filepath.Join(dir, "plan.json")
 	out, err := exec.CommandContext(ctx, spin.Runner(), "lab", "machine", "--machine", t.Dir, "--state", filepath.Join(dir, "state"),
 		"--guest", machineShirudo, "--root", t.Rootfs(), "--supervisor", supervisor,
-		"--shirudo-bootstrap", filepath.Join(dir, "bootstrap.pb"), "--shirudo-extension", filepath.Join(dir, "shirudo.qcow2")).Output()
+		"--shirudo-bootstrap", filepath.Join(dir, "bootstrap.pb"), "--shirudo-extension", shirudo).Output()
 	if err != nil {
 		return nil, fmt.Errorf("spin's runner making the machine: %w: %s", err, stderrOf(err))
 	}
@@ -154,6 +163,11 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	}
 	if err := t.samePCRs(sm); err != nil {
 		return nil, fmt.Errorf("spin %s's machine: %w", spin.Version, err)
+	}
+	// A start enrolls its workspace's TPM before it launches the machine: spin's runner did, making
+	// the machine, and each boot gets a copy of it, a new workspace's.
+	if sm.tpm, err = spinTPM(spin, t, filepath.Join(dir, "state")); err != nil {
+		return nil, err
 	}
 	sum, err := build.FileSHA256(sm.Spec.Initrd)
 	if err != nil {
@@ -216,7 +230,38 @@ func standInSupervisor(t *Tree, spin *Spin, dir string) (string, error) {
 	if err := run(t.QEMUImg(), "convert", "-f", "raw", "-O", "qcow2", raw, ext); err != nil {
 		return "", err
 	}
-	return ext, os.Chmod(ext, 0o444)
+	return ext, sealExtension(ext)
+}
+
+// sealExtension makes the extension file at path what a host hands spin's runner: read-only, which
+// `runner lab machine` requires of an extension, and measured by fs-verity, the digest `runner lab
+// handoff` claims the launch with (spin-stack/spin#3484). The scratch's filesystem must support
+// fs-verity, as a spin host's does.
+func sealExtension(path string) error {
+	if err := os.Chmod(path, 0o444); err != nil {
+		return fmt.Errorf("making the extension %s read-only: %w", path, err)
+	}
+	if err := enableVerity(path); err != nil {
+		return fmt.Errorf("measuring the extension %s by fs-verity, which spin's handoff claims it by: %w", path, err)
+	}
+	return nil
+}
+
+// enableVerity turns fs-verity on for the file at path, SHA-256 over 4 KiB blocks as `fsverity
+// enable` does by default; a file that has it already is left as it is. A test whose scratch is a
+// tmpfs, which has no fs-verity, records what it is asked instead.
+var enableVerity = func(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	arg := unix.FsverityEnableArg{Version: 1, Hash_algorithm: unix.FS_VERITY_HASH_ALG_SHA256, Block_size: 4096}
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.FS_IOC_ENABLE_VERITY, uintptr(unsafe.Pointer(&arg))) //nolint:gosec // the ioctl's argument, as the kernel takes it
+	if errno != 0 && errno != unix.EEXIST {
+		return errno
+	}
+	return nil
 }
 
 // spinBoot is spin-machine boot's flags for sm on tree t, with options o, or why the lab cannot
@@ -363,14 +408,29 @@ var spinNeeds = []Need{{"boot", "release"}, {"boot", "held"}, {"boot", "qmp"}, {
 	{"boot", "max-memory"}, {"boot", "hotplug-disks"}, {"attach", "disk-serial"}, {"attach", "disk-readonly"},
 	{"start", "disk"}, {"start", "disk-serial"}, {"pcrs", "tpm"}}
 
-// spinTPM is a TPM enrolled by spin's runner as a start enrolls a workspace's before its launch,
-// in a directory of m's: what a boot of m's spin machine is given.
-func (m *Measurement) spinTPM() (string, error) {
-	out, err := exec.Command(m.Spin.Runner(), "lab", "tpm", "--machine", m.Tree.Dir, "--state", filepath.Join(m.Dir, "spin")).Output()
+// spinTPM is the TPM spin's runner enrolled for tree t's machine under state, as a start enrolls
+// a workspace's before its launch. A runner from before spin-stack/spin#3484 enrolls it when asked
+// here; a later one enrolled it making the machine, and says where.
+func spinTPM(spin *Spin, t *Tree, state string) (string, error) {
+	out, err := exec.Command(spin.Runner(), "lab", "tpm", "--machine", t.Dir, "--state", state).Output()
 	if err != nil {
 		return "", fmt.Errorf("spin's runner enrolling the TPM: %w: %s", err, stderrOf(err))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// spinTPM is a copy of the TPM spin's runner enrolled for m's spin machine, in a directory of m's:
+// a new workspace's, which is what a boot of it is given. Each boot writes its TPM's state, and the
+// next must not start from what one before it wrote.
+func (m *Measurement) spinTPM() (string, error) {
+	dir := filepath.Join(m.Dir, "spin-tpm")
+	if err := os.RemoveAll(dir); err != nil {
+		return "", err
+	}
+	if err := os.CopyFS(dir, os.DirFS(m.spin.tpm)); err != nil {
+		return "", fmt.Errorf("copying the TPM spin's runner enrolled: %w", err)
+	}
+	return dir, nil
 }
 
 // launchSpin boots m's spin machine as a spin start does, the root overlay at overlay: held, its
