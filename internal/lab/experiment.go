@@ -126,6 +126,9 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		}
 		m := &Measurement{Tree: t, Row: row, Rep: rep, Options: treeOpts[t], Dir: dir, Socks: socks, Keep: e.Keep, Key: key, Spin: spin, spin: spins[t],
 			values: map[string]float64{}, detail: map[string]float64{}, log: e.Log}
+		if m.spin != nil { // spin's login is the owner's key, certified by the installation's CA
+			m.Key = key.Certified()
+		}
 		m.Cleanup(removeAll(dir))
 		m.Cleanup(removeAll(socks))
 		made = append(made, m)

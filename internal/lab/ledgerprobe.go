@@ -123,7 +123,7 @@ type ledgerProbe struct{}
 
 func (ledgerProbe) Name() string { return ledgerName }
 func (ledgerProbe) About() string {
-	return "a boot accounted for from the moment before QEMU is exec'd to the first login, from a scheduler trace from the kernel's start: ledgers kept beside result.json"
+	return "a boot accounted for from the moment before QEMU is exec'd to the first login, from a scheduler trace from the kernel's start: ledgers kept beside result.json; on the lab's machine, not spin's: its traceable kernel boots at --lockdown=kernel, a flag of the machine spin's Spec fixes"
 }
 func (ledgerProbe) Options() []Option     { return shape }
 func (ledgerProbe) Rows(Options) []string { return []string{"boot"} }

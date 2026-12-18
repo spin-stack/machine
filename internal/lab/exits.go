@@ -51,13 +51,11 @@ func (exitsProbe) Name() string { return exitsName }
 func (exitsProbe) About() string {
 	return "the VM exits of one cold boot to the first login, by reason, from QEMU's query-stats and the host's kvm_exit traced as root: detail kept beside result.json"
 }
-func (exitsProbe) Options() []Option     { return shape }
+func (exitsProbe) Options() []Option     { return onSpinsMachine() }
 func (exitsProbe) Rows(Options) []string { return []string{"boot"} }
 func (exitsProbe) Phases() int           { return 1 }
 
-func (exitsProbe) Needs(o Options) []Need {
-	return append(append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "qmp"}, Need{"boot", "append"}), plugNeeds(o)...)
-}
+func (exitsProbe) Needs(o Options) []Need { return bootsNeeds(o) }
 
 func (exitsProbe) Metrics() []Metric {
 	return []Metric{
@@ -153,11 +151,11 @@ func asRootSh(script string) (string, error) {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (exitsProbe) Measure(_ context.Context, m *Measurement) error {
+func (exitsProbe) Measure(ctx context.Context, m *Measurement) error {
 	if m.Keep == "" {
 		return fmt.Errorf("the exits probe keeps its histograms, and the experiment names no directory to keep them in")
 	}
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+	ws, err := m.Workspace("overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -170,12 +168,16 @@ func (exitsProbe) Measure(_ context.Context, m *Measurement) error {
 
 	cid := NewCID()
 	sock := filepath.Join(m.Socks, "m.qmp")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	t0 := time.Now()
-	mc, err := m.Launch(nil, m.BootArgs(overlay, "--vsock-cid", fmt.Sprint(cid), "--qmp", sock, "--append", m.Tree.Cmdline(m.Key.Init()))...)
+	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, sock)
+	if mc != nil {
+		defer mc.Stop()
+	}
 	if err != nil {
 		return err
 	}
-	defer mc.Stop()
 	plugged := m.Plug(sock)
 	login, err := m.Key.LoggedIn(mc, cid, t0)
 	if err != nil {
@@ -194,9 +196,12 @@ func (exitsProbe) Measure(_ context.Context, m *Measurement) error {
 	if err := plugged(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	stats, err := readKVMStats(ctx, sock)
+	if err := handedOff(); err != nil {
+		return err
+	}
+	statsCtx, cancelStats := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelStats()
+	stats, err := readKVMStats(statsCtx, sock)
 	if err != nil {
 		return err
 	}

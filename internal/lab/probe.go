@@ -118,6 +118,16 @@ var shape = []Option{
 	{"flags", "", "more spin-machine boot flags for every boot"},
 }
 
+// onSpinsMachine is shape on spin's machine unless a run asks for another, for a probe whose boot's
+// flags are each a launch's own, which spin's Spec takes (Measurement.Boot): what it measures is
+// then what spin boots (spin.go).
+func onSpinsMachine() []Option {
+	o := slices.Clone(shape)
+	o[slices.IndexFunc(o, func(o Option) bool { return o.Name == "machine" })] = Option{"machine", machineSpin,
+		"spin: the machine a spin host boots a shirudo workspace on, made by versions.yaml's spin; shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"}
+	return o
+}
+
 // shapeBefore is the shape every probe booted before shape was spin's, which a record from then
 // does not name.
 const shapeBefore = "2 vCPUs, 2048 MiB, no hotplug disks"
@@ -283,6 +293,75 @@ func (m *Measurement) BootArgs(overlay string, extra ...string) []string {
 	args = append(args, m.Options.Fields("flags")...)
 	args = append(args, m.Tree.Manifest.Boot...)
 	return append(args, m.shirudoFlags()...)
+}
+
+// Workspace is what a boot of m's machine is given before its clock starts, as a start has it
+// before its launch: the root's overlay, and on spin's machine a copy of the TPM spin's runner
+// enrolled (spinTPM).
+type Workspace struct{ Overlay, tpm string }
+
+// Workspace makes a fresh one of m's machine at m.Dir/name, its overlay with what a boot needs to be
+// logged into with m.Key - on spin's machine, its own (spinEdits) - and the edits given.
+// mutate-lane: TestEveryProbeMeasuresATree, which edits the overlay through NBD as only the VM lane can
+func (m *Measurement) Workspace(name string, edits ...Edit) (Workspace, error) {
+	login := m.Key.Edits()
+	if m.spin != nil {
+		login = spinEdits(m.Key)
+	}
+	overlay, err := m.Overlay(name, append(login, edits...)...)
+	if err != nil || m.spin == nil {
+		return Workspace{Overlay: overlay}, err
+	}
+	tpm, err := m.spinTPM()
+	return Workspace{Overlay: overlay, tpm: tpm}, err
+}
+
+// Boot launches the machine m's options boot on ws, its guest's vsock at cid and its monitor at
+// qmp: spin's as a start launches it, in one spin-machine boot of spin's Spec
+// (spinMachine.bootArgs), or the lab's own (BootArgs) with the login's init. extra are the probe's
+// flags, each a launch's own, which spin's Spec takes as the lab's machine does. Every boot opens
+// its monitor, as spin's does: Plug sizes the guest through it, and a probe reads it.
+//
+// spin's runner asks spin's guest to hand off beside the boot, until ctx ends; handedOff says
+// whether it did, and a measurement of one that did not is lost. The lab's machine hands off as
+// its init does, and its handedOff is always nil. A miss after the launch returns the machine with
+// it, for the caller to stop.
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, cid uint32, qmp string, extra ...string) (mc *Machine, handedOff func() error, err error) {
+	if m.spin == nil {
+		args := append([]string{"--vsock-cid", strconv.FormatUint(uint64(cid), 10), "--qmp", qmp, "--append", m.Tree.Cmdline(m.Key.Init())}, extra...)
+		mc, err := m.Launch(stdout, m.BootArgs(ws.Overlay, args...)...)
+		return mc, func() error { return nil }, err
+	}
+	if mc, err = m.Launch(stdout, m.spin.bootArgs(m.Tree, m.Options, ws.Overlay, ws.tpm, qmp, cid, extra...)...); err != nil {
+		return nil, nil, err
+	}
+	done := make(chan error, 1)
+	// ctx-lifetime: the caller's; the handoff's runner is killed when it ends
+	go func() {
+		out, err := exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)).CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
+		}
+		done <- err
+	}()
+	return mc, func() error {
+		if err := <-done; err != nil {
+			return Miss("spin's runner did not see the guest hand off: %v", err)
+		}
+		return nil
+	}, nil
+}
+
+// bootsNeeds are what a probe that boots through Boot runs with options o: spin's Spec booted
+// (spinNeeds) on spin's machine, and otherwise the lab's own with more, the probe's launch flags.
+// Both size the guest when o asks.
+func bootsNeeds(o Options, more ...Need) []Need {
+	if o["machine"] == machineSpin {
+		return append(slices.Clone(spinNeeds), plugNeeds(o)...)
+	}
+	needs := append(slices.Clone(bootNeeds), Need{"boot", "vsock-cid"}, Need{"boot", "qmp"}, Need{"boot", "append"})
+	return append(append(needs, more...), plugNeeds(o)...)
 }
 
 // plugNeeds are what Plug runs, when the options size the guest.

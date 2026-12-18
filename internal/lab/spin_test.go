@@ -317,7 +317,7 @@ func TestASpinMachinesTPMIsTheOneSpinsRunnerEnrolled(t *testing.T) {
 }
 
 // Each boot of a spin machine is given its own copy of the TPM spin's runner enrolled, as a new
-// workspace's: what a boot before it wrote to its copy is not in the next one's.
+// workspace's: what a boot before it or beside it wrote to its copy is not in the next one's.
 func TestEachBootOfASpinMachineHasACopyOfTheEnrolledTPM(t *testing.T) {
 	enrolled := t.TempDir()
 	write(t, filepath.Join(enrolled, "tpm2-00.permall"), []byte("enrolled"))
@@ -328,11 +328,15 @@ func TestEachBootOfASpinMachineHasACopyOfTheEnrolledTPM(t *testing.T) {
 	}
 	write(t, filepath.Join(dir, "tpm2-00.permall"), []byte("booted"))
 	write(t, filepath.Join(dir, "written"), nil)
-	if again, err := m.spinTPM(); err != nil || read(t, filepath.Join(again, "tpm2-00.permall")) != "enrolled" {
-		t.Errorf("the next boot's TPM = %q, %v; want the enrolled one again", again, err)
+	again, err := m.spinTPM()
+	if err != nil || again == dir || read(t, filepath.Join(again, "tpm2-00.permall")) != "enrolled" {
+		t.Errorf("the next boot's TPM = %q, %v; want the enrolled one again, beside %s", again, err, dir)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "written")); err == nil {
+	if _, err := os.Stat(filepath.Join(again, "written")); err == nil {
 		t.Error("the next boot's TPM holds what the boot before it wrote")
+	}
+	if read(t, filepath.Join(dir, "tpm2-00.permall")) != "booted" {
+		t.Error("the next boot's TPM took the place of one a boot beside it may be running on")
 	}
 	if read(t, filepath.Join(enrolled, "tpm2-00.permall")) != "enrolled" {
 		t.Error("a boot wrote to the TPM spin's runner enrolled")
@@ -412,6 +416,15 @@ func TestAnExperimentMakesSpinsMachineWithTheSpinItWasGiven(t *testing.T) {
 	if _, err := (Experiment{Probe: p, Trees: trees("A"), Reps: 1, Options: Options{"machine": machinePlain, "login": "lane"}, Spin: unfetchable,
 		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || len(p.calls) != 1 {
 		t.Errorf("a run on the plain machine: %v, measuring %v", err, p.calls)
+	}
+	if !slices.Equal(p.certified, []bool{false}) {
+		t.Errorf("a login to the plain machine is certified: %v", p.certified)
+	}
+	p = &spinProbe{recorder{phases: 1, rows: []string{"x"}}}
+	spin := spinMakes(t)
+	if _, err := (Experiment{Probe: p, Trees: []*Tree{spinTree(t, "A", true)}, Reps: 1, Spin: func(context.Context) (*Spin, error) { return spin, nil },
+		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || !slices.Equal(p.certified, []bool{true}) {
+		t.Errorf("a run on spin's machine: %v, its logins certified %v; want spin's, the owner's certificate", err, p.certified)
 	}
 }
 
@@ -581,6 +594,74 @@ func TestSpinsMachineIsMadeOnlyWhenTheTreeBootsItAsSpinMadeIt(t *testing.T) {
 		tc.edit(tree, o)
 		if sm, err := tree.makeSpin(t.Context(), spin, t.TempDir(), o, io.Discard); err == nil || !strings.Contains(err.Error(), tc.why) {
 			t.Errorf("%s: makeSpin = %+v, %v; want it refused saying %q", name, sm, err, tc.why)
+		}
+	}
+}
+
+// A probe's boot is spin's machine launched as a start launches it - spin's Spec, the workspace's
+// own TPM, the probe's launch flags - with spin's runner asked for the guest's handoff, which a
+// measurement waits for; on the lab's machine it is the lab's boot with the login's init.
+func TestABootIsSpinsLaunchOfItsSpecOrTheLabsOwn(t *testing.T) {
+	tree := spinTree(t, "A", true)
+	_, sm := spinRelease(t)
+	sm.spec, sm.plan, sm.tpm = "/m/spec.json", "/m/plan.json", t.TempDir()
+	spin := &Spin{Dir: t.TempDir()}
+	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$*\" = \"lab handoff --plan /m/plan.json --cid 11\" ]\n"))
+	m := &Measurement{Tree: tree, Options: spinShape(), Dir: t.TempDir(), Key: &Key{}, Spin: spin, spin: sm, log: io.Discard}
+	defer func() {
+		for _, f := range m.cleanup {
+			f()
+		}
+	}()
+	ws := Workspace{Overlay: "/o.qcow2", tpm: "/tpm1"}
+	mc, handedOff, err := m.Boot(t.Context(), nil, ws, 11, "/q", "--console", "file:/c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-mc.Done()
+	asked := strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
+	if want := sm.bootArgs(tree, spinShape(), "/o.qcow2", "/tpm1", "/q", 11, "--console", "file:/c"); !slices.Equal(asked, want) {
+		t.Errorf("spin's machine was booted with %q, want %q", asked, want)
+	}
+	if err := handedOff(); err != nil {
+		t.Errorf("a guest spin's runner saw hand off: %v", err)
+	}
+	if _, handedOff, err := m.Boot(t.Context(), nil, ws, 12, "/q"); err != nil || !isMiss(handedOff()) {
+		t.Errorf("a guest spin's runner did not see hand off is not lost: %v", err)
+	}
+
+	m.spin, m.Options = nil, Options{"memory": "2048", "cpus": "1", "max-memory": "0", "max-cpus": "0", "hotplug-disks": "0"}
+	mc, handedOff, err = m.Boot(t.Context(), nil, Workspace{Overlay: "/o.qcow2"}, 13, "/q", "--console", "file:/c")
+	if err != nil || handedOff() != nil {
+		t.Fatalf("the lab's machine: %v", err)
+	}
+	<-mc.Done()
+	asked = strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
+	if want := m.BootArgs("/o.qcow2", "--vsock-cid", "13", "--qmp", "/q", "--append", tree.Cmdline("/sbin/init"), "--console", "file:/c"); !slices.Equal(asked, want) {
+		t.Errorf("the lab's machine was booted with %q, want %q", asked, want)
+	}
+}
+
+// isMiss is whether err loses the measurement rather than failing the experiment.
+func isMiss(err error) bool {
+	var miss *MissError
+	return errors.As(err, &miss)
+}
+
+// Every probe boots spin's machine unless a run asks for another, or its About says why it boots
+// the lab's: a number taken on a machine no workspace boots can be a lab-only win (#1151).
+func TestEveryProbeBootsSpinsMachineOrSaysWhyNot(t *testing.T) {
+	for _, name := range ProbeNames() {
+		p := Probes[name]
+		o, err := settle(p, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch spin := o["machine"] == machineSpin; {
+		case spin && !slices.Equal(p.Needs(o)[:len(spinNeeds)], spinNeeds):
+			t.Errorf("%s boots spin's machine and does not run its Spec: %v", name, p.Needs(o))
+		case !spin && !strings.Contains(p.About(), "on the lab's machine, not spin's"):
+			t.Errorf("%s boots the lab's machine and does not say why: %q", name, p.About())
 		}
 	}
 }

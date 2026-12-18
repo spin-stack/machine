@@ -46,7 +46,7 @@ type restoreTogether struct{}
 
 func (restoreTogether) Name() string { return "restore-together" }
 func (restoreTogether) About() string {
-	return "ms from `spin-machine restore` into a QEMU started ahead to the first SSH login, with the row's number of restores let go at once on one host"
+	return "ms from `spin-machine restore` into a QEMU started ahead to the first SSH login, with the row's number of restores let go at once on one host; on the lab's machine, not spin's: spin's machine resumes through spin's own path, which the lab cannot drive yet (#1152)"
 }
 
 func (restoreTogether) Options() []Option {
