@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,87 +22,6 @@ import (
 
 	"github.com/spin-stack/machine/machine"
 )
-
-// fill sets every leaf of v to a value that is not its zero.
-func fill(v reflect.Value) {
-	switch v.Kind() {
-	case reflect.Struct:
-		for i := range v.NumField() {
-			if v.Type().Field(i).IsExported() {
-				fill(v.Field(i))
-			}
-		}
-	case reflect.String:
-		v.SetString("x")
-	case reflect.Int:
-		v.SetInt(7)
-	case reflect.Bool:
-		v.SetBool(true)
-	case reflect.Array:
-		fill(v.Index(0))
-	case reflect.Uint8:
-		v.SetUint(7)
-	case reflect.Slice:
-		s := reflect.MakeSlice(v.Type(), 1, 1)
-		fill(s.Index(0))
-		v.Set(s)
-	default:
-		panic("fill: a machine.Spec leaf of kind " + v.Kind().String())
-	}
-}
-
-// Every field of a machine.Spec spin's runner writes is one the lab boots as spin made it, one the
-// tree's release decides and is held to, or drift that stops the experiment: a field machine.Spec
-// gains is drift until the lab boots it, so the lab never boots a machine spin did not make.
-func TestEveryFieldOfASpinMachineIsBootedOrRefused(t *testing.T) {
-	var made machine.Spec
-	fill(reflect.ValueOf(&made).Elem())
-	made.Cmdline.Quiet = !machine.DefaultCmdline().Quiet // the command line's defaults are the release's
-	booted := map[string]bool{}
-	for _, f := range spinFields(made, machine.Spec{}, "") {
-		if f.drift == "" {
-			booted[f.name] = true
-		}
-	}
-	want := map[string]bool{"Initrd": true, "BootCPUs": true, "MaxCPUs": true, "Memory.BaseMB": true, "Memory.CeilingMB": true,
-		"HotplugDisks": true, "Places": true, "Cmdline.Init": true, "Cmdline.Extra": true, "Cmdline.Lockdown": true,
-		"TPM.Kernel": true, "TPM.Initrd": true}
-	if !reflect.DeepEqual(booted, want) {
-		t.Errorf("against a release that sets nothing, the fields booted as spin set them are %v, not %v", booted, want)
-	}
-	// What the release decides is drift only where it differs from the tree's.
-	released := made
-	released.TPM.SWTPM = "x"
-	released.Cmdline.Console, released.Cmdline.Quiet, released.Cmdline.LogLevel = machine.DefaultCmdline().Console, machine.DefaultCmdline().Quiet, machine.DefaultCmdline().LogLevel
-	var drift []string
-	for _, f := range spinFields(released, made, "x") {
-		if f.drift != "" {
-			drift = append(drift, f.name)
-		}
-	}
-	for _, d := range drift {
-		if strings.HasPrefix(d, "QEMU") || d == "Kernel" || d == "Firmware" || d == "BIOS" || d == "CPU" || d == "CPUWithout" ||
-			d == "Accel" || d == "TPM.SWTPM" || strings.HasPrefix(d, "Cmdline.Console") || d == "Cmdline.Quiet" || d == "Cmdline.LogLevel" {
-			t.Errorf("%s is the tree's release's, and is drift where spin's is the same", d)
-		}
-	}
-	// Each boot's own and what spin must leave alone are drift whenever spin sets them.
-	for _, name := range []string{"VsockCID", "Monitors", "Console", "TPM.State", "NICs", "Restore", "Cmdline.Root"} {
-		if !strings.Contains(strings.Join(drift, " "), name) {
-			t.Errorf("%s set by spin is not drift: %v", name, drift)
-		}
-	}
-}
-
-// A tree's or a run's boot flag that spin's machine gives is refused, as spin-machine would boot
-// the last one given; any other flag is the experiment's.
-func TestAFlagSpinsMachineGivesIsNotGivenAgain(t *testing.T) {
-	got := overriding([]string{"--append", "ftrace=x", "--lockdown=none", "--net", "-v", "--cpu=host"})
-	want := []string{"--append is spin's, and the tree or the run gives its own", "--lockdown is spin's, and the tree or the run gives its own"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("overriding = %q, want %q", got, want)
-	}
-}
 
 // The login to spin's machine is a certificate of the experiment's CA for spin's owner principal,
 // the one spin's sshd lets in, and the CA is what the overlay installs as the user CA.
@@ -201,8 +119,9 @@ func sealed(t *testing.T) *[]string {
 }
 
 // spinTree is a tree named name, of spinRelease's release, of which spinMakes's spin makes
-// spinRelease's machine: one the firmware measures as the lab's boot of it when made is true, and
-// otherwise not, which spin's machine cannot be made with (samePCRs).
+// spinRelease's machine: one the tree's spin-machine boots when made is true, and otherwise
+// refuses, as a spin-machine with no boot --spec does. The spin-machine keeps what it was asked,
+// one argument a line, in spin-machine.args beside it.
 func spinTree(t *testing.T, name string, made bool) *Tree {
 	t.Helper()
 	tree, sm := spinRelease(t)
@@ -217,108 +136,17 @@ func spinTree(t *testing.T, name string, made bool) *Tree {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(tree.Dir, "spin.json"), b)
-	measured := ""
-	if made {
-		measured = measures(sm.Spec, tree.Manifest.Append)
+	answer := "exit 0"
+	if !made {
+		answer = "echo 'flag provided but not defined: -spec' >&2; exit 2"
 	}
-	write(t, pcrsSay(t, tree), []byte(measured))
+	write(t, tree.SpinMachine(), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+tree.SpinMachine()+".args\n"+answer+"\n"))
 	return tree
 }
 
 // spinShape is the run's shape spinRelease's machine is in.
 func spinShape() Options {
 	return Options{"cpus": "1", "max-cpus": "16", "memory": "2048", "max-memory": "8192", "hotplug-disks": "16"}
-}
-
-// spin's machine is booted with the flags that make what spin made, the tree's own parameters
-// after spin's; anything the lab would boot otherwise - a field the lab does not boot, a root it
-// does not bind, a shape the run does not ask for, a flag that would boot past spin's, or no
-// release to boot it with - is refused, each by itself, saying what.
-func TestSpinsMachineIsBootedAsSpinMadeItOrNotAtAll(t *testing.T) {
-	tree, sm := spinRelease(t)
-	got, err := spinBoot(tree, sm, spinShape())
-	want := []string{"--initrd", "/spin/initrd", "--init", "/sbin/vminitd", "--root", "", "--lockdown", sm.Spec.Cmdline.Lockdown.String(),
-		"--cpus", "1", "--max-cpus", "16", "--memory", "2048", "--max-memory", "8192", "--hotplug-disks", "16", "--disk-serial", "root",
-		"--append", "spin.a=1 lab.b=2"}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("spinBoot = %q, %v; want %q", got, err, want)
-	}
-	for name, tc := range map[string]struct {
-		edit func(*Tree, *spinMachine, Options)
-		why  string
-	}{
-		"a field the lab does not boot": {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.VsockCID = 3 }, "VsockCID: 3"},
-		"another QEMU":                  {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.QEMU = "/qemu" }, "QEMU: /qemu, and the tree's release has"},
-		"no root":                       {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.Places = nil }, "Places: []"},
-		"a second place": {func(_ *Tree, sm *spinMachine, _ Options) {
-			sm.Spec.Places = append(sm.Spec.Places, machine.Place{Serial: "b"})
-		}, "Places: ["},
-		"a read-only root":          {func(_ *Tree, sm *spinMachine, _ Options) { sm.Spec.Places[0].Readonly = true }, "Places: ["},
-		"a root not the one bound":  {func(_ *Tree, sm *spinMachine, _ Options) { sm.Root = "other" }, `one writable root, "other"`},
-		"another shape":             {func(_ *Tree, _ *spinMachine, o Options) { o["memory"] = "128" }, "the run's memory is 128, and spin boots 2048"},
-		"a tree's flag past spin's": {func(t *Tree, _ *spinMachine, _ Options) { t.Manifest.Boot = []string{"--lockdown=none"} }, "--lockdown is spin's"},
-		"a run's flag past spin's":  {func(_ *Tree, _ *spinMachine, o Options) { o["flags"] = "--append x" }, "--append is spin's"},
-		"no swtpm":                  {func(t *Tree, _ *spinMachine, _ Options) { _ = os.Remove(filepath.Join(t.Dir, "bin", "swtpm")) }, "swtpm"},
-		"no release":                {func(t *Tree, _ *spinMachine, _ Options) { t.Dir = filepath.Join(t.Dir, "none") }, "not a whole machine"},
-	} {
-		tree, sm := spinRelease(t)
-		o := spinShape()
-		tc.edit(tree, sm, o)
-		if got, err := spinBoot(tree, sm, o); err == nil || !strings.Contains(err.Error(), tc.why) || got != nil {
-			t.Errorf("%s: spinBoot = %q, %v; want it refused saying %q", name, got, err, tc.why)
-		}
-	}
-}
-
-// pcrsSay is a tree's spin-machine that prints what is in the file said, or fails when there is
-// none: a release's `spin-machine pcrs`, its answer the test's.
-func pcrsSay(t *testing.T, tree *Tree) (said string) {
-	t.Helper()
-	said = filepath.Join(t.TempDir(), "pcrs")
-	write(t, tree.SpinMachine(), []byte("#!/bin/sh\nexec cat "+said+"\n"))
-	return said
-}
-
-// measures is what the firmware measures of a boot of s with a TPM, the parameters appended after
-// spin's, as `spin-machine pcrs` prints it.
-func measures(s machine.Spec, appended string) string {
-	s.Cmdline.Extra = append(slices.Clone(s.Cmdline.Extra), strings.Fields(appended)...)
-	s.TPM.State = "/a/tpm"
-	var b strings.Builder
-	for _, bank := range machine.PCRBanks {
-		pcrs := s.PCRs(bank)
-		for _, pcr := range slices.Sorted(maps.Keys(pcrs)) {
-			fmt.Fprintf(&b, "%s %d %x\n", bank.Name, pcr, pcrs[pcr])
-		}
-	}
-	return b.String()
-}
-
-// The lab boots spin's machine only when what the firmware measures of its boot, the tree's own
-// parameters added, is what it measures of spin's machine with a TPM: a boot measured otherwise,
-// or not measured at all, is refused.
-func TestSpinsMachineIsMeasuredAsTheLabBootsIt(t *testing.T) {
-	tree, sm := spinRelease(t)
-	said := pcrsSay(t, tree)
-	want := measures(sm.Spec, "lab.b=2")
-	if want == "" {
-		t.Fatal("a machine with a TPM measures nothing")
-	}
-	write(t, said, []byte(want))
-	if err := tree.samePCRs(sm); err != nil {
-		t.Errorf("the boot measured as spin's machine: %v", err)
-	}
-	if sm.Spec.TPM.State != "" || len(sm.Spec.Cmdline.Extra) != 1 {
-		t.Errorf("measuring changed spin's machine: %+v", sm.Spec)
-	}
-	write(t, said, []byte(strings.Replace(want, "sha256 4 ", "sha256 4 00", 1)))
-	if err := tree.samePCRs(sm); err == nil || !strings.Contains(err.Error(), "spin's machine measures") {
-		t.Errorf("a boot measured otherwise: %v", err)
-	}
-	_ = os.Remove(said)
-	if err := tree.samePCRs(sm); err == nil || !strings.Contains(err.Error(), "its PCRs") {
-		t.Errorf("a boot not measured: %v", err)
-	}
 }
 
 // A spin machine is what spin's runner wrote of a shirudo guest: anything the lab's Spec has no
@@ -693,5 +521,66 @@ func TestAnExtensionIsSealedOnce(t *testing.T) {
 	}
 	if got, err := sealExtension(filepath.Join(dir, "none"), to); err == nil {
 		t.Errorf("an extension not made was sealed: %q", got)
+	}
+}
+
+// spin's machine is booted as spin's runner made it, in one spin-machine boot of its Spec: its root
+// bound and its extensions attached, the launch's own given, the tree's parameters after spin's,
+// then the probe's flags, the run's and the tree's.
+func TestSpinsMachineIsBootedAsOneLaunchOfItsSpec(t *testing.T) {
+	tree, sm := spinRelease(t)
+	sm.spec = "/m/spec.json"
+	sm.Extensions = []struct{ Serial, Path string }{{"supervisor", "/m/supervisor.qcow2"}, {"shirudo", "/m/shirudo.qcow2"}}
+	tree.Manifest.Boot = []string{"--tree"}
+	o := spinShape()
+	o["flags"] = "--run"
+	got := sm.bootArgs(tree, o, "/o.qcow2", "/tpm", "/q", 11, "--console", "file:/dev/stdout")
+	want := []string{"boot", "--spec", "/m/spec.json", "--release", tree.Dir, "--disk", "/o.qcow2", "--disk-serial", "root",
+		"--tpm", "/tpm", "--qmp", "/q", "--vsock-cid", "11", "--extension", "supervisor=/m/supervisor.qcow2",
+		"--extension", "shirudo=/m/shirudo.qcow2", "--append", "lab.b=2", "--console", "file:/dev/stdout", "--run", "--tree"}
+	if !slices.Equal(got, want) {
+		t.Errorf("bootArgs =\n%q\nwant\n%q", got, want)
+	}
+	tree.Manifest.Append = ""
+	if got := sm.bootArgs(tree, spinShape(), "/o", "/t", "/q", 9); slices.Contains(got, "--append") {
+		t.Errorf("a tree with no parameters of its own is booted with %q", got)
+	}
+}
+
+// spin's machine is made only when the tree's spin-machine boots its Spec with the flags a boot
+// gives, the run's shape is spin's, and no tree or run gives parameters past the tree's own; the
+// machine's Spec is written for the boot, as spin's runner made it.
+func TestSpinsMachineIsMadeOnlyWhenTheTreeBootsItAsSpinMadeIt(t *testing.T) {
+	spin := spinMakes(t)
+	tree := spinTree(t, "A", true)
+	dir := t.TempDir()
+	sm, err := tree.makeSpin(t.Context(), spin, dir, spinShape(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec machine.Spec
+	if err := readJSON(sm.spec, &spec); err != nil || !reflect.DeepEqual(spec, sm.Spec) {
+		t.Errorf("the Spec written for the boot is %+v, %v; want spin's %+v", spec, err, sm.Spec)
+	}
+	asked := strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
+	want := append([]string{"args"}, sm.bootArgs(tree, spinShape(), tree.Rootfs(), "-", filepath.Join(dir, "check.qmp"), 3)[1:]...)
+	if !slices.Equal(asked, want) {
+		t.Errorf("the tree's spin-machine was asked %q, want %q: its command line, booting nothing", asked, want)
+	}
+	for name, tc := range map[string]struct {
+		edit func(*Tree, Options)
+		made bool
+		why  string
+	}{
+		"a spin-machine that cannot boot it": {func(*Tree, Options) {}, false, "would not boot it: exit status 2: flag provided but not defined: -spec"},
+		"another shape":                      {func(_ *Tree, o Options) { o["memory"] = "128" }, true, "the run's memory is 128, and spin boots 2048"},
+		"a tree's parameters past its own":   {func(t *Tree, _ Options) { t.Manifest.Boot = []string{"--append=x"} }, true, "the tree or the run gives another"},
+		"a run's parameters past the tree's": {func(_ *Tree, o Options) { o["flags"] = "--append x" }, true, "the tree or the run gives another"},
+	} {
+		tree, o := spinTree(t, "A", tc.made), spinShape()
+		tc.edit(tree, o)
+		if sm, err := tree.makeSpin(t.Context(), spin, t.TempDir(), o, io.Discard); err == nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: makeSpin = %+v, %v; want it refused saying %q", name, sm, err, tc.why)
+		}
 	}
 }

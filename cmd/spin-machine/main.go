@@ -20,6 +20,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -258,7 +260,21 @@ type machineFlags struct {
 	profile  bool
 	extra    string
 	lockdown machine.Lockdown
+
+	// specFile is a machine another program composed, booted as it is (specOf).
+	specFile   string
+	extensions []machine.DiskPath
+	// given are the flags the command line set, which a Spec booted as it is takes only some of,
+	// filled in by visit once they are parsed.
+	given map[string]bool
+	visit func()
 }
+
+// launchFlags are what a launch of a Spec booted as it is gives it (--spec): where its disks and
+// state are, and its monitors, console and context id. Everything else is the Spec's, as the
+// program that composed it set it.
+var launchFlags = []string{"release", "disk", "disk-format", "disk-serial", "disk-under", "extension",
+	"vsock-cid", "qmp", "held", "restore", "tpm", "console", "append"}
 
 func (o *machineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.release, "release", "_output", "an unpacked release tree; every path below defaults out of it")
@@ -293,6 +309,18 @@ func (o *machineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.extra, "append", "", "extra kernel command line arguments")
 	fs.TextVar(&o.lockdown, "lockdown", machine.LockdownConfidentiality,
 		"the guest's lockdown and keyrings: confidentiality, sealed; shirudo, integrity with the .bpf and .dm-verity keyrings unsealed for shirudo's init to enroll in; kernel, the level the kernel forces, sealed")
+	fs.StringVar(&o.specFile, "spec", "", "a machine.Spec as JSON, composed by another program (spin's runner): booted as it is, the flags giving only a launch's own - "+
+		"--"+strings.Join(launchFlags, ", --")+" - and --append adding to its command line")
+	fs.Func("extension", "SERIAL=PATH: a read-only qcow2 attached to the hotplug controller before the boot, as a host attaches an extension; repeatable", func(v string) error {
+		serial, path, ok := strings.Cut(v, "=")
+		if !ok || serial == "" || path == "" {
+			return fmt.Errorf("%q is not SERIAL=PATH", v)
+		}
+		o.extensions = append(o.extensions, machine.DiskPath{Serial: serial, Readonly: true, Path: path, Format: "qcow2"})
+		return nil
+	})
+	o.given = map[string]bool{}
+	o.visit = func() { fs.Visit(func(f *flag.Flag) { o.given[f.Name] = true }) }
 }
 
 // printPCRs prints the PCRs spec's firmware extends, as they stand when its kernel starts: a line
@@ -317,6 +345,9 @@ const netMAC = "52:54:00:12:34:56"
 // here, naming the file — and not three seconds later as a QEMU that exits for
 // want of an option ROM.
 func (o *machineFlags) spec() (machine.Spec, error) {
+	if o.specFile != "" {
+		return o.specOf()
+	}
 	rel, err := machine.OpenRelease(o.release)
 	if err != nil {
 		return machine.Spec{}, err
@@ -402,6 +433,48 @@ func (o *machineFlags) spec() (machine.Spec, error) {
 	}
 	s.Cmdline = c
 
+	return s, nil
+}
+
+// specOf is the machine --spec holds, as the program that composed it made it, with the launch's
+// own from the flags: its context id, monitor, console and TPM's state, and --append after its
+// command line. A flag that would change the machine itself is refused, so nothing boots that the
+// Spec's author did not make; so is a Spec this spin-machine has no field for.
+func (o *machineFlags) specOf() (machine.Spec, error) {
+	if o.visit != nil {
+		o.visit()
+	}
+	for name := range o.given {
+		if name != "spec" && !slices.Contains(launchFlags, name) {
+			return machine.Spec{}, fmt.Errorf("--%s changes the machine, which --spec %s makes: with --spec, a flag gives only a launch's own", name, o.specFile)
+		}
+	}
+	b, err := os.ReadFile(o.specFile)
+	if err != nil {
+		return machine.Spec{}, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var s machine.Spec
+	if err := d.Decode(&s); err != nil {
+		return machine.Spec{}, fmt.Errorf("reading the machine in %s: %w", o.specFile, err)
+	}
+	if len(s.NICs) > 0 {
+		return machine.Spec{}, fmt.Errorf("the machine in %s has a NIC, and boot has no TAP to hand it", o.specFile)
+	}
+	s.VsockCID, s.Restore, s.Console = o.vsockCID, o.restore, o.console
+	s.Monitors = nil
+	if o.qmp != "" {
+		s.Monitors = []machine.Monitor{{Socket: o.qmp}}
+	}
+	s.TPM.State = o.tpm
+	if o.tpm != "" && s.TPM.SWTPM == "" {
+		return machine.Spec{}, fmt.Errorf("the machine in %s has no TPM for --tpm to keep the state of", o.specFile)
+	}
+	s.Cmdline.Extra = append(s.Cmdline.Extra, strings.Fields(o.extra)...)
+	if o.console == "" {
+		s.Cmdline.Console = ""
+	}
 	return s, nil
 }
 

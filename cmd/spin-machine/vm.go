@@ -133,6 +133,9 @@ func boot(s machine.Spec, o machineFlags) error {
 	if (o.held || o.restore) && o.qmp == "" {
 		return errors.New("boot: a machine started held is booted or restored over --qmp, and none was given")
 	}
+	if (o.held || o.restore) && len(o.extensions) > 0 {
+		return errors.New("boot: --extension is attached at the boot, and a machine started held is booted by another command")
+	}
 	signals, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	ctx, cancelStart := context.WithTimeout(signals, time.Minute)
@@ -140,6 +143,14 @@ func boot(s machine.Spec, o machineFlags) error {
 	stdin, err := consoleStdin(s.Console, os.Stdin)
 	if err != nil {
 		return err
+	}
+	// A boot's disks are opened before the exec, as spin's runner opens a workspace's.
+	var disks, exts []machine.Disk
+	defer func() { closeAll(disks, exts) }() // the machine holds its own copies
+	if !o.held && !o.restore {
+		if disks, exts, err = openBoot(o); err != nil {
+			return err
+		}
 	}
 	p, err := machine.Start(ctx, s, machine.StartOptions{
 		Stdin: stdin, Stdout: os.Stdout, Stderr: os.Stderr,
@@ -149,7 +160,7 @@ func boot(s machine.Spec, o machineFlags) error {
 		return err
 	}
 	if !o.held && !o.restore {
-		if err := bootWith(ctx, p, o.disks, o.release); err != nil {
+		if err := bootWith(ctx, p, disks, exts); err != nil {
 			p.Stop(context.WithoutCancel(ctx))
 			return err
 		}
@@ -181,15 +192,42 @@ func exitOf(e machine.Exit) error {
 	return nil
 }
 
-func bootWith(ctx context.Context, m machine.VM, d diskFlags, release string) error {
-	var disks []machine.Disk
-	if d.path != "-" {
-		disk, err := d.open(release)
+// openBoot opens what a boot of o binds and attaches: its disk, unless it has none, and its
+// extensions.
+func openBoot(o machineFlags) (disks, exts []machine.Disk, err error) {
+	if o.disks.path != "-" {
+		disk, err := o.disks.open(o.release)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		defer func() { _ = disk.Close() }() // the machine holds its own copies
 		disks = append(disks, disk)
+	}
+	for _, e := range o.extensions {
+		ext, err := machine.OpenDisk(e)
+		if err != nil {
+			closeAll(disks, exts)
+			return nil, nil, err
+		}
+		exts = append(exts, ext)
+	}
+	return disks, exts, nil
+}
+
+func closeAll(lists ...[]machine.Disk) {
+	for _, l := range lists {
+		for _, d := range l {
+			_ = d.Close()
+		}
+	}
+}
+
+// bootWith attaches exts to the hotplug controller and boots the machine with disks in its
+// places, over the one monitor, as spin's runner boots a workspace's machine.
+func bootWith(ctx context.Context, m machine.VM, disks, exts []machine.Disk) error {
+	for _, e := range exts {
+		if err := m.AttachDisk(ctx, e); err != nil {
+			return fmt.Errorf("attaching the extension %s: %w", e.Serial, err)
+		}
 	}
 	return m.Boot(ctx, disks...)
 }
@@ -236,7 +274,12 @@ func start(o startFlags) error {
 	defer func() { _ = m.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
-	return bootWith(ctx, m, o.disks, o.release)
+	disks, _, err := openBoot(machineFlags{disks: o.disks, release: o.release})
+	if err != nil {
+		return err
+	}
+	defer closeAll(disks) // the machine holds its own copies
+	return bootWith(ctx, m, disks, nil)
 }
 
 type saveFlags struct {

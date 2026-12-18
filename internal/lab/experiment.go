@@ -59,7 +59,7 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 	}
 	// A tree's machine is made before anything is measured: its shirudo machine the first time an
 	// experiment boots it, its manifest saying so in the result, and spin's by spin for each
-	// experiment that boots it, checked against what the lab boots (spinBoot, samePCRs).
+	// experiment that boots it, its Spec checked to boot on the tree as spin made it.
 	spins := map[*Tree]*spinMachine{}
 	defer func() {
 		for _, sm := range spins {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -388,4 +389,106 @@ func TestAppArmorPrintsTheProfileOfTheReleasesPasst(t *testing.T) {
 	if want := "profile spin-machine-passt \"" + filepath.Join(dir, "bin/passt") + "\" "; !strings.Contains(b.String(), want) {
 		t.Errorf("apparmor printed no %q:\n%s", want, b.String())
 	}
+}
+
+// A machine another program composed (--spec) is booted as it made it: the flags give only a
+// launch's own - its context id, monitor, console and TPM's state - and --append adds to its
+// command line. A flag that would change the machine, a field this spin-machine has not, a NIC it
+// has no TAP for, or a TPM state for a machine with no TPM is refused.
+func TestASpecIsBootedAsItIs(t *testing.T) {
+	dir := release(t)
+	rel, err := machine.OpenRelease(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed, err := rel.Spec("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed.Initrd, composed.BootCPUs, composed.MaxCPUs, composed.HotplugDisks = "/spin/initrd", 1, 16, 16
+	composed.Memory = machine.Memory{BaseMB: 2048, CeilingMB: 8192}
+	composed.Places = []machine.Place{{Serial: "root"}}
+	composed.Cmdline = machine.DefaultCmdline()
+	composed.Cmdline.Init, composed.Cmdline.Extra, composed.Cmdline.Lockdown = "/sbin/vminitd", []string{"spin.a=1"}, machine.LockdownShirudo
+	composed.TPM = machine.TPM{SWTPM: filepath.Join(dir, "bin/swtpm"), Kernel: [32]byte{1}, Initrd: [32]byte{2}}
+	specFile := func(s machine.Spec) string {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(t.TempDir(), "spec.json")
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	file := specFile(composed)
+	specOf := func(flags ...string) (machine.Spec, error) {
+		var o machineFlags
+		if err := parse("boot", append([]string{"--spec", file}, flags...), o.register); err != nil {
+			return machine.Spec{}, err
+		}
+		return o.spec()
+	}
+
+	got, err := specOf("--release", dir, "--vsock-cid", "9", "--qmp", "/qmp", "--tpm", "/tpm", "--console", "file:/c",
+		"--append", "lab.b=2", "--disk", "/d", "--disk-serial", "root", "--extension", "supervisor=/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := composed
+	want.VsockCID, want.Console = 9, "file:/c"
+	want.Monitors = []machine.Monitor{{Socket: "/qmp"}}
+	want.TPM.State = "/tpm"
+	want.Cmdline.Extra = []string{"spin.a=1", "lab.b=2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("spec\n got %+v\nwant %+v", got, want)
+	}
+
+	launched := composed
+	launched.VsockCID, launched.Console, launched.Monitors = 3, "stdio", []machine.Monitor{{Socket: "/theirs"}}
+	launched.TPM.State = "/theirs"
+	file = specFile(launched)
+	if got, err := specOf("--console", ""); err != nil || got.VsockCID != 0 || got.Monitors != nil || got.TPM.State != "" ||
+		got.Console != "" || got.Cmdline.Console != "" {
+		t.Errorf("a launch's own left as the Spec had them: %+v, %v", got, err)
+	}
+
+	for name, tc := range map[string]struct {
+		spec  string
+		flags []string
+		why   string
+	}{
+		"a flag that changes the machine": {specFile(composed), []string{"--cpus", "2"}, "--cpus changes the machine"},
+		"a lockdown of its own":           {specFile(composed), []string{"--lockdown", "kernel"}, "--lockdown changes the machine"},
+		"a field it has not":              {writeFile(t, `{"Balloon": true}`), nil, "unknown field"},
+		"no Spec":                         {filepath.Join(t.TempDir(), "none"), nil, "no such file"},
+		"a NIC":                           {specFile(machine.Spec{NICs: []machine.NIC{{TapFD: 3}}}), nil, "has a NIC"},
+		"a TPM state with no TPM":         {specFile(machine.Spec{}), []string{"--tpm", "/tpm"}, "has no TPM"},
+	} {
+		file = tc.spec
+		if got, err := specOf(tc.flags...); err == nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: spec = %+v, %v; want it refused saying %q", name, got, err, tc.why)
+		}
+	}
+
+	var o machineFlags
+	for _, bad := range []string{"supervisor", "=/s", "supervisor="} {
+		if err := parse("boot", []string{"--extension", bad}, o.register); err == nil || !strings.Contains(err.Error(), "SERIAL=PATH") {
+			t.Errorf("an extension %q: %v", bad, err)
+		}
+	}
+	if err := parse("boot", []string{"--extension", "a=/a", "--extension", "b=/b"}, o.register); err != nil ||
+		!reflect.DeepEqual(o.extensions, []machine.DiskPath{{Serial: "a", Readonly: true, Path: "/a", Format: "qcow2"}, {Serial: "b", Readonly: true, Path: "/b", Format: "qcow2"}}) {
+		t.Errorf("two extensions: %+v, %v", o.extensions, err)
+	}
+}
+
+func writeFile(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
