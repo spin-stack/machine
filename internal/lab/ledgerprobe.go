@@ -123,14 +123,17 @@ type ledgerProbe struct{}
 
 func (ledgerProbe) Name() string { return ledgerName }
 func (ledgerProbe) About() string {
-	return "a boot accounted for from the moment before QEMU is exec'd to the first login, from a scheduler trace from the kernel's start: ledgers kept beside result.json; on the lab's machine, not spin's: its traceable kernel boots at --lockdown=kernel, a flag of the machine spin's Spec fixes"
+	return "a boot accounted for from the moment before QEMU is exec'd to the first login, from a scheduler trace from the kernel's start: ledgers kept beside result.json"
 }
-func (ledgerProbe) Options() []Option     { return shape }
+
+// Options are spin's shape on spin's machine, whose shirudo guest runs at lockdown=integrity and so
+// leaves tracefs to the release's own kernel.
+func (ledgerProbe) Options() []Option     { return onSpinsMachine() }
 func (ledgerProbe) Rows(Options) []string { return []string{"boot"} }
 func (ledgerProbe) Phases() int           { return 1 }
 
 func (ledgerProbe) Needs(o Options) []Need {
-	return append(append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "append"}), plugNeeds(o)...)
+	return bootsNeeds(o)
 }
 
 func (ledgerProbe) Metrics() []Metric {
@@ -164,7 +167,7 @@ const (
 )
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
+func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 	if !slices.ContainsFunc(m.Tree.Manifest.Edits, func(e NamedEdit) bool { return e.Name == ledgerName }) || !strings.Contains(m.Tree.Manifest.Append, "trace_event=") {
 		return Refuse("tree %s has no ledger edit and trace to account for it: make it with --edit ledger --append %q", m.Tree.Name(), LedgerAppend)
 	}
@@ -175,7 +178,7 @@ func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
 	if err != nil {
 		return err
 	}
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+	ws, err := m.Workspace("overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -192,9 +195,13 @@ func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
 		return err
 	}
 	qmp := filepath.Join(m.Socks, "m.qmp")
-	args := append([]string{"--vsock-cid", fmt.Sprint(cid), "--append", m.Tree.Cmdline(m.Key.Init())}, m.qmpToPlug(qmp)...)
-	mc, err := m.Launch(nil, m.BootArgs(overlay, args...)...)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, qmp)
 	if err != nil {
+		if mc != nil {
+			mc.Stop()
+		}
 		return err
 	}
 	deadline := t0.Add(60 * time.Second)
@@ -208,6 +215,9 @@ func (ledgerProbe) Measure(_ context.Context, m *Measurement) error {
 	}
 	login := time.Since(t0)
 	if err := plugged(); err != nil {
+		return err
+	}
+	if err := handedOff(); err != nil {
 		return err
 	}
 	exec := <-execd
