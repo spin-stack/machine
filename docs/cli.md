@@ -278,8 +278,9 @@ laid out as one (`--from _output`). It replaces what its flags ask for:
   archive after the operator's, and the root's `/sbin/init` stays systemd. The `bootchart` probe draws only a tree that carries
   it (measuring.md, "Boot charts").
 - `--edit ledger`: sshd at LogLevel DEBUG1 and the `ledger` probe's two scripts. Its tree also
-  boots a kernel that can be traced and the scheduler's tracepoints from the kernel's start,
-  `--kernel traceable:TAG --append '<lab.LedgerAppend>'` (measuring.md, "The ledger").
+  records the scheduler's tracepoints from the kernel's start, `--append '<lab.LedgerAppend>'`,
+  and on the lab's machine boots a kernel that can be traced, `--kernel traceable:TAG`
+  (measuring.md, "The ledger").
 - `--edit carry-journal`, `carry-docker`, `carry-lane-logind` and `carry-keygen`: one of the
   image's deviations from Ubuntu taken back to what Ubuntu ships (docs/image.md, "Measured in this
   review"). Each goes after `--edit lane`.

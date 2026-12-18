@@ -255,11 +255,23 @@ whichever task the vCPU ran. It finds where to look. A number then decides (rule
 
 ```
 spin-machine-dev lab dispatch ledger --reps 3 \
-  --tree "release=--from release:TAG --spin-machine release --kernel traceable:TAG --edit ledger \
-    --append '<lab.LedgerAppend>'"
+  --tree "release=--from release:TAG --spin-machine release --edit ledger --append '<lab.LedgerAppend>'"
 ```
 
-**It needs a kernel that can be traced.** Lockdown at confidentiality takes tracefs away
+**It boots spin's machine by default** (`machine=spin`), as ssh-first does: spin's Spec as it is,
+on the release's own kernel, since the shirudo guest runs at lockdown=integrity, which leaves
+tracefs alone. There PID 1 is first the initramfs's `/init`, spin's vminitd, which runs shirudo's
+init and the seal's load and then execs systemd, and the ledger gives it its own window,
+`the initramfs's /init, spin's vminitd, to PID 1's exec of systemd`, recorded as `initramfs`. With
+the stock `lab.LedgerAppend`, 20 a side, interleaved, the trace costs the first login
+−2.6 [−7.7, +6.7] ms against the release on spin's machine (lab 50218471528, v20261218.01); the
+window read 371.8 ms p50 (lab 50218471385, spin-stack/machine#1148). A tree may trace more events
+in its own `--append`; a syscall event's line is read and skipped. Such a trace costs more: bpf
+syscalls, a TPM kprobe, block, workqueue and vsock events cost +39.3 [+26.3, +49.5] (lab
+50218035690).
+
+**On the lab's machine it needs a kernel that can be traced** (`machine=shirudo` or `plain`,
+with `--kernel traceable:TAG`), as `releases measure` takes it. Lockdown at confidentiality takes tracefs away
 (kernel/README.md), so a release's own kernel records nothing. `traceable:TAG` is the kernel
 published beside release TAG, lab-only: the release's source and config with
 `CONFIG_LOCK_DOWN_KERNEL_FORCE_NONE=y` in place of the forced level (confidentiality before #734,
@@ -298,7 +310,7 @@ own window, `spin's handoff, to PID 1's exec of systemd`, with its length record
 Its mounts and its `mkdir` are `unattributed`. It took 6.3 to 7.9 ms in three boots, 2.3 to
 3.7 of them idle on cold reads of the shell and `mount` (lab 45088516505, v20261123.01, 2026-11-23).
 systemd mounts `/proc` and `/run` itself when no one has, so part of that window is moved from
-systemd's. spin's own vminitd runs before systemd too, does more, and is not measured here. A task forked by PID 1 that nothing names is `unattributed`. The generators
+systemd's. On spin's machine vminitd is that window (above). A task forked by PID 1 that nothing names is `unattributed`. The generators
 and the executors that exited before the login are the usual ones. A task named `9` is
 systemd-executor, which PID 1 starts by its file descriptor. A second table gives each owner's
 time from PID 1 to the login by state: running, runnable (waiting for the vCPU), disk
