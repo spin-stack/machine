@@ -61,6 +61,13 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 	// experiment boots it, its manifest saying so in the result, and spin's by spin for each
 	// experiment that boots it, checked against what the lab boots (spinBoot, samePCRs).
 	spins := map[*Tree]*spinMachine{}
+	defer func() {
+		for _, sm := range spins {
+			if sm != nil {
+				unmountSealed(sm.dir)
+			}
+		}
+	}()
 	var spin *Spin
 	for i, t := range e.Trees {
 		machine := madeMachine(e.Probe.Needs(treeOpts[t]), treeOpts[t])

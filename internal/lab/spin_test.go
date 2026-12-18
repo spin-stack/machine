@@ -180,7 +180,7 @@ func spinMakes(t *testing.T) *Spin {
 	bin := t.TempDir()
 	spin := &Spin{Version: "v1", Dir: t.TempDir()}
 	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+filepath.Join(spin.Dir, "sudo.args")+
-		"\nfor a; do out=$a; done\n: > \"$out/shirudo.qcow2\"\n"))
+		"\n[ \"$1\" = systemd-run ] || exit 0\nfor a; do out=$a; done\n: > \"$out/shirudo.qcow2\"\n"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write(t, spin.Supervisor(), []byte("spin's supervisor"))
 	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$1 $2 $3\" = 'lab machine --machine' ] && exec cat \"$4/spin.json\"\n"+
@@ -207,7 +207,7 @@ func spinTree(t *testing.T, name string, made bool) *Tree {
 	t.Helper()
 	tree, sm := spinRelease(t)
 	tree.Manifest.Name = name
-	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck"} {
+	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck", "mkfs.ext4"} {
 		write(t, filepath.Join(tree.Dir, "bin", tool), []byte("#!/bin/sh\nfor a; do last=$a; done\n: > \"$last\"\n"))
 	}
 	sm.Spec.Initrd = filepath.Join(tree.Dir, "spin", "initrd")
@@ -361,7 +361,6 @@ func supervisorTools(t *testing.T, fails string) (*Tree, *Spin, string) {
 // binary kept beside it, checked whole and handed read-only; a step that fails makes none.
 func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T) {
 	tree, spin, calls := supervisorTools(t, "")
-	asked := sealed(t)
 	dir := t.TempDir()
 	ext, err := standInSupervisor(tree, spin, dir)
 	if err != nil || ext != filepath.Join(dir, "supervisor.qcow2") {
@@ -369,9 +368,6 @@ func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T
 	}
 	if fi, err := os.Stat(ext); err != nil || fi.Mode().Perm() != 0o444 {
 		t.Errorf("the extension is %v, %v; want read-only", fi, err)
-	}
-	if !slices.Equal(*asked, []string{ext}) {
-		t.Errorf("fs-verity was turned on for %q, want the extension", *asked)
 	}
 	if got := read(t, filepath.Join(dir, "spin-supervisor")); got != spinSupervisor {
 		t.Errorf("the stand-in written is %q", got)
@@ -591,8 +587,9 @@ func TestAnExperimentMakesSpinsMachineWithTheSpinItWasGiven(t *testing.T) {
 	}
 }
 
-// spin's machine is made with each extension read-only and measured by fs-verity, as a host hands
-// spin's runner one, and with the TPM spin's runner enrolled under the machine's state.
+// spin's machine is made with each extension read-only and measured by fs-verity, on a filesystem
+// of the tree's mkfs.ext4 that has it, as a host hands spin's runner one, and with the TPM spin's
+// runner enrolled under the machine's state.
 func TestSpinsMachineIsMadeWithSealedExtensionsAndItsEnrolledTPM(t *testing.T) {
 	spin, tree := spinMakes(t), spinTree(t, "A", true)
 	asked := sealed(t)
@@ -601,7 +598,8 @@ func TestSpinsMachineIsMadeWithSealedExtensionsAndItsEnrolledTPM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(dir, "supervisor.qcow2"), filepath.Join(dir, "shirudo.qcow2")}
+	sealedAt := filepath.Join(dir, "sealed")
+	want := []string{filepath.Join(sealedAt, "supervisor.qcow2"), filepath.Join(sealedAt, "shirudo.qcow2")}
 	if !slices.Equal(*asked, want) {
 		t.Errorf("fs-verity was turned on for %q, want %q", *asked, want)
 	}
@@ -610,7 +608,90 @@ func TestSpinsMachineIsMadeWithSealedExtensionsAndItsEnrolledTPM(t *testing.T) {
 			t.Errorf("%s is %v, %v; want read-only", ext, fi, err)
 		}
 	}
-	if sm.tpm != filepath.Join(dir, "state", "tpm") {
-		t.Errorf("the machine's TPM is %q, want the one spin's runner enrolled under its state", sm.tpm)
+	for _, left := range []string{"supervisor.qcow2", "shirudo.qcow2"} {
+		if _, err := os.Stat(filepath.Join(dir, left)); err == nil {
+			t.Errorf("%s was left beside its sealed copy", left)
+		}
+	}
+	if sm.tpm != filepath.Join(dir, "state", "tpm") || sm.dir != dir {
+		t.Errorf("the machine's TPM is %q in %q, want the one spin's runner enrolled under its state", sm.tpm, sm.dir)
+	}
+}
+
+// The sealed extensions' filesystem is an ext4 with fs-verity, owned by the caller, mounted by
+// loop; one that cannot be made or mounted makes no spin machine.
+func TestTheSealedExtensionsAreOnAFilesystemWithFsVerity(t *testing.T) {
+	tree := spinTree(t, "A", true)
+	mkfs := filepath.Join(tree.Dir, "bin", "mkfs.ext4")
+	write(t, mkfs, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+mkfs+".args\n"))
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+filepath.Join(bin, "sudo.args")+"\n"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	mnt, err := mountSealed(tree, dir)
+	if err != nil || mnt != filepath.Join(dir, "sealed") {
+		t.Fatalf("mountSealed = %q, %v", mnt, err)
+	}
+	img := filepath.Join(dir, "sealed.img")
+	if fi, err := os.Stat(img); err != nil || fi.Size() != sealedSize {
+		t.Errorf("the filesystem's image is %v, %v", fi, err)
+	}
+	owner := fmt.Sprintf("root_owner=%d:%d", os.Getuid(), os.Getgid())
+	if got, want := read(t, mkfs+".args"), "-q\n-O\nverity\n-E\n"+owner+"\n"+img+"\n"; got != want {
+		t.Errorf("mkfs.ext4 was asked %q, want %q", got, want)
+	}
+	if got, want := read(t, filepath.Join(bin, "sudo.args")), "mount\n-o\nloop\n"+img+"\n"+mnt+"\n"; got != want {
+		t.Errorf("sudo was asked %q, want %q", got, want)
+	}
+	for name, fail := range map[string]string{"mkfs.ext4": mkfs, "sudo": filepath.Join(bin, "sudo")} {
+		write(t, fail, []byte("#!/bin/sh\nexit 1\n"))
+		if mnt, err := mountSealed(tree, t.TempDir()); err == nil {
+			t.Errorf("with %s failing, the filesystem is %q", name, mnt)
+		}
+		write(t, fail, []byte("#!/bin/sh\n"))
+	}
+	if mnt, err := mountSealed(tree, filepath.Join(dir, "none")); err == nil {
+		t.Errorf("a filesystem made where there is no directory: %q", mnt)
+	}
+}
+
+// The sealed extensions' filesystem is unmounted where a machine was made, and nothing is asked
+// where none was.
+func TestTheSealedExtensionsAreUnmountedWhereAMachineWasMade(t *testing.T) {
+	bin := t.TempDir()
+	asked := filepath.Join(bin, "sudo.args")
+	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+asked+"\n"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	unmountSealed(t.TempDir())
+	if _, err := os.Stat(asked); err == nil {
+		t.Errorf("sudo was asked %q where no machine was made", read(t, asked))
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sealed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unmountSealed(dir)
+	if got, want := read(t, asked), "umount\n-q\n"+filepath.Join(dir, "sealed")+"\n"; got != want {
+		t.Errorf("sudo was asked %q, want %q", got, want)
+	}
+}
+
+// An extension is sealed only once, and only one that is there: a second of the same name, or one
+// not made, is refused.
+func TestAnExtensionIsSealedOnce(t *testing.T) {
+	sealed(t)
+	dir, to := t.TempDir(), t.TempDir()
+	ext := filepath.Join(dir, "shirudo.qcow2")
+	write(t, ext, []byte("shirudo"))
+	got, err := sealExtension(ext, to)
+	if err != nil || got != filepath.Join(to, "shirudo.qcow2") || read(t, got) != "shirudo" {
+		t.Fatalf("sealExtension = %q, %v", got, err)
+	}
+	write(t, ext, []byte("again"))
+	if got, err := sealExtension(ext, to); err == nil || read(t, filepath.Join(to, "shirudo.qcow2")) != "shirudo" {
+		t.Errorf("a second extension of the name was sealed over the first: %q, %v", got, err)
+	}
+	if got, err := sealExtension(filepath.Join(dir, "none"), to); err == nil {
+		t.Errorf("an extension not made was sealed: %q", got)
 	}
 }
