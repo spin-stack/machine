@@ -219,6 +219,8 @@ func namedEdit(name, checkout, dir string) (Edit, error) {
 		return ledgerEdit, nil
 	case "modules":
 		return modulesEdit(checkout, dir)
+	case "sshd-inet":
+		return Edit{Files: map[string]string{"/etc/ssh/sshd_config.d/05-inet.conf": "AddressFamily inet\n"}}, nil
 	case "no-ca-reload":
 		return Edit{Files: map[string]string{"/etc/spin-lab/no-ca-reload": "spin's supervisor writes the user CA without reloading sshd\n"}}, nil
 	}
