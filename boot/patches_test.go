@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -290,5 +291,43 @@ func TestPCIConfigurationCostsNoPortExits(t *testing.T) {
 	if median > maxPortExits {
 		t.Errorf("a cold boot to userspace made %d port I/O exits (median of %d), want at most %d: PCI configuration went through type 1 (kernel/patches/0004, about +2,500) or early_quirks() scanned bus 0 (0010, about +120)",
 			median, boots, maxPortExits)
+	}
+}
+
+// KVM is given the memory map of a machine of spin's shape once, built and reset, before QEMU
+// answers: qemu/patches/0014. Without it, 8 of the 24 slot updates a start made were undone before
+// the guest ran (the board's low RAM, the open high SMRAM alias, the SMRAM address space's first
+// map), each a wait on the VM's SRCU, and the first reset's PAM split removed slots (#1148).
+//
+//	SPIN_PATCHES_TEST=1   it starts machines (task boot:patches)
+func TestKVMIsGivenTheMemoryMapOnce(t *testing.T) {
+	if os.Getenv("SPIN_PATCHES_TEST") == "" {
+		t.Skip("set SPIN_PATCHES_TEST=1: this starts machines")
+	}
+	r := newRecorder(t, 4100000)
+	s, mac := r.next(t, "/bin/sh")
+	log := filepath.Join(t.TempDir(), "trace")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	p, err := machine.Start(ctx, s, machine.StartOptions{Cmd: func(c *exec.Cmd) {
+		spinsNIC(mac)(c)
+		c.Args = append(c.Args, "-trace", "enable=kvm_set_user_memory", "-D", log)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Kill() })
+	if _, err := p.Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(log) // #nosec G304 -- the trace this test asked for
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := strings.Count(string(b), "kvm_set_user_memory")
+	removed := strings.Count(string(b), " size=0x0 ")
+	t.Logf("%d memory slot updates before QEMU answered, %d of them removals", updates, removed)
+	if updates == 0 || removed > 0 {
+		t.Errorf("KVM's memory slots were updated %d times and %d removed before QEMU answered, want some and none removed: the machine's map reached KVM before it was built", updates, removed)
 	}
 }
