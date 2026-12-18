@@ -186,7 +186,7 @@
   note: >-
     From spin-stack/shirudo's spinbox branch, so a fix for a Spinbox guest ships without waiting
     for upstream: the fork's own changes, each a pull request into it, with shirudo-dev/shirudo's
-    main merged in. refresh.yml proposes its newest commit every hour, and that pull request
+    main merged in. refresh.yml proposes its newest commit when it moves, and that pull request
     merges itself once its checks pass.
     Where kernel/patches 0026-0031 come from: shirudo's LSM and BPF hooks, its
     kernel/patches, each carried under its own Subject with a "from shirudo's

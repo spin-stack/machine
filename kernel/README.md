@@ -242,7 +242,7 @@ for the reason `internal/build/shirudo.go` gives.
 `versions.yaml`'s `shirudo` pins the commit they are read from. `spin-machine-dev bump shirudo`
 moves it and compares upstream's patches with these by Subject, and fails naming each one a
 person has to answer: a carried patch upstream rewrote or no longer has, and an upstream patch
-neither carried nor declined. `refresh.yml` proposes that bump every hour, and the pull request
+neither carried nor declined. `refresh.yml` proposes that bump when spinbox moves, and the pull request
 merges itself only when no patch needs an answer. A carried patch is remade from upstream's as every patch here is,
 below.
 

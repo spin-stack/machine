@@ -8,10 +8,10 @@
 # And the systemd and openssh source packages the image rebuilds (spin-machine-dev refresh systemd,
 # refresh openssh), which the archive stops serving the day Ubuntu replaces them.
 #
-# And every hour the commit shirudo's fork is at (spin-machine-dev refresh shirudo): its spinbox
-# branch takes a change only with its own checks green, and this pull request merges itself once
-# compat has run that shirudo on a machine installed afresh and on one upgraded. A release stays a
-# person's.
+# And the commit shirudo's fork is at (spin-machine-dev refresh shirudo), when the fork says it moved
+# (its machine.yml) and on a schedule that catches a lost dispatch. Its spinbox branch takes a change
+# only with its own checks green, and this pull request merges itself once compat has run that
+# shirudo on a machine installed afresh and on one upgraded. A release stays a person's.
 #
 # And, weekly, QEMU's and e2fsprogs' builder images (spin-machine-dev refresh builders): Alpine with
 # each part's apk.list installed, made again, published, and proposed when a package in them moved.
@@ -24,11 +24,16 @@ name: Refresh
 on:
   schedule:
     - cron: "41 6 * * *"
-    # shirudo's.
+    # shirudo's. Hourly, which GitHub runs about five times a day (ship-it's, 2026-12-18).
     - cron: "11 * * * *"
     # The builders' (the job says why weekly).
     - cron: "17 7 * * 1"
   workflow_dispatch:
+    inputs:
+      shirudo:
+        description: "Only shirudo's."
+        type: boolean
+        default: false
 
 concurrency:
   group: refresh
@@ -43,7 +48,7 @@ env:
 
 jobs:
   kernel:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * *')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && !inputs.shirudo || github.event.schedule == '41 6 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -96,7 +101,7 @@ jobs:
   # that day. parts.yml builds the pull request, and that build is also where a patch in
   # image/systemd or image/openssh that no longer applies without fuzz to the new source fails.
   sources:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * *')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && !inputs.shirudo || github.event.schedule == '41 6 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -199,7 +204,7 @@ jobs:
   # Dispatched on a branch, it makes that branch's builders and commits their pins to it: how an
   # apk.list changed in a pull request gets the builder its build asks for.
   builders:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 7 * * 1'
+    if: github.event_name == 'workflow_dispatch' && !inputs.shirudo || github.event.schedule == '17 7 * * 1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
