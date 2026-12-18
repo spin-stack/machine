@@ -45,11 +45,11 @@ Local patch for this machine. Not upstream.
 
 Assisted-by: Claude:claude-opus-5-5
 ---
- kernel/trace/ftrace.c | 129 ++++++++++++++++++++++++++++++++++++++++--
- 1 file changed, 123 insertions(+), 6 deletions(-)
+ kernel/trace/ftrace.c | 132 ++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 126 insertions(+), 6 deletions(-)
 
 diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
-index a41ac4fb9..82d1b68e2 100644
+index a41ac4fb9..718cdfa49 100644
 --- a/kernel/trace/ftrace.c
 +++ b/kernel/trace/ftrace.c
 @@ -2850,10 +2850,103 @@ __ftrace_replace_code(struct dyn_ftrace *rec, bool enable)
@@ -122,7 +122,7 @@ index a41ac4fb9..82d1b68e2 100644
 +		old_hash = NULL;
 +
 +	nr = new_hash->count + (old_hash ? old_hash->count : 0);
-+	recs = kvmalloc_array(nr ?: 1, sizeof(*recs), GFP_KERNEL);
++	recs = kvmalloc_array(nr, sizeof(*recs), GFP_KERNEL);
 +	if (!recs)
 +		return;
 +
@@ -250,7 +250,7 @@ index a41ac4fb9..82d1b68e2 100644
  
  	/*
  	 * If there's no more ops registered with ftrace, run a
-@@ -5115,13 +5225,20 @@ ftrace_match_records(struct ftrace_hash *hash, char *buff, int len)
+@@ -5115,13 +5225,23 @@ ftrace_match_records(struct ftrace_hash *hash, char *buff, int len)
  static void ftrace_ops_update_code(struct ftrace_ops *ops,
  				   struct ftrace_ops_hash *old_hash)
  {
@@ -261,7 +261,10 @@ index a41ac4fb9..82d1b68e2 100644
  		return;
  
  	if (ops->flags & FTRACE_OPS_FL_ENABLED) {
-+		/* An old filter that traced every function touched every record */
++		/*
++		 * An old filter that traced every function touched every
++		 * record.
++		 */
 +		old_filter = rcu_dereference_protected(old_hash->filter_hash,
 +						       lockdep_is_held(&ftrace_lock));
 +		if (!ftrace_hash_empty(old_filter))

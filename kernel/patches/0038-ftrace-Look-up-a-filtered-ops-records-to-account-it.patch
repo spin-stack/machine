@@ -39,7 +39,7 @@ Assisted-by: Claude:claude-opus-5-5
  1 file changed, 132 insertions(+), 132 deletions(-)
 
 diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
-index 82d1b68e2..445f1e891 100644
+index 718cdfa49..fbf128104 100644
 --- a/kernel/trace/ftrace.c
 +++ b/kernel/trace/ftrace.c
 @@ -1791,11 +1791,111 @@ static bool skip_record(struct dyn_ftrace *rec)
@@ -260,8 +260,8 @@ index 82d1b68e2..445f1e891 100644
 +	/*
 +	 * Otherwise only the records in the filter_hash and not in the
 +	 * notrace_hash, looked up by the entries of the filter_hash. Each
-+	 * record is accounted once because a hash holds an ip at most once:
-+	 * every path that adds an entry looks the ip up first.
++	 * record is accounted once: a hash holds an ip at most once; its
++	 * builders ensure that.
 +	 */
 +	size = 1 << hash->size_bits;
 +	for (i = 0; i < size; i++) {
