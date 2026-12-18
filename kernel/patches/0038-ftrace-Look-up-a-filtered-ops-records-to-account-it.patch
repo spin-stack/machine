@@ -1,0 +1,342 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Fri, 18 Dec 2026 03:43:58 -0300
+Subject: [PATCH] ftrace: Look up a filtered ops' records to account it
+
+__ftrace_hash_rec_update() walks every record, looking each up in the
+ops' filter and notrace hashes, to find the records an ops with a
+filter hash covers, and stops only once it has found them all. The
+records of the BPF LSM hooks sit far into the kernel's text, so each
+change of the shared BPF trampoline direct ops walked most of the
+kernel's 43,000 records, twice: once to take the old hash's records
+down and once to bring the new hash's up.
+
+Look those records up by the entries of the filter hash instead. An
+ops with an empty filter hash, which traces every record not in its
+notrace hash, keeps the walk. The accounting of a record moves into
+ftrace_rec_account() unchanged.
+
+Measured as in the patch before: with it, the 56 attaches took
+17.9-18.6 ms, __ftrace_hash_rec_update() 89% of what was left; with
+this one as well, 2.3-2.7 ms (5 boots each, interleaved), from
+103.8-130.1 ms without either. enabled_functions and each program's
+run count match the unpatched kernel.
+
+With both patches, on the bench spin measures on (a nested KVM guest,
+Xeon 6975P-C, one vCPU, 2048 MiB), the first SSH login of a guest whose
+init attaches 60 LSM programs came 32.0 ms sooner at the median of 40
+boots each, interleaved, 95% interval [22.6, 41.1]; p50/p95 734/760 ms
+to 702/730 ms, no boot lost. shirudo's own checks pass on the patched
+kernel.
+
+Upstream relevance: as for the patch before, the same walk upstream,
+paid per attach.
+
+Local patch for this machine. Not upstream.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ kernel/trace/ftrace.c | 264 +++++++++++++++++++++---------------------
+ 1 file changed, 132 insertions(+), 132 deletions(-)
+
+diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
+index 18e47ca43..a9ebe9eda 100644
+--- a/kernel/trace/ftrace.c
++++ b/kernel/trace/ftrace.c
+@@ -1791,11 +1791,109 @@ static bool skip_record(struct dyn_ftrace *rec)
+ 		!(rec->flags & FTRACE_FL_ENABLED);
+ }
+ 
++/*
++ * Account @ops on @rec. Returns -1 if the accounting broke, otherwise
++ * whether the call site of @rec has to change.
++ */
++static int ftrace_rec_account(struct ftrace_ops *ops, struct dyn_ftrace *rec,
++			      bool inc)
++{
++	if (inc) {
++		rec->flags++;
++		if (FTRACE_WARN_ON(ftrace_rec_count(rec) == FTRACE_REF_MAX))
++			return -1;
++
++		if (ops->flags & FTRACE_OPS_FL_DIRECT)
++			rec->flags |= FTRACE_FL_DIRECT;
++
++		/*
++		 * If there's only a single callback registered to a
++		 * function, and the ops has a trampoline registered
++		 * for it, then we can call it directly.
++		 */
++		if (ftrace_rec_count(rec) == 1 && ops->trampoline)
++			rec->flags |= FTRACE_FL_TRAMP;
++		else
++			/*
++			 * If we are adding another function callback
++			 * to this function, and the previous had a
++			 * custom trampoline in use, then we need to go
++			 * back to the default trampoline.
++			 */
++			rec->flags &= ~FTRACE_FL_TRAMP;
++
++		/*
++		 * If any ops wants regs saved for this function
++		 * then all ops will get saved regs.
++		 */
++		if (ops->flags & FTRACE_OPS_FL_SAVE_REGS)
++			rec->flags |= FTRACE_FL_REGS;
++	} else {
++		if (FTRACE_WARN_ON(ftrace_rec_count(rec) == 0))
++			return -1;
++		rec->flags--;
++
++		/*
++		 * Only the internal direct_ops should have the
++		 * DIRECT flag set. Thus, if it is removing a
++		 * function, then that function should no longer
++		 * be direct.
++		 */
++		if (ops->flags & FTRACE_OPS_FL_DIRECT)
++			rec->flags &= ~FTRACE_FL_DIRECT;
++
++		/*
++		 * If the rec had REGS enabled and the ops that is
++		 * being removed had REGS set, then see if there is
++		 * still any ops for this record that wants regs.
++		 * If not, we can stop recording them.
++		 */
++		if (ftrace_rec_count(rec) > 0 &&
++		    rec->flags & FTRACE_FL_REGS &&
++		    ops->flags & FTRACE_OPS_FL_SAVE_REGS) {
++			if (!test_rec_ops_needs_regs(rec))
++				rec->flags &= ~FTRACE_FL_REGS;
++		}
++
++		/*
++		 * The TRAMP needs to be set only if rec count
++		 * is decremented to one, and the ops that is
++		 * left has a trampoline. As TRAMP can only be
++		 * enabled if there is only a single ops attached
++		 * to it.
++		 */
++		if (ftrace_rec_count(rec) == 1 &&
++		    ftrace_find_tramp_ops_any_other(rec, ops))
++			rec->flags |= FTRACE_FL_TRAMP;
++		else
++			rec->flags &= ~FTRACE_FL_TRAMP;
++
++		/*
++		 * flags will be cleared in ftrace_check_record()
++		 * if rec count is zero.
++		 */
++	}
++
++	/*
++	 * If the rec has a single associated ops, and ops->func can be
++	 * called directly, allow the call site to call via the ops.
++	 */
++	if (IS_ENABLED(CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS) &&
++	    ftrace_rec_count(rec) == 1 &&
++	    ftrace_ops_get_func(ops) == ops->func)
++		rec->flags |= FTRACE_FL_CALL_OPS;
++	else
++		rec->flags &= ~FTRACE_FL_CALL_OPS;
++
++	/* Must match FTRACE_UPDATE_CALLS in ftrace_modify_all_code() */
++	return ftrace_test_record(rec, true) != FTRACE_UPDATE_IGNORE;
++}
++
+ /*
+  * This is the main engine to the ftrace updates to the dyn_ftrace records.
+  *
+- * It will iterate through all the available ftrace functions
+- * (the ones that ftrace can have callbacks to) and set the flags
++ * It will go through the available ftrace functions (the ones that
++ * ftrace can have callbacks to) that @ops traces and set the flags
+  * in the associated dyn_ftrace records.
+  *
+  * @inc: If true, the functions associated to @ops are added to
+@@ -1804,153 +1902,55 @@ static bool skip_record(struct dyn_ftrace *rec)
+ static bool __ftrace_hash_rec_update(struct ftrace_ops *ops,
+ 				     bool inc)
+ {
++	struct ftrace_func_entry *entry;
+ 	struct ftrace_hash *hash;
+ 	struct ftrace_hash *notrace_hash;
+ 	struct ftrace_page *pg;
+ 	struct dyn_ftrace *rec;
+ 	bool update = false;
+-	int count = 0;
+-	int all = false;
++	int size, i, ret;
+ 
+ 	/* Only update if the ops has been registered */
+ 	if (!(ops->flags & FTRACE_OPS_FL_ENABLED))
+ 		return false;
+ 
+-	/*
+-	 *   If the count is zero, we update all records.
+-	 *   Otherwise we just update the items in the hash.
+-	 */
+ 	hash = ops->func_hash->filter_hash;
+ 	notrace_hash = ops->func_hash->notrace_hash;
+-	if (ftrace_hash_empty(hash))
+-		all = true;
+-
+-	do_for_each_ftrace_rec(pg, rec) {
+-		int in_notrace_hash = 0;
+-		int in_hash = 0;
+-		int match = 0;
+-
+-		if (skip_record(rec))
+-			continue;
+-
+-		if (all) {
+-			/*
+-			 * Only the filter_hash affects all records.
+-			 * Update if the record is not in the notrace hash.
+-			 */
+-			if (!notrace_hash || !ftrace_lookup_ip(notrace_hash, rec->ip))
+-				match = 1;
+-		} else {
+-			in_hash = !!ftrace_lookup_ip(hash, rec->ip);
+-			in_notrace_hash = !!ftrace_lookup_ip(notrace_hash, rec->ip);
+-
+-			/*
+-			 * We want to match all functions that are in the hash but
+-			 * not in the other hash.
+-			 */
+-			if (in_hash && !in_notrace_hash)
+-				match = 1;
+-		}
+-		if (!match)
+-			continue;
+ 
+-		if (inc) {
+-			rec->flags++;
+-			if (FTRACE_WARN_ON(ftrace_rec_count(rec) == FTRACE_REF_MAX))
++	/*
++	 * An empty filter_hash traces every record not in the
++	 * notrace_hash.
++	 */
++	if (ftrace_hash_empty(hash)) {
++		do_for_each_ftrace_rec(pg, rec) {
++			if (skip_record(rec) ||
++			    ftrace_lookup_ip(notrace_hash, rec->ip))
++				continue;
++			ret = ftrace_rec_account(ops, rec, inc);
++			if (ret < 0)
+ 				return false;
++			update |= ret;
++		} while_for_each_ftrace_rec();
++		return update;
++	}
+ 
+-			if (ops->flags & FTRACE_OPS_FL_DIRECT)
+-				rec->flags |= FTRACE_FL_DIRECT;
+-
+-			/*
+-			 * If there's only a single callback registered to a
+-			 * function, and the ops has a trampoline registered
+-			 * for it, then we can call it directly.
+-			 */
+-			if (ftrace_rec_count(rec) == 1 && ops->trampoline)
+-				rec->flags |= FTRACE_FL_TRAMP;
+-			else
+-				/*
+-				 * If we are adding another function callback
+-				 * to this function, and the previous had a
+-				 * custom trampoline in use, then we need to go
+-				 * back to the default trampoline.
+-				 */
+-				rec->flags &= ~FTRACE_FL_TRAMP;
+-
+-			/*
+-			 * If any ops wants regs saved for this function
+-			 * then all ops will get saved regs.
+-			 */
+-			if (ops->flags & FTRACE_OPS_FL_SAVE_REGS)
+-				rec->flags |= FTRACE_FL_REGS;
+-		} else {
+-			if (FTRACE_WARN_ON(ftrace_rec_count(rec) == 0))
++	/*
++	 * Otherwise only the records in the filter_hash and not in the
++	 * notrace_hash, looked up by the entries of the filter_hash.
++	 */
++	size = 1 << hash->size_bits;
++	for (i = 0; i < size; i++) {
++		hlist_for_each_entry(entry, &hash->buckets[i], hlist) {
++			rec = lookup_rec(entry->ip, entry->ip);
++			if (!rec || rec->ip != entry->ip || skip_record(rec) ||
++			    ftrace_lookup_ip(notrace_hash, rec->ip))
++				continue;
++			ret = ftrace_rec_account(ops, rec, inc);
++			if (ret < 0)
+ 				return false;
+-			rec->flags--;
+-
+-			/*
+-			 * Only the internal direct_ops should have the
+-			 * DIRECT flag set. Thus, if it is removing a
+-			 * function, then that function should no longer
+-			 * be direct.
+-			 */
+-			if (ops->flags & FTRACE_OPS_FL_DIRECT)
+-				rec->flags &= ~FTRACE_FL_DIRECT;
+-
+-			/*
+-			 * If the rec had REGS enabled and the ops that is
+-			 * being removed had REGS set, then see if there is
+-			 * still any ops for this record that wants regs.
+-			 * If not, we can stop recording them.
+-			 */
+-			if (ftrace_rec_count(rec) > 0 &&
+-			    rec->flags & FTRACE_FL_REGS &&
+-			    ops->flags & FTRACE_OPS_FL_SAVE_REGS) {
+-				if (!test_rec_ops_needs_regs(rec))
+-					rec->flags &= ~FTRACE_FL_REGS;
+-			}
+-
+-			/*
+-			 * The TRAMP needs to be set only if rec count
+-			 * is decremented to one, and the ops that is
+-			 * left has a trampoline. As TRAMP can only be
+-			 * enabled if there is only a single ops attached
+-			 * to it.
+-			 */
+-			if (ftrace_rec_count(rec) == 1 &&
+-			    ftrace_find_tramp_ops_any_other(rec, ops))
+-				rec->flags |= FTRACE_FL_TRAMP;
+-			else
+-				rec->flags &= ~FTRACE_FL_TRAMP;
+-
+-			/*
+-			 * flags will be cleared in ftrace_check_record()
+-			 * if rec count is zero.
+-			 */
++			update |= ret;
+ 		}
+-
+-		/*
+-		 * If the rec has a single associated ops, and ops->func can be
+-		 * called directly, allow the call site to call via the ops.
+-		 */
+-		if (IS_ENABLED(CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS) &&
+-		    ftrace_rec_count(rec) == 1 &&
+-		    ftrace_ops_get_func(ops) == ops->func)
+-			rec->flags |= FTRACE_FL_CALL_OPS;
+-		else
+-			rec->flags &= ~FTRACE_FL_CALL_OPS;
+-
+-		count++;
+-
+-		/* Must match FTRACE_UPDATE_CALLS in ftrace_modify_all_code() */
+-		update |= ftrace_test_record(rec, true) != FTRACE_UPDATE_IGNORE;
+-
+-		/* Shortcut, if we handled all records, we are done. */
+-		if (!all && count == hash->count)
+-			return update;
+-	} while_for_each_ftrace_rec();
+-
++	}
+ 	return update;
+ }
+ 

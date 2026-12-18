@@ -371,6 +371,8 @@ every kernel bump.
 | 0034 | the compiled `kernel/trace/ftrace.c` hands a direct ops' IPMODIFY check to `__ftrace_hash_update_direct_ipmodify` |
 | 0035 | `tpm_transmit` calls `tpm2_evict_space`: a space's contexts stay loaded until another user needs the TPM |
 | 0036 | the compiled `kernel/bpf/liveness.c` transfers only an insn whose input changed (`skip_clean`) |
+| 0037 | the compiled `kernel/trace/ftrace.c` lists the records of an ops' hashes (`ftrace_update_recs_collect`) for the update that follows |
+| 0038 | the compiled `kernel/trace/ftrace.c` accounts a filtered ops on the records its hash entries name (`ftrace_rec_account`) |
 
 None of them is a guest check. What the patches save is CPU and VM exits, which a guest cannot
 count, and the format files 0003 defers are behind lockdown. What 0012 and 0013 save is a parse of
