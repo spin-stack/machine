@@ -89,7 +89,7 @@ type spinMachine struct {
 const spinSupervisor = `#!/bin/sh
 case "$1" in
 bootstrap) exit 0 ;;
-"") systemctl reload-or-restart ssh.service
+"") [ -e /etc/spin-lab/no-ca-reload ] || systemctl reload-or-restart ssh.service
     exec /usr/bin/socat VSOCK-LISTEN:22,fork,reuseaddr TCP:127.0.0.1:22,nodelay ;;
 *) exec /run/spin-stack/supervisor/bin/spin-supervisor.real "$@" ;;
 esac
