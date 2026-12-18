@@ -775,6 +775,12 @@ RUN <<EOT
     grep -qF 'if (ftrace_rec_account(ops, rec, inc, &update))' kernel/trace/ftrace.c ||
         lost 0038 "__ftrace_hash_rec_update walks the records to find a filtered ops' records"
 
+    # 0039: the W+X check skips a table whose entry already rules W+X out. Static, so the source
+    # is read.
+    grep -qF 'checkwx ? skip_table : NULL' arch/x86/mm/dump_pagetables.c &&
+        grep -qF 'if (pmd_leaf(val) || ptdump_skip_table(st, 3)) {' mm/ptdump.c ||
+        lost 0039 "the W+X check walks espfix's 1M PTEs"
+
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"
 EOT
