@@ -344,6 +344,20 @@ tasks:
       - if [ -f {{.OUTPUT_ABS}}/image/rootfs.qcow2 ]; then rm -f "$SPIN_MACHINE_OUTPUT/image/rootfs.qcow2" && cp {{.OUTPUT_ABS}}/image/rootfs.qcow2 "$SPIN_MACHINE_OUTPUT/image/rootfs.qcow2"; fi
       - SPIN_SHIRUDO_TEST=1 go test ./boot/ -run '^TestTheShippedShirudoRunsOnTheRelease$' -count=1 -v -timeout 45m
 
+  shirudo-upgrade:
+    desc: >-
+      Check a shirudo machine of the newest release comes back on this tree's shirudo: its root, with
+      the seal and a tcx upatch loaded and archived by the release, boots this tree's initrd, runtime
+      image and units, loads both again and says ok (shirudo_upgrade_test.go). compat runs it after
+      boot:shirudo-here, on the same tree. A machine installed afresh does not show an archive the
+      new shirudo refuses. Needs /dev/kvm.
+    deps: [':tools']
+    cmds:
+      - |
+        set -euo pipefail
+        before=$(go run ./cmd/spin-machine-dev lab tree before)
+        SPIN_SHIRUDO_BEFORE="$before" go test ./boot/ -run '^TestAShirudoMachineOfTheReleaseBeforeUpgrades$' -count=1 -v -timeout 30m
+
   shirudo-packed:
     desc: >-
       boot:shirudo on a packed release, TARBALL, and the operator tarball beside it, each checked

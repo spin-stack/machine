@@ -9,6 +9,7 @@ package rawroot
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -73,6 +74,21 @@ func (r *Root) Fsck() error {
 	e2fsck := filepath.Join(filepath.Dir(r.debugfs), "e2fsck")
 	if out, err := exec.Command(e2fsck, "-fn", r.Path).CombinedOutput(); err != nil {
 		return fmt.Errorf("the guest's root is not whole after its edits: %w\n%s", err, out)
+	}
+	return nil
+}
+
+// Repair replays the journal a guest that booted on the root left and fixes what debugfs's rm leaves
+// behind, the count of an extended attribute block two files share, so that Fsck finds it whole.
+// mutate-lane: ./boot.TestAShirudoMachineOfTheReleaseBeforeUpgrades
+func (r *Root) Repair() error {
+	out, err := exec.Command(filepath.Join(filepath.Dir(r.debugfs), "e2fsck"), "-fy", r.Path).CombinedOutput()
+	// Status 1 is errors corrected.
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("repairing the guest's root: %w\n%s", err, out)
 	}
 	return nil
 }

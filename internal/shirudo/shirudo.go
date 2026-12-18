@@ -55,6 +55,19 @@ func CanMake(out string) error {
 // said too.
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func Make(ctx context.Context, out, dir string) (Work, string, error) {
+	return operate(ctx, out, dir, "")
+}
+
+// Next is Make on a later tree with w's keys, as an installation signs what it upgrades its machines
+// to.
+// mutate-lane: ./boot.TestAShirudoMachineOfTheReleaseBeforeUpgrades
+func (w Work) Next(ctx context.Context, out, dir string) (Work, string, error) {
+	return operate(ctx, out, dir, w.dir)
+}
+
+// operate is Make, signing with the keys in given, or with new ones where it is empty.
+// mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
+func operate(ctx context.Context, out, dir, given string) (Work, string, error) {
 	if err := CanMake(out); err != nil {
 		return Work{}, "", err
 	}
@@ -96,6 +109,13 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 		copies = append(copies, []string{"cp", "-L", filepath.Join(out, build.ShirudoRuntime), filepath.Join(stage, "spin-stack", build.ShirudoRuntime)})
 	case !errors.Is(err, fs.ErrNotExist):
 		return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
+	}
+	if given != "" {
+		for _, k := range []string{"keys", "seal-keys"} {
+			to := filepath.Join(stage, "spin-stack", "given-"+k)
+			// The guest signs as a user of its own, which these throwaway keys are opened to.
+			copies = append(copies, []string{"cp", "-a", filepath.Join(given, k), to}, []string{"chmod", "-R", "a+rX", to})
+		}
 	}
 	for _, c := range copies {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
@@ -139,6 +159,28 @@ func Make(ctx context.Context, out, dir string) (Work, string, error) {
 // with (machine.Spec.Initrd).
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
+
+// Upgrade replaces the runtime image and the units an earlier Work installed in root with w's, and
+// leaves its state, its config image and its archived upatches as they are.
+// mutate-lane: ./boot.TestAShirudoMachineOfTheReleaseBeforeUpgrades
+func (w Work) Upgrade(root *rawroot.Root) error {
+	for from, to := range map[string]string{
+		"images/runtime.img":       "/var/lib/shirudo/images/runtime.img",
+		"images/runtime.verity":    "/var/lib/shirudo/images/runtime.verity",
+		"images/runtime.roothash":  "/var/lib/shirudo/images/runtime.roothash",
+		"shirudo.service":          "/etc/systemd/system/shirudo.service",
+		"shirudo-handover.service": "/etc/systemd/system/shirudo-handover.service",
+	} {
+		b, err := os.ReadFile(filepath.Join(w.dir, from))
+		if err != nil {
+			return fmt.Errorf("reading what the operator made: %w", err)
+		}
+		if err := errors.Join(root.Edit("rm "+to), root.Write(to, b), root.Edit("sif "+to+" mode 0100644")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Install puts what the operator made in root as shirudo's boot integration guide leaves a
 // target: the images, the certificate and the root file system's units, each with the runtime

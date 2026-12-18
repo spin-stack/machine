@@ -308,6 +308,10 @@ compression): about 5.1 MB on v20261130.02's 367 MB, measured 2026-11-30.
 ## Checked
 
 Every release runs `boot:shirudo` on both tarballs before it publishes (release.yml, `shirudo`).
+
+`boot:shirudo-upgrade` installs a machine with the newest release, loads the seal and a tcx upatch on
+it, and boots the same root and TPM on this tree's initrd, runtime image and units, signed with the
+same keys. It fails unless init loads both archived upatches again and `status` says ok.
 It makes the keys, images and upatches in a guest of the release, as above, then boots a machine with
 `--lockdown shirudo` and a TPM from what that made. compat runs the same check on a change that
 reaches shirudo, its pins, the kernel it hooks or the QEMU it boots on (compat.yml, `shirudo`). A
