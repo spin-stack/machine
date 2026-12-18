@@ -207,7 +207,7 @@ RUN set -e; o=/out/shirudo-operator; l=$o/libexec/shirudo/llvm; \
     cp -R "$o/libexec/shirudo/shirudo-build" "$o/libexec/shirudo/gen-image" /out/shirudo/libexec/; \
     mkdir -p /out/shirudo/units; \
     for u in shirudo.service shirudo-handover.service; do \
-      sed 's|@bindir@|/usr/bin|g' "$o/share/shirudo/systemd/$u.in" >"/out/shirudo/units/$u"; \
+      cp "$o/share/shirudo/systemd/$u.in" "/out/shirudo/units/$u"; \
     done; \
     ! grep -n '@[a-z_]*@' /out/shirudo/units/*
 COPY --from=operator-debs /debs /out/shirudo-operator/debs

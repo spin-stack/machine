@@ -638,7 +638,7 @@ func packed(t *testing.T, dir string) string {
 	}
 	put(t, op("share/shirudo/vmlinux.h"), "struct x;\n", 0o644)
 	for _, u := range build.ShirudoRootUnits {
-		put(t, filepath.Join(out, build.ShirudoUnits, u), "[Service]\nExecStart=/usr/bin/shirudo init\n", 0o644)
+		put(t, filepath.Join(out, build.ShirudoUnits, u), "[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n", 0o644)
 	}
 	put(t, op("install"), "#!/bin/sh\n", 0o755)
 	put(t, op("licenses.txt"), "licences", 0o644)

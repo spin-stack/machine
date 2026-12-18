@@ -20,10 +20,10 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
   `llvm-strip`, `veritysetup` and `mkfs.ext4` come from the control plane's image (spin-stack/ami#257).
   See "Signing as the control plane does".
 - **The root's units**, `usr/share/spin-stack/shirudo/units/` in the main tarball: `shirudo.service`
-  and `shirudo-handover.service`, the pinned commit's `systemd/*.in` rendered as
-  `shirudo-operator.sh` renders them, `@bindir@` as `/usr/bin`. spin's control plane publishes these
+  and `shirudo-handover.service`, the pinned commit's `systemd/*.in`. spin's control plane publishes these
   in the `shirudo` extension and keeps no copies of its own (#905). The build refuses one that is
-  missing, keeps a placeholder, or does not run `/usr/bin/shirudo`.
+  missing, keeps a placeholder, or does not run `/run/shirudo/runtime/usr/bin/shirudo`, the runtime
+  image's: started from the root file system, shirudo has no runtime authority.
 - **The operator half**, `usr/share/spin-stack/shirudo-operator/` in the second tarball,
   `spin-machine-VERSION-linux-x86_64.shirudo-operator.tar.gz`. It makes what a shirudo machine boots
   with around the guest half: the operator's key, the signed config image, the dm-verity runtime
@@ -113,7 +113,10 @@ shirudo's boot integration guide. `internal/shirudo` runs it in a guest of the r
 what it made in a machine's root, with no person involved (#810), and `boot/shirudo_test.go`
 (`boot:shirudo`) boots the shirudo machine from that.
 
-The root gets two of shirudo's units, each with the runtime image's drop-in. `shirudo.service`
+The root gets two of shirudo's units, which start the runtime image's shirudo. Each also gets the
+`runtime-service.conf` that `shirudo-gen-runtime` writes: it repeats their `ExecStart=`, and the
+units of a shirudo from before shirudo-dev/shirudo#336 was fixed have no runtime authority without
+it. `shirudo.service`
 runs `shirudo init` before `sysinit.target`. `shirudo-handover.service`, which shirudo ships from
 spin-stack/shirudo#1 on, runs it after the boot instead once the initrd's init has completed and left
 `/run/shirudo/initrd-complete`, and `shirudo.service` is then skipped (#851). A root without the

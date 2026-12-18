@@ -181,7 +181,8 @@ func (w Work) Install(root *rawroot.Root) error {
 	if err := put("keys/cert.der", "/var/lib/shirudo/keys/cert.der"); err != nil {
 		return err
 	}
-	// Started from the root file system, shirudo has no runtime authority without the drop-in.
+	// The drop-in repeats the ExecStart= of the units since shirudo-dev/shirudo#336. An earlier
+	// release's units start the root file system's shirudo, which has no runtime authority without it.
 	unit := func(name, wantedBy string) error {
 		if err := put(name, "/etc/systemd/system/"+name); err != nil {
 			return err
