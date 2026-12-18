@@ -310,8 +310,11 @@ compression): about 5.1 MB on v20261130.02's 367 MB, measured 2026-11-30.
 Every release runs `boot:shirudo` on both tarballs before it publishes (release.yml, `shirudo`).
 
 `boot:shirudo-upgrade` installs a machine with the newest release, loads the seal and a tcx upatch on
-it, and boots the same root and TPM on this tree's initrd, runtime image and units, signed with the
-same keys. It fails unless init loads both archived upatches again and `status` says ok.
+it, syncs a upatch tree that release published, which adds af-alg-block, and boots the same root and
+TPM on this tree's initrd, runtime image and units, signed with the same keys. This tree's
+`shirudo-build` appends af-alg-block's delete to that tree. The check fails unless init loads the
+three archived upatches again, a sync then unloads af-alg-block, and `status` says ok.
+
 It makes the keys, images and upatches in a guest of the release, as above, then boots a machine with
 `--lockdown shirudo` and a TPM from what that made. compat runs the same check on a change that
 reaches shirudo, its pins, the kernel it hooks or the QEMU it boots on (compat.yml, `shirudo`). A

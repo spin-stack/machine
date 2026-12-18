@@ -32,6 +32,11 @@ import (
 //go:embed shirudo-operator.sh
 var operatorScript []byte
 
+// upatchRegistry serves the upatch tree of a machine that is upgraded (MakeWithTree).
+//
+//go:embed upatch-registry.pl
+var upatchRegistry []byte
+
 // Work is what the operator's guest made, read back from its disk: shirudo-operator.sh's /work.
 type Work struct {
 	dir string
@@ -55,19 +60,31 @@ func CanMake(out string) error {
 // said too.
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func Make(ctx context.Context, out, dir string) (Work, string, error) {
-	return operate(ctx, out, dir, "")
+	return operate(ctx, out, dir, "", false)
+}
+
+// MakeWithTree is Make for a machine that follows a upatch tree, whose first publication adds
+// af-alg-block.
+// mutate-lane: ./boot.TestAShirudoMachineOfTheReleaseBeforeUpgrades
+func MakeWithTree(ctx context.Context, out, dir string) (Work, string, error) {
+	return operate(ctx, out, dir, "", true)
 }
 
 // Next is Make on a later tree with w's keys, as an installation signs what it upgrades its machines
-// to.
+// to. Where w has a upatch tree, the later release's shirudo appends the delete of af-alg-block to it.
 // mutate-lane: ./boot.TestAShirudoMachineOfTheReleaseBeforeUpgrades
 func (w Work) Next(ctx context.Context, out, dir string) (Work, string, error) {
-	return operate(ctx, out, dir, w.dir)
+	_, err := os.Stat(filepath.Join(w.dir, upatchTree))
+	return operate(ctx, out, dir, w.dir, err == nil)
 }
 
-// operate is Make, signing with the keys in given, or with new ones where it is empty.
+// upatchTree is the registry that holds a machine's upatch tree, in a Work and in its root.
+const upatchTree = "upatch-tree.tar"
+
+// operate is Make, signing with the keys in given, or with new ones where it is empty, and with a
+// upatch tree, given's continued, where tree says so.
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
-func operate(ctx context.Context, out, dir, given string) (Work, string, error) {
+func operate(ctx context.Context, out, dir, given string, tree bool) (Work, string, error) {
 	if err := CanMake(out); err != nil {
 		return Work{}, "", err
 	}
@@ -117,6 +134,20 @@ func operate(ctx context.Context, out, dir, given string) (Work, string, error) 
 			copies = append(copies, []string{"cp", "-a", filepath.Join(given, k), to}, []string{"chmod", "-R", "a+rX", to})
 		}
 	}
+	if tree {
+		to := filepath.Join(stage, "spin-stack", "upatch-tree")
+		if err := os.Mkdir(to, 0o755); err != nil {
+			return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(to, "upatch-registry.pl"), upatchRegistry, 0o644); err != nil {
+			return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
+		}
+		if given != "" {
+			copies = append(copies,
+				[]string{"cp", filepath.Join(given, upatchTree), to},
+				[]string{"cp", "-r", filepath.Join(given, "upatch-tree-package"), filepath.Join(to, "package")})
+		}
+	}
 	for _, c := range copies {
 		if b, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
@@ -160,8 +191,8 @@ func operate(ctx context.Context, out, dir, given string) (Work, string, error) 
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func (w Work) Initrd() string { return filepath.Join(w.dir, "initrd.img") }
 
-// Upgrade replaces the runtime image and the units an earlier Work installed in root with w's, and
-// leaves its state, its config image and its archived upatches as they are.
+// Upgrade replaces the runtime image, the units and the upatch tree's registry an earlier Work
+// installed in root with w's, and leaves its state, its config image and its archived upatches as they are.
 // mutate-lane: ./boot.TestAShirudoMachineOfTheReleaseBeforeUpgrades
 func (w Work) Upgrade(root *rawroot.Root) error {
 	for from, to := range map[string]string{
@@ -170,6 +201,7 @@ func (w Work) Upgrade(root *rawroot.Root) error {
 		"images/runtime.roothash":  "/var/lib/shirudo/images/runtime.roothash",
 		"shirudo.service":          "/etc/systemd/system/shirudo.service",
 		"shirudo-handover.service": "/etc/systemd/system/shirudo-handover.service",
+		upatchTree:                 "/" + upatchTree,
 	} {
 		b, err := os.ReadFile(filepath.Join(w.dir, from))
 		if err != nil {
@@ -247,6 +279,14 @@ func (w Work) Install(root *rawroot.Root) error {
 	}
 	if err := put("af-alg-block.upatch", "/af-alg-block.upatch"); err != nil {
 		return err
+	}
+	switch _, err := os.Stat(filepath.Join(w.dir, upatchTree)); {
+	case err == nil:
+		if err := errors.Join(put(upatchTree, "/"+upatchTree), root.Write("/upatch-registry.pl", upatchRegistry)); err != nil {
+			return err
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("reading what the operator made: %w", err)
 	}
 	switch _, err := os.Stat(filepath.Join(w.dir, "tcx-dscp.upatch")); {
 	case err == nil:

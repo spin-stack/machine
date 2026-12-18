@@ -19,6 +19,10 @@ import (
 // shirudo that had given tcx's attach kind another meaning refused the archived seal and did not
 // finish its init, which a machine installed afresh does not show (spin-stack/shirudo#119).
 //
+// It also follows a upatch tree. The release before published it and the machine synced it there, and
+// this tree's shirudo appends to it and the machine syncs that: one that had given a published tree
+// another form could do neither (spin-stack/shirudo#123).
+//
 //	SPIN_SHIRUDO_BEFORE=<tree>   the release before, with its operator half (task boot:shirudo-upgrade)
 func TestAShirudoMachineOfTheReleaseBeforeUpgrades(t *testing.T) {
 	before := os.Getenv("SPIN_SHIRUDO_BEFORE")
@@ -27,7 +31,7 @@ func TestAShirudoMachineOfTheReleaseBeforeUpgrades(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
-	was, _, err := shirudo.Make(ctx, before, t.TempDir())
+	was, _, err := shirudo.MakeWithTree(ctx, before, t.TempDir())
 	must(t, err)
 	now, _, err := was.Next(ctx, releaseTree(t), t.TempDir())
 	must(t, err)
