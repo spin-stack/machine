@@ -279,17 +279,22 @@ func copyFile(from, to string) error {
 //
 // mutate-lane: TestReleasesMeasureLaddersEachWithTheOneBefore
 func drawRelease(c *cobra.Command, root, tag, measured, scratch string) error {
-	for _, d := range []struct{ probe, suffix, flags string }{
-		{"bootchart", lab.ChartSuffix, "--edit bootchart"},
-		{"bootchart", lab.KernelChartSuffix, "--edit bootchart --append '" + lab.KernelAppend + "'"},
-		{"ledger", lab.LedgerSuffix, "--kernel traceable:" + tag + " --edit ledger --append '" + lab.LedgerAppend + "'"},
+	for _, d := range []struct {
+		probe, suffix, flags string
+		options              lab.Options
+	}{
+		{"bootchart", lab.ChartSuffix, "--edit bootchart", nil},
+		{"bootchart", lab.KernelChartSuffix, "--edit bootchart --append '" + lab.KernelAppend + "'", nil},
+		// On the shirudo machine, as every release's ledger before it: one release's ledger reads
+		// as the one before's, and the spin machine needs a released spin this command does not fetch.
+		{"ledger", lab.LedgerSuffix, "--kernel traceable:" + tag + " --edit ledger --append '" + lab.LedgerAppend + "'", lab.Options{"machine": "shirudo"}},
 	} {
 		ts, err := trees(root, nil, []string{tag + d.suffix + "=--from release:" + tag + " --spin-machine release " + d.flags}, c.ErrOrStderr())
 		if err != nil {
 			say(c, "%s's boot was not taken by %s: %v", tag, d.probe, err)
 			continue
 		}
-		r, err := lab.Experiment{Probe: lab.Probes[d.probe], Trees: ts, Reps: 1, Scratch: scratch, Keep: measured, Log: c.ErrOrStderr()}.Run(c.Context())
+		r, err := lab.Experiment{Probe: lab.Probes[d.probe], Trees: ts, Reps: 1, Options: d.options, Scratch: scratch, Keep: measured, Log: c.ErrOrStderr()}.Run(c.Context())
 		if err != nil {
 			say(c, "%s's boot was not taken by %s: %v", tag, d.probe, err)
 			continue

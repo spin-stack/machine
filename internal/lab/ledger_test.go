@@ -420,6 +420,40 @@ func TestSpinsHandoffHasAWindowOfItsOwn(t *testing.T) {
 	}
 }
 
+// On spin's machine PID 1 is first vminitd, the initramfs's /init, which runs shirudo and execs
+// systemd: vminitd gets a window of its own, from its exec to systemd's, whatever runs between.
+// A syscall event's line, which has no colon after its name, is read and skipped.
+func TestVminitdHasAWindowOfItsOwn(t *testing.T) {
+	in := ledgerFixture(t)
+	lane, err := newLedger(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const exec = "         systemd-1       [000] .....     0.083224: sched_process_exec: filename=/sbin/init pid=1 old_pid=1\n"
+	const switched = "          <idle>-0       [000] d..2.     0.083971: sched_switch: prev_comm=swapper/0 prev_pid=0 prev_prio=120 prev_state=R ==> next_comm=init next_pid=1 next_prio=120\n"
+	if !strings.Contains(in.Trace, exec) || !strings.Contains(in.Trace, switched) {
+		t.Fatal("the fixture no longer has the lines this test edits")
+	}
+	trace := strings.Replace(in.Trace, exec, strings.Replace(exec, "/sbin/init", "/init", 1), 1)
+	in.Trace = strings.Replace(trace, switched, switched+
+		"            init-1       [000] .....     0.083500: sys_bpf(cmd: 5, uattr: 0x7fffcca114a0, size: 0xa8)\n"+
+		"            init-1       [000] .....     0.083501: sys_bpf -> 0xa\n"+
+		"         systemd-1       [000] .....     0.083972: sched_process_exec: filename=/sbin/init pid=1 old_pid=1\n", 1)
+	l, err := newLedger(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Windows) != len(lane.Windows)+1 || l.Windows[1].Name != windowInitramfs || !near(l.Windows[2].Start, 103.972) {
+		t.Fatalf("windows: %+v", l.Windows[:3])
+	}
+	if w := l.window(windowInitramfs); !near(w.End-w.Start, 0.748) {
+		t.Errorf("vminitd's window: %+v", w)
+	}
+	if w := lane.window(windowInitramfs); w.End-w.Start != 0 {
+		t.Errorf("the lane's ledger has vminitd's window: %+v", w)
+	}
+}
+
 // With no unit named for any task, a task's time is the kernel's, its threads', idle or
 // unattributed, and nothing else.
 func TestATaskNoUnitNamesIsUnattributed(t *testing.T) {
