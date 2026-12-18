@@ -101,7 +101,7 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal", 0o644)
 	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
 	for _, u := range build.ShirudoRootUnits {
-		put(t, filepath.Join(out, build.ShirudoUnits, u), "ExecStart=/usr/bin/shirudo init\n", 0o644)
+		put(t, filepath.Join(out, build.ShirudoUnits, u), "ExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n", 0o644)
 	}
 	put(t, filepath.Join(out, build.ShirudoPackages), "libc6-dev 2.43-2ubuntu2.7 amd64\nlibelf-dev 0.194-4 amd64\n", 0o644)
 	op := filepath.Join(out, build.ShirudoOperator)
@@ -317,7 +317,7 @@ func TestTheRootUnitsAreInTheMainTarball(t *testing.T) {
 	}
 	files := contents(t, packed.Tarball)
 	for _, u := range build.ShirudoRootUnits {
-		if body, ok := files[Name(o.Version)+"/usr/share/spin-stack/"+build.ShirudoUnits+"/"+u]; !ok || !strings.Contains(string(body), "ExecStart=/usr/bin/shirudo") {
+		if body, ok := files[Name(o.Version)+"/usr/share/spin-stack/"+build.ShirudoUnits+"/"+u]; !ok || !strings.Contains(string(body), "ExecStart=/run/shirudo/runtime/usr/bin/shirudo") {
 			t.Errorf("the main tarball's %s/%s: %q", build.ShirudoUnits, u, body)
 		}
 	}

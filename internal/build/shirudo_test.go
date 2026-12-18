@@ -192,8 +192,8 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		sign("gen-image/shirudo-gen-verity"): []byte("#!/bin/sh\n"), sign("gen-image/common.sh"): []byte("x=1\n"),
 		sign("gen-image/shirudo-runtime-elf"):                   []byte("#!/usr/bin/python3\n"),
 		op("share/shirudo/vmlinux.h"):                           []byte("struct x;\n"),
-		filepath.Join(ShirudoUnits, "shirudo.service"):          []byte("[Service]\nExecStart=/usr/bin/shirudo init $SHIRUDO_INIT_ARGS\n"),
-		filepath.Join(ShirudoUnits, "shirudo-handover.service"): []byte("[Service]\nExecStart=/usr/bin/shirudo init $SHIRUDO_INIT_ARGS\n"),
+		filepath.Join(ShirudoUnits, "shirudo.service"):          []byte("[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n"),
+		filepath.Join(ShirudoUnits, "shirudo-handover.service"): []byte("[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n"),
 		op("share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"): []byte("af-alg-block\n"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, f)), 0o755); err != nil {
@@ -280,10 +280,11 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	if err := VerifyShirudo(Options{Root: repo, Out: dynamic, Pins: v}); err == nil || !strings.Contains(err.Error(), "is linked dynamically") {
 		t.Errorf("a dynamic shirudo-build: %v", err)
 	}
-	// A unit is the one a workspace's root runs: rendered, and running /usr/bin/shirudo.
+	// A unit is the one a workspace's root runs: no placeholder left, and running the
+	// runtime image's shirudo, not the root file system's.
 	for unit, want := range map[string]string{
-		"[Service]\nExecStart=@bindir@/shirudo init\n":       "leaves @bindir@ unrendered",
-		"[Service]\nExecStart=/usr/local/bin/shirudo init\n": "does not run /usr/bin/shirudo",
+		"[Service]\nExecStart=@bindir@/shirudo init\n": "leaves @bindir@ unrendered",
+		"[Service]\nExecStart=/usr/bin/shirudo init\n": "does not run /run/shirudo/runtime/usr/bin/shirudo",
 	} {
 		out := t.TempDir()
 		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)

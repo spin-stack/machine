@@ -289,12 +289,12 @@ const ShirudoObjects = "shirudo/objects"
 const ShirudoSigning = "shirudo/libexec"
 
 // ShirudoUnits is where the units a shirudo workspace's root runs are, under Out and under the
-// main tarball's usr/share/spin-stack: the pinned commit's systemd/<unit>.in rendered as
-// shirudo-operator.sh renders them, @bindir@ as /usr/bin. spin's control plane publishes these in
-// the shirudo extension, so it keeps no copies that drift from the pin (#905).
+// main tarball's usr/share/spin-stack: the pinned commit's systemd/<unit>.in, which start the
+// runtime image's shirudo themselves. spin's control plane publishes these in the shirudo
+// extension, so it keeps no copies that drift from the pin (#905).
 const ShirudoUnits = "shirudo/units"
 
-// ShirudoRootUnits are the units ShirudoUnits holds, as shirudo/Dockerfile renders them.
+// ShirudoRootUnits are the units ShirudoUnits holds, as shirudo/Dockerfile copies them.
 var ShirudoRootUnits = []string{"shirudo.service", "shirudo-handover.service"}
 
 // placeholder is a substitution of shirudo's systemd/*.in, such as @bindir@, left unrendered.
@@ -453,8 +453,8 @@ func VerifyShirudo(o Options) error {
 	return verifyObjects(o)
 }
 
-// verifyUnits asserts each of ShirudoRootUnits is rendered: it runs the shirudo a workspace's root
-// has, at /usr/bin, and leaves no substitution unmade.
+// verifyUnits asserts each of ShirudoRootUnits runs the runtime image's shirudo and leaves no
+// substitution unmade: started from the root file system, shirudo has no runtime authority.
 func verifyUnits(o Options) error {
 	for _, u := range ShirudoRootUnits {
 		f := filepath.Join(ShirudoUnits, u)
@@ -465,8 +465,8 @@ func verifyUnits(o Options) error {
 		if m := placeholder.Find(b); m != nil {
 			return fmt.Errorf("%s leaves %s unrendered", f, m)
 		}
-		if !bytes.Contains(b, []byte("\nExecStart=/usr/bin/shirudo ")) {
-			return fmt.Errorf("%s does not run /usr/bin/shirudo", f)
+		if !bytes.Contains(b, []byte("\nExecStart=/run/shirudo/runtime/usr/bin/shirudo ")) {
+			return fmt.Errorf("%s does not run /run/shirudo/runtime/usr/bin/shirudo", f)
 		}
 	}
 	return nil
