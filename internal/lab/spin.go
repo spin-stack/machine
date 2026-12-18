@@ -173,15 +173,15 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 		return nil, err
 	}
 	sm.plan, sm.dir, sm.spec = plan, dir, filepath.Join(dir, "spec.json")
+	// lab/t6-proto: a tree's shape options rewrite spin's Spec instead of being refused, and
+	// mode=pool-hot takes the root's place away, for the root to come on the hotplug controller
+	// at the claim.
+	applyShape(sm, o)
 	if err := writeJSON(sm.spec, sm.Spec); err != nil {
 		return nil, err
 	}
-	// The tree's spin-machine says now, from the same flags a boot gives, whether it boots spin's
-	// machine as spin made it: one that cannot read the Spec, or a tree's or a run's flag that
-	// would change the machine, is refused before anything is measured.
-	if err := checkShape(sm, o); err != nil {
-		return nil, fmt.Errorf("spin %s's machine: %w", spin.Version, err)
-	}
+	_, _ = fmt.Fprintf(log, "%s: spin's Spec as booted: cpus %d of %d, memory %d of %d, hotplug disks %d, places %v\n", t.Name(),
+		sm.Spec.BootCPUs, sm.Spec.MaxCPUs, sm.Spec.Memory.BaseMB, sm.Spec.Memory.CeilingMB, sm.Spec.HotplugDisks, sm.Spec.Places)
 	for _, f := range append(o.Fields("flags"), t.Manifest.Boot...) {
 		if f == "--append" || strings.HasPrefix(f, "--append=") {
 			return nil, fmt.Errorf("spin %s's machine: a tree's parameters are its --append, and the tree or the run gives another", spin.Version)
@@ -346,6 +346,19 @@ var enableVerity = func(path string) error {
 		return errno
 	}
 	return nil
+}
+
+// applyShape writes the run's shape options into spin's Spec (lab/t6-proto, never merged).
+func applyShape(sm *spinMachine, o Options) {
+	s := &sm.Spec
+	s.BootCPUs, s.MaxCPUs, s.Memory.BaseMB, s.Memory.CeilingMB, s.HotplugDisks =
+		o.Int("cpus"), o.Int("max-cpus"), o.Int("memory"), o.Int("max-memory"), o.Int("hotplug-disks")
+	if o["mode"] == "pool-hot" {
+		s.Places = slices.DeleteFunc(s.Places, func(p machine.Place) bool { return p.Serial == sm.Root })
+		if s.HotplugDisks == 0 {
+			s.HotplugDisks = 4
+		}
+	}
 }
 
 // checkShape is an error unless the run's shape options are the shape spin made the machine in:

@@ -36,7 +36,10 @@ func (sshFirst) About() string {
 
 // Options are spin's shape: the goal is measured on what spin boots (spin.go).
 func (sshFirst) Options() []Option {
-	return append(onSpinsMachine(), Option{"settled", "false",
+	return append(onSpinsMachine(),
+		Option{"mode", "cold", "lab/t6-proto: cold, a launch with the handoff beside it; pool, the guest booted to vminitd's handoff wait and claimed after hold ms; pool-hot, pool with the root attached at the claim; snap, a checkpoint saved at the handoff wait, resumed at the claim into a QEMU held for it"},
+		Option{"hold", "1500", "lab/t6-proto: ms a pool or snap machine is held before its claim"},
+		Option{"settled", "false",
 		"true: after the second login, the jobs left and each unit's CPU and span are logged, the boot's end is waited for (boot_done), the guest checked (guest_*), and the phased login (login_*) taken after; false: the phased login follows the second login"})
 }
 func (sshFirst) Rows(Options) []string { return []string{"boot"} }
@@ -47,6 +50,8 @@ func (sshFirst) Needs(o Options) []Need { return bootsNeeds(o, Need{"boot", "con
 // Metrics end with a third login's phases (clientPhases), where a login's time goes.
 func (sshFirst) Metrics() []Metric {
 	return append([]Metric{
+		{"claim_login", "ms", "lab/t6-proto: first_login from the claim, the moment a workspace asks: from before QEMU's exec on cold"},
+		{"claim_restore", "ms", "lab/t6-proto: on snap, the claim to the restore's return"},
 		{"sshd_accepts", "ms", "the first vsock connection accepted"},
 		{"first_login", "ms", "`true` run as spin over SSH, mlkem768x25519"},
 		{"accept_to_login", "ms", "first_login less sshd_accepts: the first login's own chain"},
@@ -97,7 +102,33 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 	defer cancel()
 	// t0 before the exec, so QEMU's start and the firmware are inside what is measured.
 	t0 := time.Now()
-	mc, handedOff, err := m.Boot(ctx, w, ws, cid, qmp, "--console", "file:/dev/stdout")
+	var mc *Machine
+	var handedOff func() error
+	launched := t0
+	switch mode := m.Options["mode"]; mode {
+	case "cold", "":
+		mc, handedOff, err = m.Boot(ctx, w, ws, cid, qmp, "--console", "file:/dev/stdout")
+	case "pool", "pool-hot":
+		mc, err = m.launchSpin(w, ws, cid, qmp, false, "--console", "file:/dev/stdout")
+		if err == nil {
+			time.Sleep(time.Duration(m.Options.Int("hold")) * time.Millisecond)
+			if err = mc.Exited(); err == nil {
+				t0 = time.Now()
+				if mode == "pool-hot" {
+					if aerr := m.SpinMachine("attach", "--qmp", qmp, "--release", m.Tree.Dir, "--disk", ws.Overlay, "--disk-serial", m.spin.Root); aerr != nil {
+						err = Miss("attaching the root at the claim: %v", aerr)
+					}
+				}
+				if err == nil {
+					handedOff = m.handoff(ctx, cid)
+				}
+			}
+		}
+	case "snap":
+		mc, handedOff, err = m.snap(ctx, w, ws, cid, qmp, &t0)
+	default:
+		err = fmt.Errorf("mode %q is none of cold, pool, pool-hot, snap", mode)
+	}
 	if err != nil {
 		_ = console.Close()
 		if mc != nil {
@@ -106,6 +137,7 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 		_ = w.Close()
 		return err
 	}
+	_ = launched
 	plugged := m.Plug(qmp)
 	defer func() { _ = console.Close(); mc.Stop(); _ = w.Close() }()
 
@@ -131,6 +163,7 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 	if err := handedOff(); err != nil {
 		return err
 	}
+	m.RecordMs("claim_login", login)
 	m.RecordMs("sshd_accepts", accepts)
 	m.RecordMs("first_login", login)
 	m.RecordMs("accept_to_login", login-accepts)
@@ -184,4 +217,45 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 	}
 	m.Logf("sshd accepts %v, first login %v", accepts.Round(time.Millisecond), login.Round(time.Millisecond))
 	return nil
+}
+
+// snap is mode=snap's machine (lab/t6-proto): spin's machine booted with no handoff, held at
+// vminitd's handoff wait for hold ms, saved there - the identity-free checkpoint every start would
+// resume - and ended; then a QEMU started held for a checkpoint, as spin's pool holds one, and
+// once it answers, the claim: *t0 is set, the checkpoint restored with the root and extensions,
+// and the guest handed off.
+func (m *Measurement) snap(ctx context.Context, w io.Writer, ws Workspace, cid uint32, qmp string, t0 *time.Time) (*Machine, func() error, error) {
+	prep, err := m.launchSpin(io.Discard, ws, cid, qmp, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	time.Sleep(time.Duration(m.Options.Int("hold")) * time.Millisecond)
+	state := filepath.Join(m.Dir, "snap.state")
+	if err := m.SpinMachine("save", "--qmp", qmp, "--to", state); err != nil {
+		prep.Stop()
+		return nil, nil, Miss("saving at the handoff wait: %v", err)
+	}
+	select {
+	case <-prep.done:
+	case <-time.After(30 * time.Second):
+		prep.Stop()
+		return nil, nil, Miss("QEMU was still running 30s after its state was saved")
+	}
+	_ = os.Remove(qmp)
+	mc, err := m.launchSpin(w, ws, cid, qmp, true, "--console", "file:/dev/stdout")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := waitSocket(qmp, time.Now().Add(30*time.Second)); err != nil {
+		return mc, nil, err
+	}
+	time.Sleep(200 * time.Millisecond) // held, as a pool's machine is before its claim
+	*t0 = time.Now()
+	args := append([]string{"restore", "--release", m.Tree.Dir, "--qmp", qmp, "--from", state,
+		"--disk", ws.Overlay, "--disk-serial", m.spin.Root}, m.extensionArgs()...)
+	if err := m.SpinMachine(args...); err != nil {
+		return mc, nil, Miss("restoring at the claim: %v", err)
+	}
+	m.RecordMs("claim_restore", time.Since(*t0))
+	return mc, m.handoff(ctx, cid), nil
 }

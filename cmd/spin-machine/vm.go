@@ -366,9 +366,19 @@ type restoreFlags struct {
 	release  string
 	disks    diskFlags
 	timeout  time.Duration
+	// extensions are bound again at the targets the checkpoint holds them at (lab/t6-proto).
+	extensions []machine.DiskPath
 }
 
 func (o *restoreFlags) register(fs *flag.FlagSet) {
+	fs.Func("extension", "SERIAL=PATH: a read-only qcow2 the checkpoint had on its hotplug controller; repeatable", func(v string) error {
+		serial, path, ok := strings.Cut(v, "=")
+		if !ok || serial == "" || path == "" {
+			return fmt.Errorf("%q is not SERIAL=PATH", v)
+		}
+		o.extensions = append(o.extensions, machine.DiskPath{Serial: serial, Readonly: true, Path: path, Format: "qcow2"})
+		return nil
+	})
 	fs.StringVar(&o.qmp, "qmp", "", "QMP socket of a VM started with boot --restore (required)")
 	fs.StringVar(&o.from, "from", "", "the state save wrote (required)")
 	fs.StringVar(&o.target, "target", "", "this machine's record, as spin-machine target prints it, trusted as given (default: asked of the machine before the load)")
@@ -431,6 +441,14 @@ func restore(o restoreFlags) error {
 		}
 		defer func() { _ = disk.Close() }() // the machine holds its own copies
 		disks = append(disks, disk)
+	}
+	for _, e := range o.extensions {
+		ext, err := machine.OpenDisk(e)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = ext.Close() }()
+		disks = append(disks, ext)
 	}
 	if o.target == "" {
 		if here, err = m.Target(ctx); err != nil {

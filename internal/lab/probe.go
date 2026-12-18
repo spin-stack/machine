@@ -353,6 +353,63 @@ func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, 
 	}, nil
 }
 
+// launchSpin launches spin's machine on ws with no handoff beside it (lab/t6-proto): a machine
+// held at vminitd's handoff until the probe claims it (handoff). restore starts it held for a
+// checkpoint instead, without its extensions, which the restore binds again.
+func (m *Measurement) launchSpin(stdout io.Writer, ws Workspace, cid uint32, qmp string, restore bool, extra ...string) (*Machine, error) {
+	args := m.spin.bootArgs(m.Tree, m.Options, ws.Overlay, ws.tpm, qmp, cid, extra...)
+	if m.Options["mode"] == "pool-hot" || restore {
+		args = withoutFlag(args, "--disk")
+		args = withoutFlag(args, "--disk-serial")
+		args = append(args, "--disk", "-")
+	}
+	if restore {
+		args = withoutFlag(args, "--extension")
+		args = append(args, "--restore")
+	}
+	return m.Launch(stdout, args...)
+}
+
+// withoutFlag is args with each `name VALUE` taken out.
+func withoutFlag(args []string, name string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == name && i+1 < len(args) {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
+}
+
+// handoff has spin's runner hand the guest on cid off now, as Boot does beside a launch.
+func (m *Measurement) handoff(ctx context.Context, cid uint32) func() error {
+	done := make(chan error, 1)
+	go func() {
+		out, err := exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)).CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
+		}
+		done <- err
+	}()
+	return func() error {
+		if err := <-done; err != nil {
+			return Miss("spin's runner did not see the guest hand off: %v", err)
+		}
+		return nil
+	}
+}
+
+// extensionArgs are the extensions of spin's machine as restore's flags.
+func (m *Measurement) extensionArgs() []string {
+	var args []string
+	for _, e := range m.spin.Extensions {
+		args = append(args, "--extension", e.Serial+"="+e.Path)
+	}
+	return args
+}
+
 // bootsNeeds are what a probe that boots through Boot runs with options o: spin's Spec booted
 // (spinNeeds) on spin's machine, and otherwise the lab's own with more, the probe's launch flags.
 // Both size the guest when o asks.
