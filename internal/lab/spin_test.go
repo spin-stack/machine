@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	xssh "golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 
 	"github.com/spin-stack/machine/machine"
 )
@@ -178,11 +179,25 @@ func spinMakes(t *testing.T) *Spin {
 	t.Helper()
 	bin := t.TempDir()
 	spin := &Spin{Version: "v1", Dir: t.TempDir()}
-	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+filepath.Join(spin.Dir, "sudo.args")+"\n"))
+	write(t, filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+filepath.Join(spin.Dir, "sudo.args")+
+		"\nfor a; do out=$a; done\n: > \"$out/shirudo.qcow2\"\n"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write(t, spin.Supervisor(), []byte("spin's supervisor"))
-	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$1 $2 $3\" = 'lab machine --machine' ] && exec cat \"$4/spin.json\"\n"))
+	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$1 $2 $3\" = 'lab machine --machine' ] && exec cat \"$4/spin.json\"\n"+
+		"[ \"$1 $2\" = 'lab tpm' ] && echo \"$6/tpm\"\n"))
+	sealed(t)
 	return spin
+}
+
+// sealed records each file enableVerity is asked to measure, in place of measuring it: a test's
+// scratch may be a tmpfs, which has no fs-verity.
+func sealed(t *testing.T) *[]string {
+	t.Helper()
+	var asked []string
+	was := enableVerity
+	enableVerity = func(path string) error { asked = append(asked, path); return nil }
+	t.Cleanup(func() { enableVerity = was })
+	return &asked
 }
 
 // spinTree is a tree named name, of spinRelease's release, of which spinMakes's spin makes
@@ -338,6 +353,7 @@ func supervisorTools(t *testing.T, fails string) (*Tree, *Spin, string) {
 	}
 	spin := &Spin{Version: "v1", Dir: t.TempDir()}
 	write(t, spin.Supervisor(), []byte("spin's supervisor"))
+	sealed(t)
 	return &Tree{Dir: dir}, spin, calls
 }
 
@@ -345,6 +361,7 @@ func supervisorTools(t *testing.T, fails string) (*Tree, *Spin, string) {
 // binary kept beside it, checked whole and handed read-only; a step that fails makes none.
 func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T) {
 	tree, spin, calls := supervisorTools(t, "")
+	asked := sealed(t)
 	dir := t.TempDir()
 	ext, err := standInSupervisor(tree, spin, dir)
 	if err != nil || ext != filepath.Join(dir, "supervisor.qcow2") {
@@ -352,6 +369,9 @@ func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T
 	}
 	if fi, err := os.Stat(ext); err != nil || fi.Mode().Perm() != 0o444 {
 		t.Errorf("the extension is %v, %v; want read-only", fi, err)
+	}
+	if !slices.Equal(*asked, []string{ext}) {
+		t.Errorf("fs-verity was turned on for %q, want the extension", *asked)
 	}
 	if got := read(t, filepath.Join(dir, "spin-supervisor")); got != spinSupervisor {
 		t.Errorf("the stand-in written is %q", got)
@@ -458,18 +478,66 @@ func TestSpinsControlPlaneMakesTheBootstrapWithTheTreesStrip(t *testing.T) {
 	}
 }
 
-// A spin machine's TPM is the directory spin's runner says it enrolled, and none when the runner
-// fails.
+// A spin machine's TPM is the one spin's runner says it enrolled under the machine's state, and
+// none when the runner fails.
 func TestASpinMachinesTPMIsTheOneSpinsRunnerEnrolled(t *testing.T) {
 	spin := &Spin{Dir: t.TempDir()}
-	m := &Measurement{Tree: &Tree{Dir: "/tree"}, Dir: t.TempDir(), Spin: spin}
-	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$*\" = \"lab tpm --machine /tree --state "+filepath.Join(m.Dir, "spin")+"\" ] || exit 1\necho /state/tpm\n"))
-	if dir, err := m.spinTPM(); err != nil || dir != "/state/tpm" {
+	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$*\" = \"lab tpm --machine /tree --state /state\" ] || exit 1\necho /state/tpm\n"))
+	if dir, err := spinTPM(spin, &Tree{Dir: "/tree"}, "/state"); err != nil || dir != "/state/tpm" {
 		t.Errorf("spinTPM = %q, %v", dir, err)
 	}
 	write(t, spin.Runner(), []byte("#!/bin/sh\necho no swtpm >&2\nexit 1\n"))
-	if dir, err := m.spinTPM(); err == nil || !strings.Contains(err.Error(), "no swtpm") {
+	if dir, err := spinTPM(spin, &Tree{Dir: "/tree"}, "/state"); err == nil || !strings.Contains(err.Error(), "no swtpm") {
 		t.Errorf("spinTPM of a runner that failed = %q, %v", dir, err)
+	}
+}
+
+// Each boot of a spin machine is given its own copy of the TPM spin's runner enrolled, as a new
+// workspace's: what a boot before it wrote to its copy is not in the next one's.
+func TestEachBootOfASpinMachineHasACopyOfTheEnrolledTPM(t *testing.T) {
+	enrolled := t.TempDir()
+	write(t, filepath.Join(enrolled, "tpm2-00.permall"), []byte("enrolled"))
+	m := &Measurement{Dir: t.TempDir(), spin: &spinMachine{tpm: enrolled}}
+	dir, err := m.spinTPM()
+	if err != nil || dir == enrolled || read(t, filepath.Join(dir, "tpm2-00.permall")) != "enrolled" {
+		t.Fatalf("spinTPM = %q, %v; want a copy of %s", dir, err, enrolled)
+	}
+	write(t, filepath.Join(dir, "tpm2-00.permall"), []byte("booted"))
+	write(t, filepath.Join(dir, "written"), nil)
+	if again, err := m.spinTPM(); err != nil || read(t, filepath.Join(again, "tpm2-00.permall")) != "enrolled" {
+		t.Errorf("the next boot's TPM = %q, %v; want the enrolled one again", again, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "written")); err == nil {
+		t.Error("the next boot's TPM holds what the boot before it wrote")
+	}
+	if read(t, filepath.Join(enrolled, "tpm2-00.permall")) != "enrolled" {
+		t.Error("a boot wrote to the TPM spin's runner enrolled")
+	}
+	m.spin.tpm = filepath.Join(enrolled, "none")
+	if _, err := m.spinTPM(); err == nil {
+		t.Error("a TPM spin's runner did not enroll was copied")
+	}
+}
+
+// fs-verity is turned on for a file, which then measures, and left on for one that has it; a
+// filesystem without it is skipped, as a tmpfs is.
+func TestAnExtensionIsMeasuredByFsVerity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "extension")
+	write(t, path, bytes.Repeat([]byte("x"), 8192))
+	if err := enableVerity(path); errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOTTY) {
+		t.Skipf("%s has no fs-verity: %v", filepath.Dir(path), err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_BASIC_STATS, &st); err != nil || st.Attributes&unix.STATX_ATTR_VERITY == 0 {
+		t.Errorf("the file is not measured: %#x, %v", st.Attributes, err)
+	}
+	if err := enableVerity(path); err != nil {
+		t.Errorf("a file measured already: %v", err)
+	}
+	if err := enableVerity(filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Error("a file that is not there was measured")
 	}
 }
 
@@ -520,5 +588,29 @@ func TestAnExperimentMakesSpinsMachineWithTheSpinItWasGiven(t *testing.T) {
 	if _, err := (Experiment{Probe: p, Trees: trees("A"), Reps: 1, Options: Options{"machine": machinePlain, "login": "lane"}, Spin: unfetchable,
 		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || len(p.calls) != 1 {
 		t.Errorf("a run on the plain machine: %v, measuring %v", err, p.calls)
+	}
+}
+
+// spin's machine is made with each extension read-only and measured by fs-verity, as a host hands
+// spin's runner one, and with the TPM spin's runner enrolled under the machine's state.
+func TestSpinsMachineIsMadeWithSealedExtensionsAndItsEnrolledTPM(t *testing.T) {
+	spin, tree := spinMakes(t), spinTree(t, "A", true)
+	asked := sealed(t)
+	dir := t.TempDir()
+	sm, err := tree.makeSpin(t.Context(), spin, dir, spinShape(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(dir, "supervisor.qcow2"), filepath.Join(dir, "shirudo.qcow2")}
+	if !slices.Equal(*asked, want) {
+		t.Errorf("fs-verity was turned on for %q, want %q", *asked, want)
+	}
+	for _, ext := range want {
+		if fi, err := os.Stat(ext); err != nil || fi.Mode().Perm() != 0o444 {
+			t.Errorf("%s is %v, %v; want read-only", ext, fi, err)
+		}
+	}
+	if sm.tpm != filepath.Join(dir, "state", "tpm") {
+		t.Errorf("the machine's TPM is %q, want the one spin's runner enrolled under its state", sm.tpm)
 	}
 }
