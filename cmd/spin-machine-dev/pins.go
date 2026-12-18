@@ -111,7 +111,7 @@ func refreshCmd() *cobra.Command {
 Each branch is named for what it proposes, so a set proposed once is not proposed again, closed or
 not: a person who closed it said no to it; a newer one closes the one it supersedes. Nothing is
 proposed when the pins are current. refresh.yml runs it as the release app: kernel, systemd and
-openssh every day, shirudo every hour, builders every week.`,
+openssh every day, shirudo when its fork moves, builders every week.`,
 		ValidArgs: []string{"kernel", "systemd", "openssh", "shirudo", "builders"},
 		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		RunE: func(c *cobra.Command, args []string) error {
