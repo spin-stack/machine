@@ -19,7 +19,8 @@ journalctl -b -u shirudo-initrd.service --no-pager -o cat | grep -q '^init: comp
 # The initrd's systemd handed its state to the root's: it does so only for an init= that is the
 # root's systemd itself, and /sbin/init is the image's first program, which execs it (docs/image.md,
 # "PID 1's first program"). A root's systemd started cold has no initrd timestamp.
-[ "$(systemctl show -P InitRDTimestampMonotonic)" != 0 ] || {
+t=$(systemctl show -P InitRDTimestampMonotonic)
+[ "${t:-0}" -gt 0 ] || {
 	echo "the root's systemd was not handed the initrd's state: it started cold, as after an init= that is not systemd"
 	exit 1
 }

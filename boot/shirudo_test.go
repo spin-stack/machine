@@ -242,6 +242,12 @@ func resumesSealed(ctx context.Context, t *testing.T, out, base, swtpm string, w
 	if _, err := fmt.Sscan(src.sh(t, "cut -d' ' -f1 /proc/uptime"), &login); err != nil {
 		t.Fatalf("reading the guest's clock: %v", err)
 	}
+	// Booted with no init=, its initrd's systemd handed the root's its state (docs/image.md, "Under
+	// systemd's initrd"): a root's systemd started cold has no initrd timestamp.
+	var initrd uint64
+	if _, err := fmt.Sscan(src.sh(t, "systemctl show -P InitRDTimestampMonotonic"), &initrd); err != nil || initrd == 0 {
+		t.Fatalf("the root's systemd was not handed the initrd's state, its initrd timestamp %d: %v", initrd, err)
+	}
 	// Asked once, at the first login, where spin or a health check may ask. A reader beside the
 	// root's adoption of the initrd's eventlog record saw it twice or not at all, and said
 	// tampered a moment before ok, until spin-stack/shirudo#1 (#848).
