@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spin-stack/machine/internal/release"
 	"github.com/spin-stack/machine/internal/shirudo"
 	"github.com/spin-stack/machine/machine"
 )
@@ -58,6 +59,9 @@ func TestEveryProbeMeasuresATree(t *testing.T) {
 			Sources{Checkout: checkoutRoot(t), Cache: t.TempDir(), Log: io.Discard})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(sh.Dir, release.ObjectsRecord)); err != nil {
+			t.Errorf("a tree with its own shirudo records no objects for spin's control plane to sign: %v", err)
 		}
 		trees = append(trees, sh)
 	}

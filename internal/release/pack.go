@@ -105,7 +105,7 @@ func Pack(ctx context.Context, o Options) (Packed, error) {
 		}
 	}
 	say(o.Stderr, "packed %d files into %s", len(files), name)
-	if err := writeObjects(share); err != nil {
+	if err := WriteObjects(share); err != nil {
 		return Packed{}, err
 	}
 
@@ -347,9 +347,9 @@ type Object struct {
 	SHA256 string `json:"sha256"`
 }
 
-// writeObjects writes ObjectsRecord under share from the objects packed there, each named by its
-// file.
-func writeObjects(share string) error {
+// WriteObjects writes ObjectsRecord under share from the objects packed there, each named by its
+// file. A lab tree that builds its own shirudo writes it again: spin's control plane reads it.
+func WriteObjects(share string) error {
 	packed, _ := filepath.Glob(filepath.Join(share, build.ShirudoObjects, "*.o"))
 	var objects []Object
 	for _, p := range packed {
