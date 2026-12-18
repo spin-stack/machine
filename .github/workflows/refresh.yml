@@ -8,6 +8,11 @@
 # And the systemd and openssh source packages the image rebuilds (spin-machine-dev refresh systemd,
 # refresh openssh), which the archive stops serving the day Ubuntu replaces them.
 #
+# And every hour the commit shirudo's fork is at (spin-machine-dev refresh shirudo): its spinbox
+# branch takes a change only with its own checks green, and this pull request merges itself once
+# compat has run that shirudo on a machine installed afresh and on one upgraded. A release stays a
+# person's.
+#
 # And, weekly, QEMU's and e2fsprogs' builder images (spin-machine-dev refresh builders): Alpine with
 # each part's apk.list installed, made again, published, and proposed when a package in them moved.
 # parts.yml builds the pull request.
@@ -19,6 +24,8 @@ name: Refresh
 on:
   schedule:
     - cron: "41 6 * * *"
+    # shirudo's.
+    - cron: "11 * * * *"
     # The builders' (the job says why weekly).
     - cron: "17 7 * * 1"
   workflow_dispatch:
@@ -36,7 +43,7 @@ env:
 
 jobs:
   kernel:
-    if: github.ref == 'refs/heads/main' && github.event.schedule != '17 7 * * 1'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -89,7 +96,7 @@ jobs:
   # that day. parts.yml builds the pull request, and that build is also where a patch in
   # image/systemd or image/openssh that no longer applies without fuzz to the new source fails.
   sources:
-    if: github.ref == 'refs/heads/main' && github.event.schedule != '17 7 * * 1'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * *')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -140,6 +147,51 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SOURCE: ${{ matrix.source }}
         run: task dev -- refresh "$SOURCE"
+
+  shirudo:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '11 * * * *')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: Iv23licJKNgsPIM00SD0 # spin-stack-release's client ID, public: app-id is deprecated
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: spin-stack
+          repositories: machine
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The branch is pushed as the app, below, and not with this run's token.
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Task
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+
+      - name: Commit as the app
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: task git:app
+
+      # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
+      # it 1): the verbs below are the ones a person types (docs/cli.md).
+      - name: spin-machine-dev
+        run: task bin
+
+      - name: Propose the commit spinbox is at
+        env:
+          # As the app, so the checks on the pull request run, and the ones on main after it merges.
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: task dev -- refresh shirudo
 
   # Its own job: each refresh above leaves the checkout on the branch it proposed. Weekly, and not
   # daily as the apk locks it replaced were: a pinned builder keeps its packages after the mirror
