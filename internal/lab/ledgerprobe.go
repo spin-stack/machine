@@ -248,7 +248,7 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 		{"journal", asRoot + "journalctl -b -o short-monotonic --no-pager"},
 		{"units", asRoot + "sh " + ledgerUnits},
 		{"chain", asRoot + "sh -c 'systemctl show -p UserspaceTimestampMonotonic; systemd-analyze critical-chain --no-pager ssh.service spin-supervisor.service systemd-logind.service user@0.service; " +
-			"systemd-analyze blame --no-pager; systemctl show --all -p Id,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,After,Wants,WantedBy \\*' 2>&1"},
+			"systemd-analyze blame --no-pager; systemctl show --all -p Id,InactiveExitTimestampMonotonic,ActiveEnterTimestampMonotonic,After,Wants,WantedBy \\*; echo ==dmesg; dmesg' 2>&1"},
 	} {
 		if _, fetched[f.name], err = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, f.command); err != nil {
 			return Miss("fetching the %s: %v", f.name, err)
