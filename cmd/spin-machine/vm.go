@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -152,8 +153,17 @@ func boot(s machine.Spec, o machineFlags) error {
 			return err
 		}
 	}
+	var files []*os.File
+	if o.tap != "" {
+		tap, err := openTap(o.tap)
+		if err != nil { // mutate-exempt: TestABootHandsQEMUTheTAPItsNICIsOn holds it, from a child whose coverage mutate does not see
+			return err
+		}
+		defer func() { _ = tap.Close() }() // the machine holds its own copy
+		files = []*os.File{tap}
+	}
 	p, err := machine.Start(ctx, s, machine.StartOptions{
-		Stdin: stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+		Files: files, Stdin: stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Cmd: func(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} }, // mutate-exempt: TestAKilledBootTakesItsQEMU holds it, from a child whose coverage mutate does not see
 	})
 	if err != nil {
@@ -172,6 +182,34 @@ func boot(s machine.Spec, o machineFlags) error {
 		p.Stop(context.Background())
 	}
 	return exitOf(p.Wait())
+}
+
+// openTap opens the TAP called name in this process's network namespace as spin's runner opens a
+// workspace's (one queue, a virtio-net header, no packet information): the descriptor of a Spec's
+// NIC (tapsNIC). It makes none: a TAP that is not there is refused, where TUNSETIFF would make one
+// for a caller who may.
+//
+// mutate-lane: TestABootHandsQEMUTheTAPItsNICIsOn, which makes the TAP it opens; only a network
+// namespace's root makes one.
+func openTap(name string) (*os.File, error) {
+	if _, err := net.InterfaceByName(name); err != nil {
+		return nil, fmt.Errorf("no TAP %q for the machine's NIC: %w", name, err)
+	}
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening /dev/net/tun: %w", err)
+	}
+	tap := os.NewFile(uintptr(fd), "tap "+name)
+	req, err := unix.NewIfreq(name)
+	if err == nil {
+		req.SetUint16(unix.IFF_TAP | unix.IFF_NO_PI | unix.IFF_VNET_HDR)
+		err = unix.IoctlIfreq(fd, unix.TUNSETIFF, req)
+	}
+	if err != nil {
+		_ = tap.Close()
+		return nil, fmt.Errorf("opening the TAP %q: %w", name, err)
+	}
+	return tap, nil
 }
 
 // exitCode is a command's end that main makes the process's exit status, saying nothing: what
