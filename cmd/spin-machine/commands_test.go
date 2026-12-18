@@ -445,6 +445,23 @@ func TestASpecIsBootedAsItIs(t *testing.T) {
 		t.Errorf("spec\n got %+v\nwant %+v", got, want)
 	}
 
+	withNIC := composed
+	withNIC.NICs = []machine.NIC{{TapFD: 3, MAC: "52:54:00:12:34:56", MTU: 1400}}
+	file = specFile(withNIC)
+	if got, err := specOf("--tap", "tap0"); err != nil || !reflect.DeepEqual(got.NICs, withNIC.NICs) {
+		t.Errorf("a NIC on the TAP given: %+v, %v", got.NICs, err)
+	}
+
+	if _, err := (&machineFlags{tap: "tap0", release: dir}).spec(); err == nil || !strings.Contains(err.Error(), "--tap is the TAP of a --spec machine's NIC") {
+		t.Errorf("--tap without --spec: %v", err)
+	}
+	if out, err := stdoutOf(func() error {
+		return run([]string{"args", "--spec", file, "--release", dir, "--tpm", "/tpm", "--tap", "tap0"})
+	}); err != nil ||
+		!strings.Contains(out, "tap,id=net0,fd=3,") || !strings.Contains(out, "socket,id=qmp0,fd=4,") || !strings.Contains(out, "socket,id=tpm,fd=5") {
+		t.Errorf("args of a NIC on --tap printed %s, %v: want its TAP at 3, then the monitor and the TPM", out, err)
+	}
+
 	launched := composed
 	launched.VsockCID, launched.Console, launched.Monitors = 3, "stdio", []machine.Monitor{{Socket: "/theirs"}}
 	launched.TPM.State = "/theirs"
@@ -463,7 +480,12 @@ func TestASpecIsBootedAsItIs(t *testing.T) {
 		"a lockdown of its own":           {specFile(composed), []string{"--lockdown", "kernel"}, "--lockdown changes the machine"},
 		"a field it has not":              {writeFile(t, `{"Balloon": true}`), nil, "unknown field"},
 		"no Spec":                         {filepath.Join(t.TempDir(), "none"), nil, "no such file"},
-		"a NIC":                           {specFile(machine.Spec{NICs: []machine.NIC{{TapFD: 3}}}), nil, "has a NIC"},
+		"a NIC and no TAP":                {specFile(machine.Spec{NICs: []machine.NIC{{TapFD: 3}}}), nil, "no --tap names its TAP"},
+		"a TAP and no NIC":                {specFile(machine.Spec{}), []string{"--tap", "tap0"}, "no NIC for --tap tap0"},
+		"two NICs":                        {specFile(machine.Spec{NICs: []machine.NIC{{TapFD: 3}, {TapFD: 4}}}), []string{"--tap", "tap0"}, "one NIC its TAP"},
+		"a TAP at another descriptor":     {specFile(machine.Spec{NICs: []machine.NIC{{TapFD: 4}}}), []string{"--tap", "tap0"}, "at descriptor 3"},
+		"a NIC on passt":                  {specFile(machine.Spec{NICs: []machine.NIC{{Passt: "/passt"}}}), []string{"--tap", "tap0"}, "one NIC its TAP"},
+		"a vhost-net of its own":          {specFile(machine.Spec{NICs: []machine.NIC{{TapFD: 3, VhostFD: 5}}}), []string{"--tap", "tap0"}, "one NIC its TAP"},
 		"a TPM state with no TPM":         {specFile(machine.Spec{}), []string{"--tpm", "/tpm"}, "has no TPM"},
 	} {
 		file = tc.spec
@@ -482,6 +504,22 @@ func TestASpecIsBootedAsItIs(t *testing.T) {
 		!reflect.DeepEqual(o.extensions, []machine.DiskPath{{Serial: "a", Readonly: true, Path: "/a", Format: "qcow2"}, {Serial: "b", Readonly: true, Path: "/b", Format: "qcow2"}}) {
 		t.Errorf("two extensions: %+v, %v", o.extensions, err)
 	}
+}
+
+// stdoutOf is what f wrote to stdout, and its error.
+func stdoutOf(f func() error) (string, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	err = f()
+	os.Stdout = stdout
+	_ = w.Close()
+	b, _ := io.ReadAll(r)
+	_ = r.Close()
+	return string(b), err
 }
 
 func writeFile(t *testing.T, body string) string {

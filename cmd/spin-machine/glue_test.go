@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/spin-stack/machine/machine"
 )
 
@@ -42,6 +44,11 @@ func TestMain(m *testing.M) {
 // greeted, as if a restore had run it and it had ended.
 func fakeQEMU(status string, args []string) int {
 	_ = os.WriteFile(os.Getenv("SPIN_MACHINE_FAKE_ARGV"), []byte(strings.Join(args, " ")), 0o600)
+	if fd3 := os.Getenv("SPIN_MACHINE_FAKE_FD3"); fd3 != "" { // the TAP it was handed there, by name
+		if req, err := unix.NewIfreq(""); err == nil && unix.IoctlIfreq(3, unix.TUNGETIFF, req) == nil {
+			_ = os.WriteFile(fd3, []byte(req.Name()), 0o600)
+		}
+	}
 	if stdin := os.Getenv("SPIN_MACHINE_FAKE_STDIN"); stdin != "" {
 		b, _ := io.ReadAll(os.Stdin)
 		_ = os.WriteFile(stdin, b, 0o600)
@@ -788,6 +795,82 @@ func TestRunPassesFlagsOn(t *testing.T) {
 			t.Errorf("args %v printed %s, want %q", tc.flags, b.String(), tc.held)
 		}
 	}
+}
+
+// A boot of a Spec whose NIC is on a TAP hands QEMU the TAP --tap names, at descriptor 3, and
+// refuses one that is not there without making it. Making a persistent TAP takes CAP_NET_ADMIN over
+// a network namespace, so the test runs again in a user and network namespace of its own, and is
+// skipped where the host gives it none.
+func TestABootHandsQEMUTheTAPItsNICIsOn(t *testing.T) {
+	if os.Getenv("SPIN_MACHINE_TEST_TAP") == "" {
+		cmd := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", os.Args[0], "-test.run=^TestABootHandsQEMUTheTAPItsNICIsOn$", "-test.v")
+		cmd.Env = append(os.Environ(), "SPIN_MACHINE_TEST_TAP=1")
+		out, err := cmd.CombinedOutput()
+		switch {
+		case bytes.Contains(out, []byte("--- SKIP")):
+			t.Skipf("%s", out)
+		case err != nil && !bytes.Contains(out, []byte("=== RUN")):
+			t.Skipf("no namespace of its own to make a TAP in: %v: %s", err, out)
+		case err != nil:
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	const name = "spintap0"
+	if err := persistentTAP(name); err != nil {
+		t.Skipf("no TAP may be made here: %v", err)
+	}
+	if vhost, err := os.OpenFile("/dev/vhost-net", os.O_RDWR, 0); err != nil {
+		t.Skipf("no /dev/vhost-net for a NIC: %v", err)
+	} else {
+		_ = vhost.Close()
+	}
+	if tap, err := openTap("spinnone"); err == nil {
+		_ = tap.Close()
+		t.Error("a TAP that is not there was opened")
+	}
+	if _, err := net.InterfaceByName("spinnone"); err == nil {
+		t.Error("a TAP that was not there was made")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fd3 := filepath.Join(dir, "fd3")
+	t.Setenv("SPIN_MACHINE_FAKE_QEMU", "prelaunch")
+	t.Setenv("SPIN_MACHINE_FAKE_ARGV", filepath.Join(dir, "argv"))
+	t.Setenv("SPIN_MACHINE_FAKE_FD3", fd3)
+	s := machine.Spec{QEMU: self, Kernel: kernelIn(t, dir), Firmware: dir, Accel: "tcg", BootCPUs: 1,
+		Memory: machine.Memory{BaseMB: 64}, NICs: []machine.NIC{{TapFD: 3, MAC: "52:54:00:12:34:56", MTU: 1400}}}
+	if err := boot(s, machineFlags{disks: diskFlags{path: "-"}, tap: "spinnone"}); err == nil || !strings.Contains(err.Error(), `no TAP "spinnone"`) {
+		t.Errorf("a boot on a TAP that is not there: %v", err)
+	}
+	if err := boot(s, machineFlags{disks: diskFlags{path: "-"}, tap: name}); err != exitCode(7) {
+		t.Fatalf("boot = %v, want QEMU's exit", err)
+	}
+	if b, err := os.ReadFile(fd3); err != nil || string(b) != name {
+		t.Errorf("QEMU's descriptor 3 is the TAP %q (%v), want %q", b, err, name)
+	}
+}
+
+// persistentTAP makes a TAP called name that stays when its maker closes it, as `ip tuntap add`
+// does.
+func persistentTAP(name string) error {
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	req, err := unix.NewIfreq(name)
+	if err != nil {
+		return err
+	}
+	req.SetUint16(unix.IFF_TAP | unix.IFF_NO_PI | unix.IFF_VNET_HDR)
+	if err := unix.IoctlIfreq(fd, unix.TUNSETIFF, req); err != nil {
+		return err
+	}
+	return unix.IoctlSetInt(fd, unix.TUNSETPERSIST, 1)
 }
 
 // kernelIn writes dir/bzImage, a file with a bzImage's setup header magic, which Args asks of a

@@ -105,15 +105,19 @@ func run(argv []string) error {
 			return nil
 		}
 		// The machine's command line as the flags make it, which a caller with --qmp can run
-		// as it is. boot hands QEMU the same machine with its monitors, devices and console
-		// as descriptors, and a monitor of machine.Start's own: shown at descriptor 3 when
-		// the flags name no monitor, since a machine has to have one.
+		// as it is. boot hands QEMU the same machine with its TAP, monitors, devices and console
+		// as descriptors, and a monitor of machine.Start's own: shown at the first descriptor
+		// after the TAP's when the flags name no monitor, since a machine has to have one.
+		next := 3
+		if o.tap != "" {
+			next++
+		}
 		if len(spec.Monitors) == 0 {
-			spec.Monitors = []machine.Monitor{{FD: 3}}
+			spec.Monitors = []machine.Monitor{{FD: next}}
+			next++
 		}
 		// The TPM's control channel is a socket pair Start makes, shown at the descriptor after
 		// the monitor's.
-		next := 4
 		if spec.TPM.State != "" {
 			spec.TPM.FD = next
 			next++
@@ -262,7 +266,9 @@ type machineFlags struct {
 	lockdown machine.Lockdown
 
 	// specFile is a machine another program composed, booted as it is (specOf).
-	specFile   string
+	specFile string
+	// tap is the persistent TAP its NIC is on, which boot opens and hands QEMU as the NIC's TapFD.
+	tap        string
 	extensions []machine.DiskPath
 	// given are the flags the command line set, which a Spec booted as it is takes only some of,
 	// filled in by visit once they are parsed.
@@ -274,7 +280,7 @@ type machineFlags struct {
 // state are, and its monitors, console and context id. Everything else is the Spec's, as the
 // program that composed it set it.
 var launchFlags = []string{"release", "disk", "disk-format", "disk-serial", "disk-under", "extension",
-	"vsock-cid", "qmp", "held", "restore", "tpm", "console", "append"}
+	"vsock-cid", "qmp", "held", "restore", "tpm", "console", "append", "tap"}
 
 func (o *machineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.release, "release", "_output", "an unpacked release tree; every path below defaults out of it")
@@ -311,6 +317,7 @@ func (o *machineFlags) register(fs *flag.FlagSet) {
 		"the guest's lockdown and keyrings: confidentiality, sealed; shirudo, integrity with the .bpf and .dm-verity keyrings unsealed for shirudo's init to enroll in; kernel, the level the kernel forces, sealed")
 	fs.StringVar(&o.specFile, "spec", "", "a machine.Spec as JSON, composed by another program (spin's runner): booted as it is, the flags giving only a launch's own - "+
 		"--"+strings.Join(launchFlags, ", --")+" - and --append adding to its command line")
+	fs.StringVar(&o.tap, "tap", "", "with --spec, the TAP its NIC is on: a persistent one this user may open, in this process's network namespace, handed to QEMU at the NIC's descriptor, 3")
 	fs.Func("extension", "SERIAL=PATH: a read-only qcow2 attached to the hotplug controller before the boot, as a host attaches an extension; repeatable", func(v string) error {
 		serial, path, ok := strings.Cut(v, "=")
 		if !ok || serial == "" || path == "" {
@@ -347,6 +354,9 @@ const netMAC = "52:54:00:12:34:56"
 func (o *machineFlags) spec() (machine.Spec, error) {
 	if o.specFile != "" {
 		return o.specOf()
+	}
+	if o.tap != "" {
+		return machine.Spec{}, errors.New("--tap is the TAP of a --spec machine's NIC; --net gives this machine one")
 	}
 	rel, err := machine.OpenRelease(o.release)
 	if err != nil {
@@ -459,8 +469,8 @@ func (o *machineFlags) specOf() (machine.Spec, error) {
 	if err := d.Decode(&s); err != nil {
 		return machine.Spec{}, fmt.Errorf("reading the machine in %s: %w", o.specFile, err)
 	}
-	if len(s.NICs) > 0 {
-		return machine.Spec{}, fmt.Errorf("the machine in %s has a NIC, and boot has no TAP to hand it", o.specFile)
+	if err := tapsNIC(s.NICs, o.tap); err != nil {
+		return machine.Spec{}, fmt.Errorf("the machine in %s: %w", o.specFile, err)
 	}
 	s.VsockCID, s.Restore, s.Console = o.vsockCID, o.restore, o.console
 	s.Monitors = nil
@@ -476,6 +486,22 @@ func (o *machineFlags) specOf() (machine.Spec, error) {
 		s.Cmdline.Console = ""
 	}
 	return s, nil
+}
+
+// tapsNIC is an error unless tap is the TAP of the NICs a Spec has: none and no TAP, or one NIC on
+// a TAP at descriptor 3, the first a launch hands QEMU (machine.StartOptions.Files), and tap named.
+func tapsNIC(nics []machine.NIC, tap string) error {
+	switch {
+	case len(nics) == 0 && tap != "":
+		return fmt.Errorf("it has no NIC for --tap %s", tap)
+	case len(nics) == 0:
+		return nil
+	case len(nics) > 1 || nics[0].TapFD != 3 || nics[0].Passt != "" || nics[0].VhostFD != 0:
+		return fmt.Errorf("boot hands one NIC its TAP, at descriptor 3, and it has %+v", nics)
+	case tap == "":
+		return errors.New("it has a NIC, and no --tap names its TAP")
+	}
+	return nil
 }
 
 // passtProfile prints the AppArmor profile of the release's passt, for a host whose AppArmor
