@@ -23,7 +23,7 @@ one-line pointer to a section of this document.
 | Two rebuilt packages | `image/systemd`, `image/openssh` | Ubuntu's own systemd and OpenSSH source packages, rebuilt and versioned `+spin1`. systemd is built with Debian's `stage1` profile (no BPF framework in PID 1, no SELinux, audit, homed) with TPM2 back on, from systemd 262, which a TPM machine's measured boot needs (#791). OpenSSH carries `userauth-delay-failures.patch`. Their rows are under "Packages". |
 | The tree | `image/mkosi.conf` | mkosi installs the `Packages=` list from the archive, with the two rebuilt packages offered from a local repository. `WithDocs=no` keeps documentation out (the per-package copyright files stay). `RemoveFiles=` removes identity and caches. `mkosi.extra` is staged under `/usr/local/lib/spin-base`, not at its final paths. |
 | The scripts | `image/mkosi.postinst.chroot` | In the tree, in this order: `install-dev-tools.sh`, `configure-system.sh`, the licence texts collected, the rebuilt packages held, `optimize-systemd.sh`, then `rootfs/` copied over `/`, then the staging directory deleted. |
-| The filesystem | `image/build.sh` | Installs the pressure sender, empties `/etc/machine-id` and removes the rest of the identity, writes `licenses.txt` and `packages.txt` beside the image, checks the rebuilt packages are held, checks the inventory (below), makes a partitionless ext4 with this repository's own `mkfs.ext4`, checks it, opens it and asserts what follows, and wraps it in a read-only qcow2. |
+| The filesystem | `image/build.sh` | Installs the pressure sender and the kernel's modules, empties `/etc/machine-id` and removes the rest of the identity, expands PID 1's list of files to read ahead, writes `licenses.txt` and `packages.txt` beside the image, checks the rebuilt packages are held, checks the inventory (below), makes a partitionless ext4 with this repository's own `mkfs.ext4`, checks it, opens it and asserts what follows, and wraps it in a read-only qcow2. |
 
 **Why `rootfs/` is copied last.** A file already at the path of a conffile a package installs
 during `install-dev-tools.sh` stops dpkg at a conffile prompt with no tty (`end of file on stdin at
@@ -1024,11 +1024,15 @@ idle from systemd's exec to the login's end fell from 22.2 to 4.0 ms (lab 502338
 
 **The list.** The files the boot read from systemd's exec to the first login's end, in the order it
 first touched them, from three boots' filemap tracepoints on the lab's ledger (lab 50232668607,
-branch `lab/1188-logind`), the lab's own files taken out. A versioned library is named by its
-SONAME link and systemd's private libraries and depmod's files by a glob, so a package bump does not
-stale them. `mkosi.postinst.chroot` expands the globs and fails the build if a line names nothing
-the image has. A file the boot reads that the list lacks is read as before; a file it names that
-the boot no longer reads costs a read in the background.
+branch `lab/1188-logind`), the lab's own files taken out, and spin's user CA, which the supervisor
+writes after boot. A versioned library is named by its SONAME link, and systemd's private libraries
+and depmod's files by a glob, so a package bump does not stale them. The systemd glob names the
+version (`libsystemd-shared-[0-9]*.so`): the `-tpm2` copies beside it are 8.4 MiB that only the TPM
+tools link. `build.sh` expands the globs in a chroot of the tree once the modules are in it, and
+fails the build if a line names nothing the image has; mkosi's postinst ran before the modules
+were there, and no build had depmod's files at that point. A file the boot reads that the list
+lacks is read as before; a file it names that the boot no longer reads costs a read in the
+background.
 
 **Measured** on the bench, spin's shape and login, v20261218.01, against the release with the same
 lab edits, ssh-first: first login −28.5 [−35.2, −21.0], 30 a side (lab 50234307001); sshd accepting

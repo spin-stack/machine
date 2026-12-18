@@ -1,7 +1,7 @@
 /etc/ld.so.cache
 /usr/lib/x86_64-linux-gnu/libm.so.6
-/usr/lib/x86_64-linux-gnu/systemd/libsystemd-core-*.so
-/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-*.so
+/usr/lib/x86_64-linux-gnu/systemd/libsystemd-core-[0-9]*.so
+/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-[0-9]*.so
 /usr/lib/x86_64-linux-gnu/libc.so.6
 /usr/lib/x86_64-linux-gnu/libkmod.so.2
 /usr/lib/x86_64-linux-gnu/libcrypto.so.3
@@ -240,7 +240,6 @@
 /usr/lib/x86_64-linux-gnu/security/pam_env.so
 /etc/pam.d/common-password
 /etc/pam.d/other
-/etc/ssh/spin_user_ca.pub
 /usr/lib/pam.d/systemd-user
 /etc/pam.d/common-session-noninteractive
 /etc/login.defs

@@ -51,6 +51,19 @@ for d in etc tmp proc sys dev run; do
 done
 chmod 1777 "$tree/tmp"
 
+# docs/image.md, "PID 1's first program". Here, not in mkosi's postinst: the list names depmod's
+# files, which the modules above brought.
+chroot "$tree" /bin/bash -euc '
+reads=/usr/lib/spin-machine/boot-reads
+while read -r pattern; do
+    found=
+    for f in $pattern; do
+        if [ -f "$f" ]; then found=1; echo "$f"; fi
+    done
+    [ -n "$found" ] || { echo "ERROR: $reads names $pattern, which the image does not have" >&2; exit 1; }
+done < "$reads" > "$reads.new"
+mv "$reads.new" "$reads"'
+
 # docs/image.md, "The filesystem"
 harvested="$tree/var/lib/spin-machine-licenses.txt"
 test -s "$harvested" || {
