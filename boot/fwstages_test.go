@@ -92,6 +92,7 @@ func TestFirmwareStages(t *testing.T) {
 				s.Cmdline.Extra = slices.Clone(vs[0].spec.Cmdline.Extra)
 			}
 			s.Console = "stdio"
+			s.Cmdline.Lockdown = machine.LockdownShirudo // spin's machine runs at integrity
 			r, w, err := os.Pipe()
 			if err != nil {
 				t.Fatal(err)
