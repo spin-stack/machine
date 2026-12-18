@@ -347,8 +347,9 @@ tasks:
   shirudo-upgrade:
     desc: >-
       Check a shirudo machine of the newest release comes back on this tree's shirudo: its root, with
-      the seal and a tcx upatch loaded and archived by the release, boots this tree's initrd, runtime
-      image and units, loads both again and says ok (shirudo_upgrade_test.go). compat runs it after
+      the seal, a tcx upatch and a upatch tree's af-alg-block loaded and archived by the release, boots
+      this tree's initrd, runtime image and units, loads the three again, syncs the tree this tree's
+      shirudo appended to and says ok (shirudo_upgrade_test.go). compat runs it after
       boot:shirudo-here, on the same tree. A machine installed afresh does not show an archive the
       new shirudo refuses. Needs /dev/kvm.
     deps: [':tools']

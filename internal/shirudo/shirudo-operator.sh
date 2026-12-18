@@ -74,6 +74,10 @@ sign() {
 	printf 'upatch *\nupatch !spin-seal\n' >"$trusted/import.scope"
 
 	echo 'eventlog.max_bytes = 0' >"$work/config-root/etc/shirudo/shirudo.conf"
+	if [ -e "$release/upatch-tree" ]; then
+		mkdir "$work/config-root/etc/shirudo/bpm"
+		printf 'endpoint = %s\nreference = stable\n' "$tree" >"$work/config-root/etc/shirudo/bpm/upatch-tree.conf"
+	fi
 	cat >"$work/runtime.conf" <<'EOF'
 config.image = /var/lib/shirudo/images/initial
 config.verification_key = /run/shirudo/runtime/etc/shirudo/config-cert.der
@@ -116,6 +120,37 @@ EOF
 		cat "$TMPDIR/seal.err"
 		exit 1
 	fi
+}
+
+# The upatch tree of an upgrade's machine, at the address upatch-registry.pl answers on in this guest
+# and in the machine: an operation names the registry it was appended in.
+tree=oci://127.0.0.1:5000/upatches
+
+# tree publishes $work/upatch-tree.tar, that registry's files. The first release signs af-alg-block
+# into a package and appends its add, and the release a machine is upgraded to (shirudo.go, Next)
+# takes the same files and appends its delete: the tree one shirudo wrote, the next has to continue.
+tree() {
+	served=$TMPDIR/upatch-tree
+	package=$work/upatch-tree-package
+	mkdir -p "$served" "$package"
+	op=add
+	if [ -d "$release/upatch-tree/package" ]; then
+		op=delete
+		cp "$release/upatch-tree/package"/*.bee "$package/"
+		tar -xf "$release/upatch-tree/upatch-tree.tar" -C "$served"
+	else
+		cp "$release/shirudo/objects/af-alg-block.o" "$package/"
+		printf '[package]\nname = "af-alg-block"\n\n[[upatches]]\nsource = "af-alg-block.o"\n\n[upatches.tree]\nid = "af-alg-block"\n' \
+			>"$package/Beefile"
+		(cd "$package" && shirudo-build bpm build "$package" --version 1.0.0 --keys-dir "$work/keys")
+	fi
+	perl "$release/upatch-tree/upatch-registry.pl" "$served" 5000 &
+	registry=$!
+	curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:5000/v2/
+	BPM_OCI_SCHEME=http shirudo-build bpm tree append "$package"/*.bee "$tree" --op "$op" \
+		--reference stable --tree-id upgrade --keys-dir "$work/keys" --cert "$work/keys/cert.der"
+	kill "$registry"
+	tar -cf "$work/upatch-tree.tar" -C "$served" .
 }
 
 # fixtures are the upatches only this check needs, compiled with the operator half's clang and
@@ -162,6 +197,9 @@ EOF
 	cd "$work/packages"
 	shirudo-build bpm build "$work/kernel-obs" --version 1.0.0 --keys-dir "$work/keys"
 	ls -l "$work/packages"
+	if [ -e "$release/upatch-tree" ]; then
+		tree
+	fi
 }
 
 case ${1:-} in
