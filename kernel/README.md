@@ -373,6 +373,7 @@ every kernel bump.
 | 0036 | the compiled `kernel/bpf/liveness.c` transfers only an insn whose input changed (`skip_clean`) |
 | 0037 | the compiled `kernel/trace/ftrace.c` lists the records of an ops' hashes (`ftrace_update_recs_collect`) for the update that follows |
 | 0038 | the compiled `kernel/trace/ftrace.c` accounts a filtered ops on the records its hash entries name (`ftrace_rec_account`) |
+| 0039 | `arch/x86/mm/dump_pagetables.c` gives the W+X check `skip_table`, and `mm/ptdump.c` notes a table it skips instead of walking it |
 
 None of them is a guest check. What the patches save is CPU and VM exits, which a guest cannot
 count, and the format files 0003 defers are behind lockdown. What 0012 and 0013 save is a parse of

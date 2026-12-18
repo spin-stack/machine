@@ -1,0 +1,137 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Fri, 18 Dec 2026 04:53:48 -0300
+Subject: [PATCH] x86/mm: Skip a table the W+X check cannot find W+X in
+
+The W+X check walks every kernel page table entry, down to the PTEs.
+On x86-64, espfix maps one page of PTEs under every entry of one PMD
+page, and that PMD page under four PUD entries: the walk visits 2048
+times the same 512 PTEs, about 1M of them, for one 4 KiB page of
+stacks. In a one-vCPU KVM guest with 2 GiB of memory they are 1,048,576
+of the check's 1,056,256 PTEs.
+
+effective_prot() takes _PAGE_RW away from every entry below a table
+entry without it, and gives _PAGE_NX to every entry below one with it.
+espfix's PUD and PMD entries are read-only and NX, so nothing below
+them can be W+X. Let a ptdump state skip such a table at a PUD or PMD
+entry, the levels where the page walk honours ACTION_CONTINUE: the x86
+W+X check notes the table entry as it notes a leaf, which ends the range
+before it as a walk of the table would, and does not descend. The
+verdict and the count of W+X pages are those of the walk. A PUD or PMD
+entry that is not present but not none, and is read-only or NX, is now
+noted too; that can only end a preceding W+X range earlier, never turn
+a verdict. A dump of the page tables still walks everything.
+
+Measured in a nested KVM guest (Xeon 6975P-C, one vCPU, 2 GiB), the
+check took 6.1 to 6.3 ms of every boot before and 0.3 ms after (dmesg,
+3 boots each). The kernel's exec of init came 6.6 ms sooner at the
+median of 40 boots each, 95% interval [4.9, 7.3], and the guest's first
+SSH login 6.6 ms sooner, [2.2, 11.1], at 160 boots each.
+A vmalloc area mapped PAGE_KERNEL_EXEC before the check is reported as
+the same 4 W+X pages with and without this patch.
+
+Local patch for this machine. Not upstream. Upstream relevance: the
+same walk runs at every boot of an x86-64 kernel with CONFIG_CHECK_WX
+and CONFIG_X86_ESPFIX64 on a CPU without FRED.
+
+Assisted-by: LLM
+---
+ arch/x86/mm/dump_pagetables.c | 17 +++++++++++++++++
+ include/linux/ptdump.h        |  6 ++++++
+ mm/ptdump.c                   | 15 +++++++++++++--
+ 3 files changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/arch/x86/mm/dump_pagetables.c b/arch/x86/mm/dump_pagetables.c
+index 2afa7a2..f0fbdb5 100644
+--- a/arch/x86/mm/dump_pagetables.c
++++ b/arch/x86/mm/dump_pagetables.c
+@@ -292,6 +292,22 @@ static void effective_prot_pgd(struct ptdump_state *st, pgd_t pgd)
+ }
+ 
+ 
++/*
++ * A table entry without _PAGE_RW takes it from every entry below it, and
++ * one with _PAGE_NX gives it to them, so nothing it maps can be W+X. The
++ * W+X check notes such an entry and does not walk its table: the verdict
++ * and the count of W+X pages are those of the walk. espfix's PUD entries
++ * are such entries, and the 1M PTEs below them, one page of them mapped
++ * 2048 times, were most of the check's time.
++ */
++static bool skip_table(struct ptdump_state *pt_st, int level)
++{
++	struct pg_state *st = container_of(pt_st, struct pg_state, ptdump);
++	pgprotval_t eff = st->prot_levels[level];
++
++	return !(eff & _PAGE_RW) || (eff & _PAGE_NX);
++}
++
+ /*
+  * This function gets called on a break in a continuous series
+  * of PTE entries; the next one is different so we need to
+@@ -447,6 +463,7 @@ bool ptdump_walk_pgd_level_core(struct seq_file *m,
+ 			.effective_prot_pud = effective_prot_pud,
+ 			.effective_prot_p4d = effective_prot_p4d,
+ 			.effective_prot_pgd = effective_prot_pgd,
++			.skip_table	= checkwx ? skip_table : NULL,
+ 			.range		= ptdump_ranges
+ 		},
+ 		.level = -1,
+diff --git a/include/linux/ptdump.h b/include/linux/ptdump.h
+index af18d14..8d8f717 100644
+--- a/include/linux/ptdump.h
++++ b/include/linux/ptdump.h
+@@ -22,6 +22,12 @@ struct ptdump_state {
+ 	void (*effective_prot_pud)(struct ptdump_state *st, pud_t pud);
+ 	void (*effective_prot_p4d)(struct ptdump_state *st, p4d_t p4d);
+ 	void (*effective_prot_pgd)(struct ptdump_state *st, pgd_t pgd);
++	/*
++	 * Called after effective_prot_*() for the same table entry, at
++	 * @level 2 (PUD) or 3 (PMD); level 0 is the PGD. True skips the
++	 * entry's table.
++	 */
++	bool (*skip_table)(struct ptdump_state *st, int level);
+ 	const struct ptdump_range *range;
+ };
+ 
+diff --git a/mm/ptdump.c b/mm/ptdump.c
+index 5851096..2890783 100644
+--- a/mm/ptdump.c
++++ b/mm/ptdump.c
+@@ -27,6 +27,17 @@ static inline int note_kasan_page_table(struct mm_walk *walk,
+ }
+ #endif
+ 
++/*
++ * A table entry whose entries cannot matter to the walk, as the state's
++ * skip_table() decides from what effective_prot_*() saw at @level, is
++ * noted as if it were a leaf, and its table is not walked. Only PUD and
++ * PMD entries: the page walk always descends from a PGD or P4D entry.
++ */
++static bool ptdump_skip_table(struct ptdump_state *st, int level)
++{
++	return st->skip_table && st->skip_table(st, level);
++}
++
+ static int ptdump_pgd_entry(pgd_t *pgd, unsigned long addr,
+ 			    unsigned long next, struct mm_walk *walk)
+ {
+@@ -88,7 +99,7 @@ static int ptdump_pud_entry(pud_t *pud, unsigned long addr,
+ 	if (st->effective_prot_pud)
+ 		st->effective_prot_pud(st, val);
+ 
+-	if (pud_leaf(val)) {
++	if (pud_leaf(val) || ptdump_skip_table(st, 2)) {
+ 		st->note_page_pud(st, addr, val);
+ 		walk->action = ACTION_CONTINUE;
+ 	}
+@@ -109,7 +120,7 @@ static int ptdump_pmd_entry(pmd_t *pmd, unsigned long addr,
+ 
+ 	if (st->effective_prot_pmd)
+ 		st->effective_prot_pmd(st, val);
+-	if (pmd_leaf(val)) {
++	if (pmd_leaf(val) || ptdump_skip_table(st, 3)) {
+ 		st->note_page_pmd(st, addr, val);
+ 		walk->action = ACTION_CONTINUE;
+ 	}
+-- 
+2.56.1
+
