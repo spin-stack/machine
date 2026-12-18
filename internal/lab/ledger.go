@@ -209,7 +209,7 @@ type schedEvent struct {
 }
 
 var (
-	traceLine   = regexp.MustCompile(`^\s*.+-(\d+)\s+(?:\(.*?\)\s+)?\[(\d+)\]\s+\S+\s+(\d+\.\d+): (\w+): (.*)$`)
+	traceLine   = regexp.MustCompile(`^\s*.+-(\d+)\s+(?:\(.*?\)\s+)?\[(\d+)\]\s+\S+\s+(\d+\.\d+): (\w+)(?:: |\(| -> )(.*)$`)
 	traceSwitch = regexp.MustCompile(`^prev_comm=(.*) prev_pid=(\d+) prev_prio=-?\d+ prev_state=(\S+) ==> next_comm=(.*) next_pid=(\d+) next_prio=-?\d+`)
 	traceWakeup = regexp.MustCompile(`^comm=.* pid=(\d+) prio=-?\d+ target_cpu=\d+`)
 	traceFork   = regexp.MustCompile(`^comm=.* pid=(\d+) child_comm=.* child_pid=(\d+)`)
@@ -476,6 +476,7 @@ func PrintkLag(log string) (float64, error) {
 // The windows the ledger probe records by name.
 const (
 	windowHandoff    = "spin's handoff, to PID 1's exec of systemd"
+	windowInitramfs  = "the initramfs's /init, spin's vminitd, to PID 1's exec of systemd"
 	windowConnection = "sshd-session, to sshd-auth"
 )
 
@@ -513,6 +514,12 @@ func (b *boot) cuts() ([]cut, float64, error) {
 	if len(inits) > 1 && strings.HasSuffix(inits[0].file, spinHandoffInit) {
 		cuts = append(cuts, cut{windowHandoff, pid1})
 		pid1 = inits[1].at
+	}
+	// On spin's machine PID 1 is first the initramfs's /init, vminitd, which runs shirudo's init
+	// and the seal's load and then execs systemd on the root.
+	if len(inits) > 1 && inits[0].file == "/init" {
+		cuts = append(cuts, cut{windowInitramfs, pid1})
+		pid1 = inits[len(inits)-1].at
 	}
 	cuts = append(cuts, cut{"PID 1, to the login's sshd-session", pid1}, cut{windowConnection, conn})
 	if auth, authPID, ok := b.execOf("/sshd-auth", conn, connPID); ok {
