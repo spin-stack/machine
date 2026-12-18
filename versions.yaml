@@ -202,7 +202,8 @@
     shirudo/Dockerfile builds its guest/shirudo from the same commit, which a release ships: after
     the bump, `spin-machine-dev build shirudo`, which refuses an openssl, curl or tpm2-tss pin that
     is not the version shirudo's Makefile.target-deps builds at the new commit, and then
-    `task boot:shirudo`, which runs it on a shirudo machine.
+    `task boot:shirudo`, which runs it on a shirudo machine. Then `task
+    boot:shirudo-upgrade`, which boots a machine of the newest release on it.
 
 - name: openssl
   kind: download

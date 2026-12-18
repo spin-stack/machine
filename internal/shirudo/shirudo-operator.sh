@@ -53,8 +53,17 @@ sign() {
 		echo "signing with each key on descriptor 3, from a pipe"
 	fi
 	mkdir -m 0700 "$keys" "$work/seal-keys" "$TMPDIR/stranger-keys" "$import"
-	shirudo genkey --keys-dir="$keys"
-	shirudo genkey --keys-dir="$work/seal-keys"
+	# An upgrade is signed with the keys the machine already trusts (shirudo.go, Next).
+	if [ -d "$release/given-keys" ]; then
+		cat "$release/given-keys/cert.der" >"$cert"
+		cat "$release/given-keys/signing_key.pem" >"$keys/signing_key.pem"
+		cat "$release/given-seal-keys/cert.der" >"$work/seal-keys/cert.der"
+		cat "$release/given-seal-keys/signing_key.pem" >"$work/seal-keys/signing_key.pem"
+		chmod 0600 "$keys/signing_key.pem" "$work/seal-keys/signing_key.pem"
+	else
+		shirudo genkey --keys-dir="$keys"
+		shirudo genkey --keys-dir="$work/seal-keys"
+	fi
 	shirudo genkey --keys-dir="$TMPDIR/stranger-keys"
 	shirudo genkey --keys-dir="$import"
 	mkdir -p "$work/config-root/etc/shirudo" "$trusted" "$work/images"

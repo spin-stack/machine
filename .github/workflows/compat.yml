@@ -121,7 +121,7 @@ jobs:
       # boot are built there), the machine, the check itself and spin's egress seal that it signs.
       - name: Does the change reach shirudo
         id: shirudo
-        run: spin-machine-dev changed --base "$BASE" --part shirudo --part kernel --part qemu machine cmd/spin-machine-dev internal/build boot/shirudo_test.go boot/testdata/shirudo-check.sh boot/testdata/shirudo-root.sh boot/testdata/seal-check.sh seal internal/shirudo internal/rawroot internal/rawguest boot/harness_test.go boot/console_test.go boot/Taskfile.yml go.mod .github/workflows/compat.yml
+        run: spin-machine-dev changed --base "$BASE" --part shirudo --part kernel --part qemu machine cmd/spin-machine-dev internal/build boot/shirudo_test.go boot/shirudo_upgrade_test.go boot/testdata/shirudo-check.sh boot/testdata/shirudo-upgrade.sh boot/testdata/shirudo-root.sh boot/testdata/seal-check.sh seal internal/shirudo internal/rawroot internal/rawguest boot/harness_test.go boot/console_test.go boot/Taskfile.yml go.mod .github/workflows/compat.yml
 
   resume:
     needs: changed
@@ -324,6 +324,9 @@ jobs:
 
       - name: This change's shirudo runs on this change's machine
         run: task boot:shirudo-here
+
+      - name: A shirudo machine of the release before comes back on this change's shirudo
+        run: task boot:shirudo-upgrade
 
   # The run passed, or the change does not reach the machine: the one check of this workflow a
   # ruleset can require. A `resume` that failed or was cancelled, or a `changed` that could not
