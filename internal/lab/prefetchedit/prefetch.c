@@ -5,6 +5,9 @@
 #define O_CLOEXEC 02000000
 #define AT_FDCWD -100
 #define WILLNEED 3
+#ifndef NICE
+#define NICE 0
+#endif
 static long sc(long n, long a, long b, long c, long d) {
 	long r;
 	register long r10 __asm__("r10") = d;
@@ -50,6 +53,7 @@ void cmain(long *sp) {
 	long argc = sp[0];
 	char **argv = (char **)(sp + 1), **envp = argv + argc + 1;
 	if (sc(57, 0, 0, 0, 0) == 0) { /* fork */
+		if (NICE) sc(141, 0, 0, NICE, 0); /* setpriority(PRIO_PROCESS, self) */
 		prefetch();
 		sc(60, 0, 0, 0, 0);
 	}
