@@ -1,0 +1,20 @@
+{
+  "decision": "rejected",
+  "section": "kernel",
+  "order": 593,
+  "date": "2026-12-18",
+  "change": "Kernel 0040 and 0041 (branch perf/trace-printk, deleted; the log entry of 2026-12-18 holds both diffs in summary): test_event_printk(), which checks the print fmt of all 1487 trace events in start_kernel before the first initcall, searched each argument with strstr(), which takes strlen() of the rest of the fmt, so a fmt cost quadratic time. 0040 bounds each search to its argument (strnstr(), strnchr()); 0041 has strnstr() compare only where memchr() finds the needle's first byte. The check's flags, needs_test fields and warnings are unchanged (#1148)",
+  "result": "PID 1 −1.0 [−1.7, −0.5] ms, p50 102 to 101, but the first login +0.9 [−5.7, +6.5] (lab 50272141180) and −2.9 [−13.2, +4.1] in the ledger (lab 50272202768), within noise at 40 a side, and under the 1.5 ms a kernel lead needs to be worth a first-login run. Restored login +1.0 [−5.7, +6.1] evicted, +6.0 [−8.9, +17.7] cached (lab 50272153598). On a laptop (one-vCPU KVM guest, rdtsc around the check) it took 2.3-2.8 ms before, 1.4-1.7 with 0040 and 1.0-1.1 with both; a warm second pass took as long as the first, so what is left is the parse. Removing the check outright would save about 1.7 ms on the bench (inferred from the laptop's ratio), still under the first login's interval; deferring it to an event's first enable would also skip the test of an event read from a last boot's persistent buffer. Prior art: none on the check's boot cost; Steven Rostedt's 2026 patch adds checks to it",
+  "shape": "spin",
+  "source": "main's kernel of parts run 50259423658 against the same with 0040 and 0041 of parts run 50271060444, 40 a side interleaved, labs 50272202768, 50272141180 and 50272153598",
+  "issues": [
+    1148
+  ],
+  "runs": [
+    50259423658,
+    50271060444,
+    50272141180,
+    50272153598,
+    50272202768
+  ]
+}
