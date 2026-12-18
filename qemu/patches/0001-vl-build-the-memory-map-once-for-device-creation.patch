@@ -12,9 +12,9 @@ space, and a change to guest RAM updates KVM's memory slots.
 Wrap device creation and the machine-done notifiers in one memory
 transaction.  Board initialization stays outside it: wrapping it too
 left KVM's memory slots for the system address space unset and the
-guest running without a single exit.  The first system reset, which
-copies ROM contents into guest memory, runs from the main loop after
-the commit.
+guest running without a single exit: the first system reset runs
+inside the transaction, from qdev_machine_creation_done(), and writes
+the ROMs through the flat views the board committed.
 
 A device that read guest memory through an address space while being
 realized would see the map from before the transaction.  None of the
@@ -22,11 +22,11 @@ devices this machine creates does.
 
 Assisted-by: LLM
 ---
- system/vl.c | 16 +++++++++++++++-
- 1 file changed, 15 insertions(+), 1 deletion(-)
+ system/vl.c | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
 
 diff --git a/system/vl.c b/system/vl.c
-index e7b759d54..f591bf4d7 100644
+index 7ae6a8298..a6551fef6 100644
 --- a/system/vl.c
 +++ b/system/vl.c
 @@ -44,6 +44,7 @@
@@ -37,7 +37,7 @@ index e7b759d54..f591bf4d7 100644
  #include "system/runstate-action.h"
  #include "system/seccomp.h"
  #include "system/tcg.h"
-@@ -2827,14 +2828,27 @@ static bool qemu_machine_creation_done(Error **errp)
+@@ -2827,14 +2828,28 @@ static bool qemu_machine_creation_done(Error **errp)
  
  void qmp_x_exit_preconfig(Error **errp)
  {
@@ -54,8 +54,9 @@ index e7b759d54..f591bf4d7 100644
 +     * map, and each change outside a transaction rebuilds the flat view of
 +     * every address space.  Build it once, when the machine is complete.  The
 +     * board is left out: it sets up the address spaces and the accelerator's
-+     * listeners that the commit has to find in place.  The first reset, which
-+     * writes the ROMs into guest memory, runs after the commit.
++     * listeners that the commit has to find in place, and the first reset,
++     * which runs inside the transaction from qdev_machine_creation_done(),
++     * writes the ROMs through the flat views the board committed.
 +     */
 +    memory_region_transaction_begin();
      qemu_create_cli_devices();
