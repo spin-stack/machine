@@ -351,6 +351,11 @@ func (s Sources) placeShirudo(what, dir string) (string, error) {
 			return "", fmt.Errorf("placing shirudo %s's %s: %w: %s", e.Pin, d, err, b)
 		}
 	}
+	// What an installation may sign, as a release records it: spin's control plane makes a spin
+	// machine's shirudo bootstrap only from objects that record names.
+	if err := release.WriteObjects(dir); err != nil {
+		return "", err
+	}
 	return "built from shirudo " + e.Pin, nil
 }
 
