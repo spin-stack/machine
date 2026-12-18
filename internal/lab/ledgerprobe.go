@@ -149,6 +149,7 @@ func (ledgerProbe) Metrics() []Metric {
 		{"qemu_exec_error", "ms", "before_qemu's uncertainty, half the bracket the host's polling put QEMU's exec in"},
 		{"pid1", "ms", "PID 1's exec of init, on the kernel's clock"},
 		{"handoff", "ms", "spin's handoff as login=spin stands in for it, from its exec as PID 1 to its exec of systemd; 0 on the lane"},
+		{"initramfs", "ms", "spin's vminitd as PID 1, from its exec as /init to its exec of systemd; 0 on the lab's machine"},
 		{"connection", "ms", "the login's sshd-session's exec, on the kernel's clock"},
 		{"login_end", "ms", "the login's command's exit, on the kernel's clock"},
 		{"residue", "ms", "first_login less kernel_zero and login_end: after the command's exit, until the host had the answer"},
@@ -287,6 +288,8 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 	m.Record("pid1", l.Windows[1].Start)
 	handoff := l.window(windowHandoff)
 	m.Record("handoff", handoff.End-handoff.Start)
+	initramfs := l.window(windowInitramfs)
+	m.Record("initramfs", initramfs.End-initramfs.Start)
 	m.Record("connection", l.window(windowConnection).Start)
 	m.Record("login_end", l.LoginEnd)
 	m.Record("residue", l.Residue)
