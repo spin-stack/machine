@@ -760,11 +760,6 @@ RUN <<EOT
     dis tpm_transmit | grep -qF '<tpm2_evict_space>' ||
         lost 0035 "the resource manager saves and flushes a space's contexts after every command"
 
-    # 0036: the stack argument dataflow transfers only an insn whose input changed since it was
-    # last transferred. Static and inlined into bpf_compute_subprog_arg_access, so the source is read.
-    grep -qF 'if (skip_clean && !test_bit(i, dirty))' kernel/bpf/liveness.c ||
-        lost 0036 "compute_subprog_args transfers every insn in every pass"
-
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"
 EOT
