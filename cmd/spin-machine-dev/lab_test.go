@@ -258,7 +258,7 @@ func TestAVerbThatBootsSpinsMachineRunsItselfAgainThroughSudo(t *testing.T) {
 		{"lab", "run", "usage", "no-such-tree", "--opt", "machine=spin"},
 		{"lab", "run", "ssh-first", "--opt", "machine=shirudo", "--tree", "a=--from x; b=--from x --opt machine=spin"},
 		{"lab", "ladder"},
-		{"releases", "measure", "v1"},
+		{"--out", t.TempDir(), "releases", "measure", "v1"},
 	} {
 		sudo(runs)
 		if _, status := asRun(t, args...); status != 7 {
