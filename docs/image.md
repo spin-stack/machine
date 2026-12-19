@@ -597,7 +597,7 @@ and `basic.target`; each of these drop-ins keeps `Conflicts=shutdown.target` and
 | `systemd-logind-varlink.socket.d/10-seats.conf` | configuration | Makes `/run/systemd/seats` before logind is reached. Without it, a login that arrives before logind has run gets no session, `XDG_RUNTIME_DIR` unset, and no error (2026-09-12). | function; `boot:logind` | Nothing. |
 | `sshd-vsock.socket.d/10-lane.conf`, `sshd@.service.d/10-lane.conf` | reordered | The image's own vsock login, `login=lane` in the probes. spin's path does not use it. | lane | Nothing. |
 | `ssh.service.d/20-no-config-test.conf` | removed | Ubuntu's ssh.service runs `sshd -t` before it starts. The check stays on reload. | measured: −3.2 [−7.2, −0.8], 60 a side (lab 44977044826) | A broken `sshd_config` fails at start rather than in a pre-check; the error is sshd's own. |
-| `default.target` → `spin-machine-login.target`, `spin-machine-boot-rest.service` | reordered, deferred | The boot's default target holds only what the first login needs. `multi-user.target`, and with it `sysinit.target`, `basic.target`, udev, tmpfiles, sysctl, the sockets, the timers and the getty, starts once those units are up. See "The first login's target". | measured on v20261123.02, 40 a side: first login −21.5 [−26.4, −15.5] (lab 45098372930); restored +1.1 [−6.0, +5.2] evicted, +2.2 [−10.6, +12.9] cached (lab 45098372897) | Deferred: everything outside the target runs right after its units are up, not before them. A device udev prepares, `/run/utmp`, sysctls, docker's socket and the serial getty come tens of ms later (console prompt +15.5). |
+| `default.target` → `spin-machine-login.target`, `spin-machine-boot-rest.service` | reordered, deferred | The boot's default target holds only what the first login needs. `multi-user.target`, and with it `sysinit.target`, `basic.target`, udev, tmpfiles, sysctl, the sockets, the timers and the getty, starts 0.4 s after those units are up. See "The first login's target". | measured on v20261123.02, 40 a side: first login −21.5 [−26.4, −15.5] (lab 45098372930); restored +1.1 [−6.0, +5.2] evicted, +2.2 [−10.6, +12.9] cached (lab 45098372897). The 0.4 s, on spin's machine: first login −160.6 [−168.9, −148.5] (lab 50551467595) | Deferred: everything outside the target runs right after its units are up, not before them. A device udev prepares, `/run/utmp`, sysctls, docker's socket and the serial getty come tens of ms later (console prompt +15.5). |
 | `/usr/libexec/spin-machine-init` as `/sbin/init`, `/usr/lib/spin-machine/boot-reads` | added | PID 1 runs a 9 KiB program before systemd that asks for the first login's ~290 files at once and execs systemd. The boot read them one 4 KiB page at a time, and the one vCPU sat idle for each. See "PID 1's first program". | measured on v20261218.01, spin's login: first login −28.5 [−35.2, −21.0], p50 730 → 702, 30 a side (lab 50234307001); QEMU's RSS in noise | Nothing. A file the list names that a workspace changed is read ahead as it is; one it deleted is skipped. `/sbin/init` is `systemd-sysv`'s link, so reinstalling that (held) package boots systemd directly, as before, without the reads ahead. |
 
 ## Login
@@ -790,7 +790,8 @@ logind with its Varlink socket, the system bus, `/tmp`, and spin's supervisor by
 starts without default dependencies, so the target pulls in neither `sysinit.target` nor
 `basic.target`, and PID 1 loads only what the target reaches before the login.
 `spin-machine-boot-rest.service`, wanted by the target, starts `multi-user.target` once the boot's
-first jobs are done (`Type=idle`, at most 5 s later): every unit still runs, after the login's.
+first jobs are done (`Type=idle`, at most 5 s later) and 0.4 s have passed: every unit still runs,
+after the login's.
 
 - **Why.** On one vCPU, every unit started before the first login is on its clock (#553, #564).
   A bound with the rest started 3 s later read −55.5 [−63.0, −51.6] (lab 45089584596, 20 a side),
@@ -802,6 +803,12 @@ first jobs are done (`Type=idle`, at most 5 s later): every unit still runs, aft
   the boot −66.5 [−75.2, −56.1], sshd's PAM stack starting it at the first session −52.0
   [−61.6, −37.4]. The timer starts the rest at an arbitrary time whatever the login, and docker's
   socket waits for it; the PAM trigger ran beside the login's last steps (accept to login +15.3).
+- **Why 0.4 s more.** spin's supervisor registers and installs the run's user CA before it lets a
+  login in, so the first jobs are done while the login runs, and the rest took the one vCPU from it.
+  Held 0.4 s, the first login read −160.6 [−168.9, −148.5] and the second −20.1 [−38.1, −8.9]; held
+  3 s, −160.8 [−171.9, −150.3], so 0.4 s gets all of it (lab 50551467595, spin's machine,
+  v20261218.06, 40 a side). `multi-user.target`, which a workspace's tasks wait for, comes about
+  0.2 s later. On a host where the login takes longer the two overlap again, as before.
 - **spin's supervisor.** spin's unit has default dependencies and `WantedBy=multi-user.target`. The
   target wants it by name, so spin's login does not wait for the rest; its default dependencies
   still pull `sysinit.target` and `basic.target` in before the login. Off them (the
