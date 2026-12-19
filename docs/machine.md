@@ -255,6 +255,7 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{
   checks PCR 11 and the measurement log. The parameter is part of the command line, so PCR 9 and
   `spin-machine pcrs` include it. A machine without a TPM boots without it.
 
+## What a host gives a machine
 
 spin runs each QEMU as a user of its own, chrooted into a root it builds, in a cgroup it bounds.
 What goes in the root and how far the bounds reach depend on the machine and its release, so the

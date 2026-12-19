@@ -139,6 +139,7 @@ entry.
 | [docs/log](docs/log) | what was tried, when, why, and what it measured: one file an entry, `spin-machine-dev docs log` |
 | [docs/experiments](docs/experiments) | the rows of boot-time.md's tables, one record each, `spin-machine-dev docs tables` |
 | [docs/cli.md](docs/cli.md) | `spin-machine-dev`: building, verifying, measuring, releasing |
+| [docs/features.md](docs/features.md) | every feature of the `machine` and `qmp` packages and of `spin-machine`: how to turn it on, where it is explained, and who uses it |
 | [docs/machine.md](docs/machine.md) | the definition: fixed slots, vmgenid, and the record a checkpoint is held to |
 | [docs/migration.md](docs/migration.md) | one VM moved to another host, and why the CPU model decides it |
 | [docs/memory-and-disk.md](docs/memory-and-disk.md) | what a guest's page cache, freed memory and disk cost its host, and what the host must set |
