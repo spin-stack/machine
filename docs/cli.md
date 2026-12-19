@@ -353,12 +353,16 @@ table and record says the shape it measured. A record that names none booted tha
 (`--opt machine=shirudo` or `--opt machine=plain`): the one spin's runner makes, booted with
 `spin-machine boot --spec`, which a tree's spin-machine needs (`--spin-machine here` until a
 release has it). Every other probe's About says why it does not (docs/measuring.md, rule 2).
-`--opt nic=true` gives spin's machine the NIC a workspace has (#1150): the lab makes a user and
-network namespace of its own with `unshare`, makes a TAP of its user in it at the MTU of the host's
-uplink, asks spin's runner for the machine with `runner lab machine --tap`, and boots each
-measurement there with `spin-machine boot --spec --tap` on a TAP of its own. It needs a spin whose
-runner takes `--tap` (spin-stack/spin#3498), a host that lets its user make a user namespace, and
-sudo, which makes each TAP.
+spin's runner hands off a guest only in a network namespace whose vsock is its own (spin
+v20261219.01), so spin's machine is booted, handed off and logged into in one of the lab's
+(`internal/lab/spinnet.go`). Only root makes it: a `lab run` that boots spin's machine, `lab ladder`
+and `releases measure` run themselves again through sudo, make it, and are their user again before
+they do anything else. The host needs a kernel with vsock namespaces (7.0 on).
+`--opt nic=true` gives spin's machine the NIC a workspace has (#1150): the lab makes a TAP of its
+user in that namespace at the MTU of the host's uplink, asks spin's runner for the machine with
+`runner lab machine --tap`, and boots each measurement with `spin-machine boot --spec --tap` on a
+TAP of its own. It needs a spin whose runner takes `--tap` (spin-stack/spin#3498), and sudo, which
+makes each TAP.
 
 The machine is otherwise shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
 on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lockdown, and a root

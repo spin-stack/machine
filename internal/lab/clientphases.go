@@ -33,7 +33,7 @@ type clientMarks [7]time.Time
 func (k *Key) LoginPhases(cid uint32, kex string) (map[string]time.Duration, error) {
 	var at clientMarks
 	t0 := time.Now()
-	conn, err := DialVsock(cid)
+	conn, err := dialVsock(k.net, cid)
 	if err != nil {
 		return nil, err
 	}

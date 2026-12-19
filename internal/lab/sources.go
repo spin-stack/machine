@@ -582,13 +582,16 @@ func isBzImage(path string) error {
 //
 // mutate-lane: TestTheLabTalksToGitHub
 func (s Sources) Spin(ctx context.Context, local string) (*Spin, error) {
-	var sp Spin
+	if s.Net == nil {
+		return nil, errors.New("spin's machine is booted in a network namespace of the lab's own, and this process has none: InSpinNet runs one that has")
+	}
+	sp := Spin{Net: s.Net}
 	if local != "" {
 		sum, err := build.FileSHA256(local)
 		if err != nil {
 			return nil, err
 		}
-		sp = Spin{Version: "local " + sum[:12], Dir: filepath.Join(s.Cache, "spin", "local-"+sum[:12])}
+		sp.Version, sp.Dir = "local "+sum[:12], filepath.Join(s.Cache, "spin", "local-"+sum[:12])
 	} else {
 		pins, err := versions.Load(filepath.Join(s.Checkout, versions.File))
 		if err != nil {
@@ -598,7 +601,7 @@ func (s Sources) Spin(ctx context.Context, local string) (*Spin, error) {
 		if err != nil {
 			return nil, err
 		}
-		sp = Spin{Version: pin.Version, Dir: filepath.Join(s.Cache, "spin", pin.Version)}
+		sp.Version, sp.Dir = pin.Version, filepath.Join(s.Cache, "spin", pin.Version)
 	}
 	if fileExists(sp.Runner()) {
 		return &sp, nil

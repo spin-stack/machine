@@ -142,7 +142,48 @@ func github() *lab.GitHub {
 }
 
 func sources(root string, log io.Writer) lab.Sources {
-	return lab.Sources{Checkout: root, Cache: filepath.Join(outOf(root), "lab"), GitHub: github(), Log: log}
+	return lab.Sources{Checkout: root, Cache: filepath.Join(outOf(root), "lab"), GitHub: github(), Log: log, Net: globals.net}
+}
+
+// inSpinNet runs this command line again, its first words verb, in a process that has the namespace
+// spin's machine is booted in, and exits as that one does.
+//
+// mutate-lane: TestAVerbThatBootsSpinsMachineRunsInItsNamespace, through sudo
+func inSpinNet(c *cobra.Command) error {
+	err := lab.InSpinNet(c.Context(), c.OutOrStdout(), c.ErrOrStderr(), append([]string{spinNetVerb}, os.Args[1:]...)...)
+	var ended *exec.ExitError
+	if errors.As(err, &ended) {
+		return exitError{code: ended.ExitCode()}
+	}
+	if err != nil {
+		return couldNot(err)
+	}
+	return nil
+}
+
+const spinNetVerb = "in-spin-net"
+
+// spinNetCmd is what inSpinNet runs: the command line it is given, once this process has a SpinNet
+// and is inSpinNet's caller again.
+//
+// mutate-lane: TestAVerbThatBootsSpinsMachineRunsInItsNamespace, through sudo
+func spinNetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                spinNetVerb + " VERB [ARG...]",
+		Short:              "Run VERB, as the user who ran it, holding a network namespace spin's machine is booted in",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		RunE: func(c *cobra.Command, args []string) error {
+			net, ctx, err := lab.TakeSpinNet(c.Context(), c.InOrStdin())
+			if err != nil {
+				return couldNot(err)
+			}
+			verb := root()
+			globals.net = net
+			verb.SetArgs(args)
+			return verb.ExecuteContext(ctx)
+		},
+	}
 }
 
 func labTree() *cobra.Command {
@@ -191,6 +232,23 @@ func trees(root string, names, specs []string, log io.Writer) ([]*lab.Tree, erro
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// treeOptions are the options each of specs, NAME=SPEC, gives its tree's boots.
+func treeOptions(specs []string) ([]lab.Options, error) {
+	var of []lab.Options
+	for _, spec := range splitList(specs) {
+		s, err := parseTreeSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		o, err := options(s.Options)
+		if err != nil {
+			return nil, fmt.Errorf("tree %s: %w", s.Name, err)
+		}
+		of = append(of, o)
+	}
+	return of, nil
 }
 
 // releaseTrees are the published releases tags as trees, each booted by the spin-machine of the
@@ -242,6 +300,13 @@ several in one value. Exits 1 when a measurement was lost, 2 when the experiment
 			o, err := options(opts)
 			if err != nil {
 				return couldNot(err)
+			}
+			of, err := treeOptions(specs)
+			if err != nil {
+				return couldNot(err)
+			}
+			if globals.net == nil && lab.BootsSpin(p, o, of...) {
+				return inSpinNet(c)
 			}
 			ts, err := trees(root, args[1:], specs, c.ErrOrStderr())
 			if err != nil {
@@ -310,6 +375,9 @@ cannot run a probe is a cell that says why. Writes OUT/ladder.json and OUT/ladde
 the table. Exits 1 when a measurement was lost, 2 when the ladder could not run.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if globals.net == nil { // ssh-first boots spin's machine
+				return inSpinNet(c)
+			}
 			root, err := repo()
 			if err != nil {
 				return couldNot(err)

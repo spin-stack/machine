@@ -190,6 +190,9 @@ writes the page main's test holds the records to. Records are only worth keeping
 fleet: report.yml runs this there. Exits 1 when a measurement was lost (the ladders are written),
 2 when a release could not be measured (the ones before it are).`,
 		RunE: func(c *cobra.Command, args []string) error {
+			if globals.net == nil { // the ladder's ssh-first boots spin's machine
+				return inSpinNet(c)
+			}
 			root, err := repo()
 			if err != nil {
 				return err
