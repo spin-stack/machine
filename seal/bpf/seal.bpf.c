@@ -41,11 +41,11 @@
  * credentials: no ptrace, no /proc/<pid>/mem, no process_vm_readv. It is a process of root's whose
  * parent is init, run from SUPERVISOR_DIR/SUPERVISOR_NAME at the root of a read-only file system,
  * which is where spin's supervisor extension has it. Root's own build of that name, on a file
- * system it can write, is not it. It is judged when someone attaches, from the target alone, so
- * nothing marks it at exec. A tracer stays attached through an exec, and no hook is asked about it
- * again, so a traced process is refused the exec that would make it the supervisor: a supervisor
- * runs untraced or not at all. A process that meets the rule without being spin's gains only those
- * refusals.
+ * system it can write, is not it. Its threads are it, and so is what it forked, until that execs.
+ * It is judged when someone attaches, from the target, so nothing marks it at exec. A tracer stays
+ * attached through an exec, and no hook is asked about it again, so a traced process is refused the
+ * exec that would make it the supervisor: a supervisor runs untraced or not at all. A process that
+ * meets the rule without being spin's gains only those refusals.
  *
  * Each refusal is counted by hook, with the kernel uid of the last caller refused, in maps of its
  * own: spin reads them with `shirudo upatch get spin-seal --json` and quarantines the workspace.
@@ -511,6 +511,7 @@ int BPF_PROG(spin_seal_uring_allowed, int ret)
 }
 
 #define PTRACE_MODE_ATTACH 0x02
+#define PF_FORKNOEXEC 0x00000040
 #define SB_RDONLY 0x1
 #define SUPERVISOR_NAME_MAX sizeof(SUPERVISOR_NAME)
 
@@ -556,12 +557,20 @@ static __always_inline bool supervisor(struct task_struct *t, struct dentry *fil
 	       named(dir, SUPERVISOR_DIR, sizeof(SUPERVISOR_DIR) - 1);
 }
 
+/* Whether the process t leads is the supervisor, by the file its memory has as its executable. */
+static __always_inline bool is_supervisor(struct task_struct *t)
+{
+	return supervisor(t, BPF_CORE_READ(t, mm, exe_file, f_path.dentry));
+}
+
 /*
  * Only an attach reaches into the supervisor. The kernel asks this hook for reads too, readlink
  * of /proc/<pid>/exe and fields of /proc/<pid>/stat, and journald does the first for every stream
  * it is handed: refusing those would quarantine a machine that is only running. Any thread of
  * the supervisor is the supervisor: an attach to one reads and writes it all, so the rule reads
- * its group's leader.
+ * its group's leader. So is a child it forked that has not exec'd yet: it has the supervisor's
+ * memory, the very same when it was cloned with CLONE_VM, as Go starts every command. Its parent is
+ * asked about, one level up: Go clones each command from the supervisor itself.
  */
 SEC("lsm/ptrace_access_check")
 int BPF_PROG(spin_seal_ptrace_access_check, struct task_struct *child, unsigned int mode, int ret)
@@ -573,7 +582,10 @@ int BPF_PROG(spin_seal_ptrace_access_check, struct task_struct *child, unsigned 
 	if (!(mode & PTRACE_MODE_ATTACH))
 		return 0;
 	leader = BPF_CORE_READ(child, group_leader);
-	if (supervisor(leader, BPF_CORE_READ(leader, mm, exe_file, f_path.dentry)))
+	if (is_supervisor(leader))
+		return guard_refuse(GUARD_PTRACE_ACCESS_CHECK);
+	if (BPF_CORE_READ(leader, flags) & PF_FORKNOEXEC &&
+	    is_supervisor(BPF_CORE_READ(leader, real_parent, group_leader)))
 		return guard_refuse(GUARD_PTRACE_ACCESS_CHECK);
 	return 0;
 }
