@@ -501,7 +501,7 @@ func TestASpecIsBootedAsItIs(t *testing.T) {
 		}
 	}
 	if err := parse("boot", []string{"--extension", "a=/a", "--extension", "b=/b"}, o.register); err != nil ||
-		!reflect.DeepEqual(o.extensions, []machine.DiskPath{{Serial: "a", Readonly: true, Path: "/a", Format: "qcow2"}, {Serial: "b", Readonly: true, Path: "/b", Format: "qcow2"}}) {
+		!reflect.DeepEqual(o.extensions, extensionFlags{{Serial: "a", Readonly: true, Path: "/a", Format: "qcow2"}, {Serial: "b", Readonly: true, Path: "/b", Format: "qcow2"}}) {
 		t.Errorf("two extensions: %+v, %v", o.extensions, err)
 	}
 }

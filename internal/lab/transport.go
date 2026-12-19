@@ -35,7 +35,7 @@ type transport struct{}
 
 func (transport) Name() string { return "transport" }
 func (transport) About() string {
-	return "what QMP and vsock cost the goal's paths: QEMU traced, cold from before its exec and restored, and their round trips timed; on the lab's machine, not spin's: QEMU is a traced wrapper (--qemu), a binary spin's Spec fixes, and its restores are restore-first's (#1152)"
+	return "what QMP and vsock cost the goal's paths: QEMU traced, cold from before its exec and restored, and their round trips timed; on the lab's machine, not spin's: QEMU is a traced wrapper (--qemu), a binary spin's Spec fixes, and its restores are restore-first's"
 }
 func (transport) Options() []Option {
 	return append(shape, Option{"echoes", "200", "round trips timed of each kind after the cold login"})
@@ -85,16 +85,16 @@ setsid -f socat VSOCK-LISTEN:%[2]d,fork,reuseaddr TCP:127.0.0.1:%[3]d,nodelay </
 `, echoPort, forwardPort, tcpEchoPort)
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (transport) Measure(_ context.Context, m *Measurement) error {
+func (transport) Measure(ctx context.Context, m *Measurement) error {
 	if m.Phase == 0 {
-		return transportCold(m)
+		return transportCold(ctx, m)
 	}
 	return transportRestore(m)
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func transportCold(m *Measurement) error {
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+func transportCold(ctx context.Context, m *Measurement) error {
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -102,16 +102,16 @@ func transportCold(m *Measurement) error {
 	if err != nil {
 		return err
 	}
-	c := &checkpoint{overlay: overlay, state: filepath.Join(m.Dir, "state"), cid: NewCID()}
+	c := &checkpoint{Workspace: ws, state: filepath.Join(m.Dir, "state")}
 	sock := filepath.Join(m.Socks, "cold.qmp")
 	t0 := time.Now()
-	mc, err := m.Launch(nil, append(m.BootArgs(overlay, c.bootFlags(m, sock)...), traced)...)
+	mc, err := m.launch(nil, ws, sock, "--console", "file:"+sock+".console", traced)
 	if err != nil {
 		return err
 	}
 	defer mc.Stop()
 	plugged := m.Plug(sock)
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	login, err := ws.Key.LoggedIn(mc, ws.CID, t0)
 	if err != nil {
 		return err
 	}
@@ -125,23 +125,23 @@ func transportCold(m *Measurement) error {
 	} else {
 		m.Record("qmp_rtt", micros(rtt))
 	}
-	d, turns, err := m.Key.countedLogin(c.cid)
+	d, turns, err := ws.Key.countedLogin(ws.CID)
 	if err != nil {
 		return err
 	}
 	m.RecordMs("warm_login", d)
 	m.Record("login_turns", float64(turns))
-	if _, _, err := m.Key.Run(c.cid, xssh.KeyExchangeMLKEM768X25519, echoes); err != nil {
+	if _, _, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, echoes); err != nil {
 		return fmt.Errorf("starting the guest's echoes: %w", err)
 	}
 	for metric, port := range map[string]uint32{"vsock_rtt": echoPort, "forward_rtt": forwardPort} {
-		rtt, err := vsockRTT(c.cid, port, n)
+		rtt, err := vsockRTT(ws.CID, port, n)
 		if err != nil {
 			return err
 		}
 		m.Record(metric, micros(rtt))
 	}
-	if err := bootFinished(m, c.cid); err != nil {
+	if err := bootFinished(ws); err != nil {
 		return err
 	}
 	// The echoes end with the machine: save checkpoints them, and nothing restores them.
@@ -194,7 +194,7 @@ func transportRestore(m *Measurement) error {
 	}
 	sock := filepath.Join(m.Socks, "restored.qmp")
 	t0 := time.Now()
-	mc, err := m.Launch(nil, append(m.BootArgs(c.overlay, c.bootFlags(m, sock, "--restore")...), traced)...)
+	mc, err := m.hold(c.Workspace, sock, traced)
 	if err != nil {
 		return err
 	}
@@ -202,10 +202,10 @@ func transportRestore(m *Measurement) error {
 	if err := waitSocket(sock, t0.Add(30*time.Second)); err != nil {
 		return Miss("the restoring QEMU never opened its monitor: %v; spin-machine: %s", err, strings.TrimSpace(mc.Stderr.String()))
 	}
-	if err := m.SpinMachine(c.restoreArgs(m, sock)...); err != nil {
+	if err := m.SpinMachine(m.restoreArgs(c.Workspace, c.state, sock)...); err != nil {
 		return err
 	}
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	login, err := c.Key.LoggedIn(mc, c.CID, t0)
 	if err != nil {
 		return err
 	}

@@ -41,17 +41,24 @@ import (
 // filled the cache with pages of zeros, and made the cached row slower than the evicted one in
 // every ladder cell.
 //
+// On spin's machine each half is spin's: the machine is booted and handed off as a start boots it,
+// and the checkpoint is loaded into the machine spin's Resume makes for it, by a spin-machine that
+// launches it then, with no QEMU held ahead as a host may hold one (resumption). What Resume does
+// once the guest runs, spin's runner does beside the login, as on a host (resumed). The login waits
+// for spin's supervisor to have left the checkpoint's run and joined this one, whose user CA is the
+// one that signed the login.
+//
 // The machine loads a state over machine.fastAbove fast where the host grants QEMU a userfaultfd,
 // which a bench runner does (userfaultfd), so touched over it measures the fast load.
 type restoreFirst struct{}
 
 func (restoreFirst) Name() string { return "restore-first" }
 func (restoreFirst) About() string {
-	return "ms from the moment before QEMU is exec'd to the first SSH login, booted cold and restored from a saved state; on the lab's machine, not spin's: spin's machine resumes through spin's own path, which the lab cannot drive yet (#1152)"
+	return "ms from the moment before QEMU is exec'd to the first SSH login, booted cold and restored from a saved state, no QEMU started ahead for either"
 }
 
 func (restoreFirst) Options() []Option {
-	return append(shape, channelsOption,
+	return append(onSpinsMachine(), channelsOption,
 		Option{"touched", "0", "MiB the guest writes into a tmpfs after its login and before its save, as root (login=spin): memory its checkpoint carries, as a workspace's that has run a while does"})
 }
 
@@ -62,9 +69,11 @@ func (restoreFirst) Rows(o Options) []string {
 func (restoreFirst) Phases() int { return 2 }
 
 func (restoreFirst) Needs(o Options) []Need {
-	needs := append(bootNeeds, Need{"boot", "vsock-cid"}, Need{"boot", "qmp"}, Need{"boot", "restore"},
-		Need{"save", "to"}, Need{"restore", "disk"})
-	return append(append(needs, channelsNeeds(o)...), plugNeeds(o)...)
+	needs := append(bootsNeeds(o), Need{"boot", "restore"}, Need{"save", "to"}, Need{"restore", "disk"})
+	if o["machine"] == machineSpin {
+		needs = append(needs, Need{"restore", "extension"})
+	}
+	return append(needs, channelsNeeds(o)...)
 }
 
 func (restoreFirst) Metrics() []Metric {
@@ -76,29 +85,34 @@ func (restoreFirst) Metrics() []Metric {
 		{"read", "ms", "the state's data read, sequentially, from the disk (the cached row)"},
 		{"listening", "ms", "the restoring QEMU's monitor accepting a connection: its chardevs made, its machine not yet"},
 		{"running", "ms", "`spin-machine restore` returned: the guest is running"},
+		{"resumed", "ms", "spin's runner done with what its Resume does once the guest runs: its clock stepped, its size, the claim (spin's machine)"},
 		{"login", "ms", "the restored guest's first login"},
 	}
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (restoreFirst) Measure(_ context.Context, m *Measurement) error {
+func (restoreFirst) Measure(ctx context.Context, m *Measurement) error {
 	way, channels, err := rowChannels(m.Row)
 	if err != nil {
 		return err
 	}
 	if m.Phase == 0 {
-		return coldSave(m, channels...)
+		return coldSave(ctx, m, channels...)
 	}
-	return restore(m, way == "cached", channels...)
+	return restore(ctx, m, way == "cached", channels...)
 }
 
 // restore resumes m's saved state - evicted from the page cache, or read back into it first when
 // cached - into a QEMU exec'd for it, and logs in. channels are restore's --channels, when the
 // row names them.
 // mutate-lane: TestEveryProbeMeasuresATree
-func restore(m *Measurement, cached bool, channels ...string) error {
+func restore(ctx context.Context, m *Measurement, cached bool, channels ...string) error {
 	c := m.State.(*checkpoint)
 	if err := userfaultfd(); err != nil {
+		return err
+	}
+	ws, err := m.resumption(ctx, c)
+	if err != nil {
 		return err
 	}
 	if err := evict(c.state); err != nil {
@@ -113,7 +127,7 @@ func restore(m *Measurement, cached bool, channels ...string) error {
 	}
 	qmp := filepath.Join(m.Socks, "restored.qmp")
 	t0 := time.Now()
-	mc, err := m.Launch(nil, m.BootArgs(c.overlay, c.bootFlags(m, qmp, "--restore")...)...)
+	mc, err := m.hold(ws, qmp)
 	if err != nil {
 		return err
 	}
@@ -126,12 +140,16 @@ func restore(m *Measurement, cached bool, channels ...string) error {
 	// own start, after QEMU's instead of beside it, in the login this probe measures. What QEMU's
 	// whole start costs a restore is prestart's restored row against its restored-into-prestarted.
 	m.RecordMs("listening", time.Since(t0))
-	if err := m.SpinMachine(c.restoreArgs(m, qmp, channels...)...); err != nil {
+	if err := m.SpinMachine(m.restoreArgs(ws, c.state, qmp, channels...)...); err != nil {
 		return err
 	}
 	m.RecordMs("running", time.Since(t0))
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	resumed := m.resumed(mc, ws, qmp)
+	login, err := ws.Key.LoggedIn(mc, ws.CID, t0)
 	if err != nil {
+		return err
+	}
+	if err := resumed(t0); err != nil {
 		return err
 	}
 	m.RecordMs("login", login)
@@ -139,24 +157,70 @@ func restore(m *Measurement, cached bool, channels ...string) error {
 	return nil
 }
 
-// checkpoint is a machine booted cold, logged into and saved: what a restore resumes.
+// checkpoint is a workspace booted cold, logged into and saved: what a restore resumes.
 type checkpoint struct {
-	overlay, state string
-	cid            uint32
+	*Workspace
+	// state is what spin-machine saved, and claim, of a workspace on spin's machine, what spin's
+	// runner claimed its launch with: a resume is made from both.
+	state, claim string
 }
 
-// bootFlags are the flags of a boot of m's tree for c: its vsock, monitor, console and command
-// line, the same for the boot that saves and the one that restores, and the given ones after them.
-func (c *checkpoint) bootFlags(m *Measurement, qmp string, extra ...string) []string {
-	return append([]string{"--vsock-cid", fmt.Sprint(c.cid), "--qmp", qmp, "--console", "file:" + qmp + ".console",
-		"--append", m.cmdline(m.Key.Init())}, extra...)
+// resumption is the workspace a restore of c launches, made before its clock starts: c's own on the
+// lab's machine, and on spin's c's disk on the machine spin's runner makes for a resume of it
+// (`runner lab resume`), whose context id, TPM, namespace and run are the resume's own, as a host's
+// are.
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) resumption(ctx context.Context, c *checkpoint) (*Workspace, error) {
+	if c.spin == nil {
+		return c.Workspace, nil
+	}
+	ws := &Workspace{Overlay: c.Overlay, CID: NewCID()}
+	dir := filepath.Join(m.Dir, "r") // short: spin's runner names the machine's monitor under it, a Unix socket's 107 bytes
+	return ws, m.onSpin(ctx, ws, func() (err error) {
+		ws.spin, err = m.Spin.machine(ctx, m.Tree, ws.net, m.Options, dir, "resume", "--plan", c.spin.plan,
+			"--from", c.state, "--saved", c.state+".json", "--boot-claim", c.claim, "--shirudo-bootstrap", filepath.Join(c.spin.dir, spinBootstrap))
+		if err == nil {
+			ws.tpm = ws.spin.tpm
+		}
+		return err
+	})
 }
 
-// restoreArgs are `spin-machine restore`'s arguments for c into the machine on qmp: its state and
-// overlay, the tree's record when the experiment read one (Measurement.Target), and the given
-// flags after them.
-func (c *checkpoint) restoreArgs(m *Measurement, qmp string, more ...string) []string {
-	args := append([]string{"restore", "--release", m.Tree.Dir, "--qmp", qmp, "--from", c.state, "--disk", c.overlay}, m.diskUnder()...)
+// hold starts ws's machine held for a checkpoint, which restore loads into it, with its monitor at
+// qmp and the flags extra.
+func (m *Measurement) hold(ws *Workspace, qmp string, extra ...string) (*Machine, error) {
+	return m.launch(nil, ws, qmp, append([]string{"--console", "file:" + qmp + ".console", "--restore"}, extra...)...)
+}
+
+// resumed has spin's runner do to ws's guest, which mc runs again, what its Resume does then
+// (`runner lab resumed`), over the monitor at qmp, beside the login: a measurement whose runner
+// could not is lost at once. done waits for it and records when it was, from t0. On the lab's
+// machine there is nothing to do.
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) resumed(mc *Machine, ws *Workspace, qmp string) (done func(t0 time.Time) error) {
+	if ws.spin == nil {
+		return func(time.Time) error { return nil }
+	}
+	v := m.runner(ws, nil, "did not finish the resume", "resumed", "--plan", ws.spin.plan,
+		"--cid", strconv.FormatUint(uint64(ws.CID), 10), "--state", m.Socks, "--qmp", qmp)
+	mc.beside(v)
+	return func(t0 time.Time) error {
+		<-v.ended
+		m.RecordMs("resumed", v.at.Sub(t0))
+		return v.lost
+	}
+}
+
+// restoreArgs are `spin-machine restore`'s arguments for the checkpoint saved at state into ws's
+// machine, its monitor at qmp: ws's disks, the tree's record when the experiment read one
+// (Measurement.Target), and the given flags after them.
+func (m *Measurement) restoreArgs(ws *Workspace, state, qmp string, more ...string) []string {
+	args := []string{"restore", "--release", m.Tree.Dir, "--qmp", qmp, "--from", state}
+	if ws.spin != nil {
+		args = append(args, ws.spin.diskArgs(ws.Overlay)...)
+	} else {
+		args = append(append(args, "--disk", ws.Overlay), m.diskUnder()...)
+	}
 	if m.Target != "" {
 		args = append(args, "--target", m.Target)
 	}
@@ -177,9 +241,8 @@ func readTarget(m *Measurement) (string, error) {
 		return "", nil
 	}
 	// boot --restore binds no disk - restore does - so the overlay is named and never opened.
-	c := &checkpoint{overlay: filepath.Join(m.Dir, "overlay.qcow2"), cid: NewCID()}
 	qmp := filepath.Join(m.Socks, "record.qmp")
-	mc, err := m.Launch(nil, m.BootArgs(c.overlay, c.bootFlags(m, qmp, "--restore")...)...)
+	mc, err := m.hold(&Workspace{Overlay: filepath.Join(m.Dir, "overlay.qcow2"), CID: NewCID()}, qmp)
 	if err != nil {
 		return "", err
 	}
@@ -200,8 +263,8 @@ func readTarget(m *Measurement) (string, error) {
 // the state the save has just put in the page cache. It is m.State from here on. channels are
 // save's --channels, when the row names them.
 // mutate-lane: TestEveryProbeMeasuresATree
-func coldSave(m *Measurement, channels ...string) error {
-	c, err := saveCold(m, "", channels...)
+func coldSave(ctx context.Context, m *Measurement, channels ...string) error {
+	c, err := saveCold(ctx, m, "", channels...)
 	if err != nil {
 		return err
 	}
@@ -226,31 +289,37 @@ type saved struct {
 // saveCold is coldSave's checkpoint with nothing recorded, its files in m.Dir and its sockets in
 // m.Socks named after prefix, so that one measurement can make several.
 // mutate-lane: TestEveryProbeMeasuresATree
-func saveCold(m *Measurement, prefix string, channels ...string) (*saved, error) {
-	overlay, err := m.Overlay(prefix+"overlay.qcow2", m.Key.Edits()...)
+func saveCold(ctx context.Context, m *Measurement, prefix string, channels ...string) (*saved, error) {
+	ws, err := m.Workspace(ctx, prefix+"overlay.qcow2")
 	if err != nil {
 		return nil, err
 	}
-	c := &saved{checkpoint: &checkpoint{overlay: overlay, state: filepath.Join(m.Dir, prefix+"state"), cid: NewCID()}}
+	c := &saved{checkpoint: &checkpoint{Workspace: ws, state: filepath.Join(m.Dir, prefix+"state")}}
 	qmp := filepath.Join(m.Socks, prefix+"cold.qmp")
 	t0 := time.Now()
-	mc, err := m.Launch(nil, m.BootArgs(overlay, c.bootFlags(m, qmp)...)...)
+	mc, handedOff, err := m.Boot(nil, ws, qmp, "--console", "file:"+qmp+".console")
 	if err != nil {
 		return nil, err
 	}
 	defer mc.Stop()
 	plugged := m.Plug(qmp)
-	if c.login, err = m.Key.LoggedIn(mc, c.cid, t0); err != nil {
+	if c.login, err = ws.Key.LoggedIn(mc, ws.CID, t0); err != nil {
 		return nil, err
 	}
-	if err := plugged(); err != nil {
+	if err := errors.Join(plugged(), handedOff()); err != nil {
 		return nil, err
 	}
-	if err := bootFinished(m, c.cid); err != nil {
+	if ws.spin != nil {
+		c.claim = c.state + ".claim"
+		if err := os.WriteFile(c.claim, ws.handoff.out.Bytes(), 0o600); err != nil {
+			return nil, fmt.Errorf("keeping the claim spin's runner made of the launch: %w", err)
+		}
+	}
+	if err := bootFinished(ws); err != nil {
 		return nil, err
 	}
 	c.finished = time.Since(t0)
-	if err := touch(m, c.cid); err != nil {
+	if err := touch(m, ws); err != nil {
 		return nil, err
 	}
 	t0 = time.Now()
@@ -289,29 +358,29 @@ s=$(systemctl --user is-system-running --wait)
 case $s in running|degraded) ;; *) echo "the user manager is $s"; exit 1;; esac
 ' || { systemctl list-jobs --no-pager; exit 1; }`
 
-// bootFinished returns once the guest on cid has finished its boot. A probe that saves waits for
+// bootFinished returns once ws's guest has finished its boot. A probe that saves waits for
 // it first: spin checkpoints an empty workspace, a project's or a prebuild long after its boot,
 // never while the boot is still running (#578), and a state saved mid-boot carries the boot's
 // remaining jobs into every restore of it.
 // mutate-lane: TestEveryProbeMeasuresATree
-func bootFinished(m *Measurement, cid uint32) error {
-	if _, _, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, FinishedCommand); err != nil {
+func bootFinished(ws *Workspace) error {
+	if _, _, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, FinishedCommand); err != nil {
 		return Miss("the guest's boot did not finish: %v", err)
 	}
 	return nil
 }
 
-// touch writes the touched option's MiB into a tmpfs in the guest on cid, which its checkpoint then
+// touch writes the touched option's MiB into a tmpfs in ws's guest, which its checkpoint then
 // carries. The bytes are not zeros: a save writes no page of zeros, and a load reads none.
 // mutate-lane: TestEveryProbeMeasuresATree
-func touch(m *Measurement, cid uint32) error {
+func touch(m *Measurement, ws *Workspace) error {
 	mib := m.Options.Int("touched")
 	if mib == 0 {
 		return nil
 	}
 	fill := fmt.Sprintf("mkdir -p /run/touched && mount -t tmpfs -o size=%dm touched /run/touched && "+
 		"head -c %dM /dev/zero | tr '\\0' '\\377' > /run/touched/data", mib, mib)
-	if _, _, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, fill); err != nil {
+	if _, _, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, fill); err != nil {
 		return Miss("the guest did not write %d MiB: %v", mib, err)
 	}
 	return nil

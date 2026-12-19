@@ -34,7 +34,8 @@ import (
 // installation's control plane makes (`controlplane lab-shirudo`); the supervisor's extension is
 // spin's own, and spin's runner serves it its run and its control plane, as a host serves a
 // workspace's (Measurement.carry). The lab boots spin's Spec as it is, in one launch as a start's
-// (Measurement.Boot), and gives only what is each launch's own. Each machine is in a network
+// (Measurement.Boot), and gives only what is each launch's own. A checkpoint of it is resumed on the
+// machine spin's runner makes for a resume of one (Measurement.resumption). Each machine is in a network
 // namespace of the lab's whose vsock is its own (SpinNet), with a workspace's NIC on a TAP there
 // (#1150); with nic=false, none.
 const machineSpin = "spin"
@@ -65,23 +66,23 @@ func (s *Spin) Supervisor() string {
 	return filepath.Join(s.Dir, "usr", "share", "spin-stack", "spin-supervisor.qcow2")
 }
 
-// spinMachine is a tree's machineSpin, made by spin for one experiment: what spin's runner wrote
-// (spin's vmm.LabMachine), which the lab boots as it is (Measurement.Boot).
+// spinMachine is a machineSpin made by spin: what spin's runner wrote, which the lab launches as it
+// is. A tree's, for one experiment, is a start's (spin's vmm.LabMachine, Measurement.Boot), and a
+// checkpoint's is a resume's (spin's vmm.LabResume, Measurement.resumption).
 type spinMachine struct {
 	Guest string
 	Spec  machine.Spec
 	Root  string
 	// Extensions are attached before the boot, in order, as a start attaches them.
 	Extensions []struct{ Serial, Path string }
-	// Checkpoint is what spin records of the machine beside a checkpoint's state, from spin
-	// v20261219.01 on. A boot takes nothing from it, and a resume as spin's would (#1152).
-	Checkpoint json.RawMessage
+	// Checkpoint is what spin records of the machine beside a checkpoint's state, and Record, of a
+	// machine made for a resume, the checkpoint's. Each is for spin's runner, which reads it in plan.
+	Checkpoint, Record json.RawMessage
 
-	plan string
-	// dir is where it was made, its sealed extensions mounted there until the experiment ends.
+	// plan is what spin's runner wrote, and spec is Spec, written for spin-machine boot --spec.
+	plan, spec string
+	// dir is where makeSpin made it, its sealed extensions mounted there until the experiment ends.
 	dir string
-	// spec is Spec, written for spin-machine boot --spec.
-	spec string
 	// tpm is the TPM spin's runner enrolled for the machine, which each boot is given a copy of.
 	tpm string
 }
@@ -146,10 +147,6 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if err != nil {
 		return nil, err
 	}
-	plan := filepath.Join(dir, "plan.json")
-	runner := []string{spin.Runner(), "lab", "machine", "--machine", t.Dir, "--state", filepath.Join(dir, "state"),
-		"--guest", machineShirudo, "--root", t.Rootfs(), "--supervisor", supervisor,
-		"--shirudo-bootstrap", filepath.Join(dir, "bootstrap.pb"), "--shirudo-extension", shirudo}
 	// Its NIC is made from a TAP, which each boot has another of, in a namespace of its own.
 	net, err := spin.Net.another()
 	if err != nil {
@@ -160,23 +157,13 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 		if err := net.tap(); err != nil {
 			return nil, err
 		}
-		runner = append(runner, "--tap", spinTap)
 	}
-	var out []byte
-	if err := net.do(func() (err error) { out, err = exec.CommandContext(ctx, runner[0], runner[1:]...).Output(); return err }); err != nil { //nolint:gosec // spin's runner, as the lab runs it
-		return nil, fmt.Errorf("spin's runner making the machine: %w: %s", err, stderrOf(err))
-	}
-	if err := os.WriteFile(plan, out, 0o644); err != nil { //nolint:gosec // the machine, for a person to read
-		return nil, fmt.Errorf("keeping spin's machine: %w", err)
-	}
-	sm, err := readSpinMachine(out)
+	sm, err := spin.machine(ctx, t, net, o, dir, "machine", "--guest", machineShirudo, "--root", t.Rootfs(), "--supervisor", supervisor,
+		"--shirudo-bootstrap", filepath.Join(dir, spinBootstrap), "--shirudo-extension", shirudo)
 	if err != nil {
 		return nil, err
 	}
-	sm.plan, sm.dir, sm.spec = plan, dir, filepath.Join(dir, "spec.json")
-	if err := writeJSON(sm.spec, sm.Spec); err != nil {
-		return nil, err
-	}
+	sm.dir = dir
 	// The tree's spin-machine says now, from the same flags a boot gives, whether it boots spin's
 	// machine as spin made it: one that cannot read the Spec, or a tree's or a run's flag that
 	// would change the machine, is refused before anything is measured.
@@ -191,11 +178,6 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if out, err := exec.Command(t.SpinMachine(), sm.checkArgs(t, o, dir)...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("spin %s's machine: the tree's spin-machine would not boot it: %w: %s", spin.Version, err, bytes.TrimSpace(out))
 	}
-	// A start enrolls its workspace's TPM before it launches the machine: spin's runner did, making
-	// the machine, and each boot gets a copy of it, a new workspace's.
-	if sm.tpm, err = spinTPM(spin, t, filepath.Join(dir, "state")); err != nil {
-		return nil, err
-	}
 	sum, err := build.FileSHA256(sm.Spec.Initrd)
 	if err != nil {
 		return nil, err
@@ -203,6 +185,40 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	t.Manifest.Spin = &Part{Source: "made by spin " + spin.Version, SHA256: sum}
 	_, _ = fmt.Fprintf(log, "%s: its spin machine made by spin %s in %v\n", t.Name(), spin.Version, time.Since(t0).Round(time.Second))
 	return sm, nil
+}
+
+// spinBootstrap is the shirudo bootstrap spin's control plane makes in a spin machine's directory.
+const spinBootstrap = "bootstrap.pb"
+
+// machine has spin's runner make, in net, the machine its lab's verb makes of t with args: `machine`,
+// which a start launches, or `resume`, which a resume does. It is kept in dir, with the state a host's
+// runner keeps of it, the TPM it enrolled for the launch among it.
+func (s *Spin) machine(ctx context.Context, t *Tree, net *SpinNet, o Options, dir, verb string, args ...string) (*spinMachine, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("making %s: %w", dir, err)
+	}
+	state := filepath.Join(dir, "state")
+	args = append([]string{"lab", verb, "--machine", t.Dir, "--state", state}, args...)
+	if o.Bool("nic") {
+		args = append(args, "--tap", spinTap)
+	}
+	var out []byte
+	if err := net.do(func() (err error) { out, err = exec.CommandContext(ctx, s.Runner(), args...).Output(); return err }); err != nil { //nolint:gosec // spin's runner, as the lab runs it
+		return nil, fmt.Errorf("spin's runner making the machine of its lab %s: %w: %s", verb, err, stderrOf(err))
+	}
+	sm, err := readSpinMachine(out)
+	if err != nil {
+		return nil, err
+	}
+	sm.plan, sm.spec = filepath.Join(dir, "plan.json"), filepath.Join(dir, "spec.json")
+	if err := os.WriteFile(sm.plan, out, 0o644); err != nil { //nolint:gosec // the machine, for a person to read
+		return nil, fmt.Errorf("keeping spin's machine: %w", err)
+	}
+	if err := writeJSON(sm.spec, sm.Spec); err != nil {
+		return nil, err
+	}
+	sm.tpm, err = spinTPM(s, t, state)
+	return sm, err
 }
 
 // readSpinMachine is the machine spin's runner wrote, refused when it says anything the lab's
@@ -374,13 +390,12 @@ var spinNeeds = []Need{{"boot", "spec"}, {"boot", "extension"}, {"boot", "releas
 // spinNICNeeds are what a boot of machineSpin with a NIC runs besides.
 var spinNICNeeds = []Need{{"boot", "tap"}, {"args", "tap"}}
 
-// spinTPM is the TPM spin's runner enrolled for tree t's machine under state, as a start enrolls
-// a workspace's before its launch. A runner from before spin-stack/spin#3484 enrolls it when asked
-// here; a later one enrolled it making the machine, and says where.
+// spinTPM is the TPM spin's runner enrolled making tree t's machine under state, as it enrolls a
+// workspace's before its launch.
 func spinTPM(spin *Spin, t *Tree, state string) (string, error) {
 	out, err := exec.Command(spin.Runner(), "lab", "tpm", "--machine", t.Dir, "--state", state).Output()
 	if err != nil {
-		return "", fmt.Errorf("spin's runner enrolling the TPM: %w: %s", err, stderrOf(err))
+		return "", fmt.Errorf("spin's runner naming the TPM it enrolled: %w: %s", err, stderrOf(err))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -388,7 +403,8 @@ func spinTPM(spin *Spin, t *Tree, state string) (string, error) {
 // verb is one of spin's runner's lab verbs, run beside a machine of spin's.
 type verb struct {
 	ended chan struct{}
-	// out is what it wrote, and lost the measurement lost if it failed, once it has ended.
+	// Once it has ended, at is when, out what it wrote, and lost the measurement lost if it failed.
+	at   time.Time
 	out  bytes.Buffer
 	lost error
 }
@@ -412,21 +428,19 @@ func (m *Measurement) runner(ws *Workspace, stdout io.Writer, fails string, args
 		if err != nil {
 			v.lost = Miss("spin's runner %s: %v: %s", fails, err, bytes.TrimSpace(said.Bytes()))
 		}
+		v.at = time.Now()
 		close(v.ended)
 	}()
 	return v
 }
 
-// onSpin gives ws what a start or a resume gives a workspace on sm before it launches its machine:
-// a TPM, a network namespace and its TAP, and its run and control plane served there (carry).
+// onSpin gives ws what a start or a resume gives a workspace before it launches its machine: a
+// network namespace and its TAP, the machine and its TPM, which made gives it there, and its run and
+// control plane served there (carry).
 // mutate-lane: TestEveryProbeMeasuresATree
-func (m *Measurement) onSpin(ctx context.Context, ws *Workspace, sm *spinMachine) (err error) {
-	ws.spin = sm
+func (m *Measurement) onSpin(ctx context.Context, ws *Workspace, made func() error) (err error) {
 	ws.ctx, ws.close = context.WithCancel(ctx)
 	m.Cleanup(ws.close)
-	if ws.tpm, err = m.copyTPM(sm.tpm); err != nil {
-		return err
-	}
 	if ws.net, err = m.Spin.Net.another(); err != nil {
 		return err
 	}
@@ -435,6 +449,9 @@ func (m *Measurement) onSpin(ctx context.Context, ws *Workspace, sm *spinMachine
 		if err := ws.net.tap(); err != nil {
 			return err
 		}
+	}
+	if err := made(); err != nil {
+		return err
 	}
 	return m.carry(ws)
 }

@@ -252,7 +252,7 @@ through `--qmp SOCKET`, except `apparmor`.
 | `pcrs` | Prints the PCRs that a machine with a TPM boots to | `boot`'s flags | lab, and shirudo's operator ([A TPM](machine.md#a-tpm)) |
 | `start` | Boots a machine that `boot --held` started | `--disk` | lab |
 | `save` | Checkpoints a machine and ends it | `--to FILE`, `--channels` | lab |
-| `restore` | Loads a checkpoint into a machine that `boot --restore` started | `--from FILE`, `--target FILE`, `--channels` | lab |
+| `restore` | Loads a checkpoint into a machine that `boot --restore` started | `--from FILE`, `--target FILE`, `--channels`. `--extension SERIAL=PATH` gives back a read-only disk that was attached when it was saved | lab |
 | `attach`, `detach` | Give a running machine a disk, and take it back | `--disk`, `--disk-serial` | a person, no tool |
 | `memory` | Grows or shrinks a machine, and waits for it | `--to MIB` | lab |
 | `cpu` | Prints the CPU that the guest is shown, and the named models the host runs | | a person, no tool |

@@ -35,7 +35,7 @@ const (
 
 func (prestart) Name() string { return "prestart" }
 func (prestart) About() string {
-	return "ms to the first SSH login from before QEMU's exec, or for a prestarted QEMU from before the request; on the lab's machine, not spin's: spin launches in one process and never holds a QEMU (--held) for another to start, and its restores are restore-first's (#1152)"
+	return "ms to the first SSH login from before QEMU's exec, or for a prestarted QEMU from before the request; on the lab's machine, not spin's: spin launches in one process and never holds a QEMU (--held) for another to start, and its restores are restore-first's"
 }
 func (prestart) Options() []Option { return append(shape, channelsOption) }
 func (prestart) Rows(o Options) []string {
@@ -56,42 +56,42 @@ func (prestart) Metrics() []Metric {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (prestart) Measure(_ context.Context, m *Measurement) error {
+func (prestart) Measure(ctx context.Context, m *Measurement) error {
 	way, channels, err := rowChannels(m.Row)
 	if err != nil {
 		return err
 	}
 	switch {
 	case m.Phase == 0 && (way == rowRestored || way == rowRestoredAhead):
-		return coldSave(m, channels...)
+		return coldSave(ctx, m, channels...)
 	case m.Phase == 1 && way == rowRestored:
-		return restore(m, false, channels...)
+		return restore(ctx, m, false, channels...)
 	case m.Phase == 1 && way == rowRestoredAhead:
 		return restoreAhead(m, channels...)
 	case m.Phase == 0:
-		return bootAhead(m)
+		return bootAhead(ctx, m)
 	}
 	return nil
 }
 
 // bootAhead is a cold or a prestarted boot to the first login.
 // mutate-lane: TestEveryProbeMeasuresATree
-func bootAhead(m *Measurement) error {
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+func bootAhead(ctx context.Context, m *Measurement) error {
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
-	c := &checkpoint{overlay: overlay, cid: NewCID()}
 	qmp := filepath.Join(m.Socks, "m.qmp")
+	console := []string{"--console", "file:" + qmp + ".console"}
 	if m.Row == rowCold {
 		t0 := time.Now()
-		mc, err := m.Launch(nil, m.BootArgs(overlay, c.bootFlags(m, qmp)...)...)
+		mc, err := m.launch(nil, ws, qmp, console...)
 		if err != nil {
 			return err
 		}
 		defer mc.Stop()
 		plugged := m.Plug(qmp)
-		login, err := m.Key.LoggedIn(mc, c.cid, t0)
+		login, err := ws.Key.LoggedIn(mc, ws.CID, t0)
 		if err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func bootAhead(m *Measurement) error {
 		m.RecordMs("login", login)
 		return nil
 	}
-	mc, err := m.Launch(nil, m.BootArgs(overlay, c.bootFlags(m, qmp, "--held")...)...)
+	mc, err := m.launch(nil, ws, qmp, append(console, "--held")...)
 	if err != nil {
 		return err
 	}
@@ -110,12 +110,12 @@ func bootAhead(m *Measurement) error {
 		return err
 	}
 	t0 := time.Now()
-	if err := m.SpinMachine(append([]string{"start", "--release", m.Tree.Dir, "--qmp", qmp, "--disk", overlay}, m.diskUnder()...)...); err != nil {
+	if err := m.SpinMachine(append([]string{"start", "--release", m.Tree.Dir, "--qmp", qmp, "--disk", ws.Overlay}, m.diskUnder()...)...); err != nil {
 		return err
 	}
 	m.RecordMs("running", time.Since(t0))
 	plugged := m.Plug(qmp)
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	login, err := ws.Key.LoggedIn(mc, ws.CID, t0)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func restoreAhead(m *Measurement, channels ...string) error {
 		return err
 	}
 	qmp := filepath.Join(m.Socks, "prestarted.qmp")
-	mc, err := m.Launch(nil, m.BootArgs(c.overlay, c.bootFlags(m, qmp, "--restore")...)...)
+	mc, err := m.hold(c.Workspace, qmp)
 	if err != nil {
 		return err
 	}
@@ -144,11 +144,11 @@ func restoreAhead(m *Measurement, channels ...string) error {
 		return err
 	}
 	t0 := time.Now()
-	if err := m.SpinMachine(c.restoreArgs(m, qmp, channels...)...); err != nil {
+	if err := m.SpinMachine(m.restoreArgs(c.Workspace, c.state, qmp, channels...)...); err != nil {
 		return err
 	}
 	m.RecordMs("running", time.Since(t0))
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	login, err := c.Key.LoggedIn(mc, c.CID, t0)
 	if err != nil {
 		return err
 	}

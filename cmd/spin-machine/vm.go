@@ -149,7 +149,7 @@ func boot(s machine.Spec, o machineFlags) error {
 	var disks, exts []machine.Disk
 	defer func() { closeAll(disks, exts) }() // the machine holds its own copies
 	if !o.held && !o.restore {
-		if disks, exts, err = openBoot(o); err != nil {
+		if disks, exts, err = openDisks(o.disks, o.release, o.extensions); err != nil {
 			return err
 		}
 	}
@@ -230,17 +230,32 @@ func exitOf(e machine.Exit) error {
 	return nil
 }
 
-// openBoot opens what a boot of o binds and attaches: its disk, unless it has none, and its
-// extensions.
-func openBoot(o machineFlags) (disks, exts []machine.Disk, err error) {
-	if o.disks.path != "-" {
-		disk, err := o.disks.open(o.release)
+// extensionFlags are the extensions a command gives a machine, read-only qcow2s by serial.
+type extensionFlags []machine.DiskPath
+
+// register takes --extension, what saying what the command does with one.
+func (e *extensionFlags) register(fs *flag.FlagSet, what string) {
+	fs.Func("extension", "SERIAL=PATH: "+what+"; repeatable", func(v string) error {
+		serial, path, ok := strings.Cut(v, "=")
+		if !ok || serial == "" || path == "" {
+			return fmt.Errorf("%q is not SERIAL=PATH", v)
+		}
+		*e = append(*e, machine.DiskPath{Serial: serial, Readonly: true, Path: path, Format: "qcow2"})
+		return nil
+	})
+}
+
+// openDisks opens what a boot or a restore gives its machine: its disk, with the release tree's
+// base under it, unless it has none, and its extensions.
+func openDisks(disk diskFlags, release string, extensions extensionFlags) (disks, exts []machine.Disk, err error) {
+	if disk.path != "-" {
+		d, err := disk.open(release)
 		if err != nil {
 			return nil, nil, err
 		}
-		disks = append(disks, disk)
+		disks = append(disks, d)
 	}
-	for _, e := range o.extensions {
+	for _, e := range extensions {
 		ext, err := machine.OpenDisk(e)
 		if err != nil {
 			closeAll(disks, exts)
@@ -312,7 +327,7 @@ func start(o startFlags) error {
 	defer func() { _ = m.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
-	disks, _, err := openBoot(machineFlags{disks: o.disks, release: o.release})
+	disks, _, err := openDisks(o.disks, o.release, nil)
 	if err != nil {
 		return err
 	}
@@ -397,13 +412,14 @@ func (l timeline) print(w io.Writer) {
 }
 
 type restoreFlags struct {
-	qmp      string
-	from     string
-	target   string
-	channels int
-	release  string
-	disks    diskFlags
-	timeout  time.Duration
+	qmp        string
+	from       string
+	target     string
+	channels   int
+	release    string
+	disks      diskFlags
+	extensions extensionFlags
+	timeout    time.Duration
 }
 
 func (o *restoreFlags) register(fs *flag.FlagSet) {
@@ -413,6 +429,7 @@ func (o *restoreFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&o.channels, "channels", 0, fmt.Sprintf("how many threads read the guest's memory (QEMU's multifd); any number reads a state saved with any, and none given is %d, machine.DefaultChannels, or one for a fast load or a stream state", machine.DefaultChannels))
 	fs.StringVar(&o.release, "release", "_output", "the release tree: its base image, under a throwaway overlay, is the disk when --disk is not given")
 	o.disks.register(fs)
+	o.extensions.register(fs, "a read-only qcow2 the machine had attached when it was saved, given back to its place on the hotplug controller before the load")
 	fs.DurationVar(&o.timeout, "timeout", 5*time.Minute, "how long the load may take")
 }
 
@@ -461,21 +478,17 @@ func restore(o restoreFlags) error {
 	defer func() { _ = m.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
-	var disks []machine.Disk
-	if o.disks.path != "-" {
-		disk, err := o.disks.open(o.release)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = disk.Close() }() // the machine holds its own copies
-		disks = append(disks, disk)
+	disks, exts, err := openDisks(o.disks, o.release, o.extensions)
+	if err != nil {
+		return err
 	}
+	defer closeAll(disks, exts) // the machine holds its own copies
 	if o.target == "" {
 		if here, err = m.Target(ctx); err != nil {
 			return err
 		}
 	}
-	err = m.Resume(ctx, f, saved, here, load, disks...)
+	err = m.Resume(ctx, f, saved, here, load, append(disks, exts...)...)
 	told.print(os.Stderr)
 	var r *machine.Refusal
 	if errors.As(err, &r) {

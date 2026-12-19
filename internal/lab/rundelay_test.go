@@ -328,7 +328,7 @@ func TestRunDelayStopsAtACrowdOrABootItCannotMake(t *testing.T) {
 	}
 	m := func(row string, phase int) *Measurement {
 		return &Measurement{Tree: fakeSpinMachine(t, "sleep 30"), Row: row, Phase: phase, Options: o, Dir: t.TempDir(), Key: &Key{},
-			State: &delayCheckpoint{checkpoint: checkpoint{state: filepath.Join(t.TempDir(), "state")}}}
+			State: &delayCheckpoint{checkpoint: checkpoint{Workspace: &Workspace{}, state: filepath.Join(t.TempDir(), "state")}}}
 	}
 	for _, c := range []struct {
 		row   string

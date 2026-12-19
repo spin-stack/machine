@@ -46,7 +46,7 @@ type restoreTogether struct{}
 
 func (restoreTogether) Name() string { return "restore-together" }
 func (restoreTogether) About() string {
-	return "ms from `spin-machine restore` into a QEMU started ahead to the first SSH login, with the row's number of restores let go at once on one host; on the lab's machine, not spin's: spin's machine resumes through spin's own path, which the lab cannot drive yet (#1152)"
+	return "ms from `spin-machine restore` into a QEMU started ahead to the first SSH login, with the row's number of restores let go at once on one host; on the lab's machine, not spin's: each restore is into a QEMU started ahead, and spin's resume, which launches its own, is restore-first's"
 }
 
 func (restoreTogether) Options() []Option {
@@ -135,7 +135,7 @@ func rowTogether(row string) (burst, error) {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func (restoreTogether) Measure(_ context.Context, m *Measurement) error {
+func (restoreTogether) Measure(ctx context.Context, m *Measurement) error {
 	b, err := rowTogether(m.Row)
 	if err != nil {
 		return err
@@ -143,7 +143,7 @@ func (restoreTogether) Measure(_ context.Context, m *Measurement) error {
 	if m.Phase == 0 {
 		cs := make([]*checkpoint, b.n)
 		for i := range cs {
-			c, err := saveCold(m, fmt.Sprintf("w%d-", i), b.channels...)
+			c, err := saveCold(ctx, m, fmt.Sprintf("w%d-", i), b.channels...)
 			if err != nil {
 				return err
 			}
@@ -171,7 +171,7 @@ func restoreAll(m *Measurement, cs []*checkpoint, b burst) (err error) {
 	}()
 	for i, c := range cs {
 		qmps[i] = filepath.Join(m.Socks, fmt.Sprintf("w%d-ahead.qmp", i))
-		mc, err := m.Launch(nil, m.BootArgs(c.overlay, c.bootFlags(m, qmps[i], "--restore")...)...)
+		mc, err := m.hold(c.Workspace, qmps[i])
 		if err != nil {
 			return err
 		}
@@ -213,13 +213,13 @@ func restoreAll(m *Measurement, cs []*checkpoint, b burst) (err error) {
 		wg.Go(func() {
 			<-start
 			t0 := time.Now()
-			args := c.restoreArgs(m, qmps[i], b.channels...)
+			args := m.restoreArgs(c.Workspace, c.state, qmps[i], b.channels...)
 			if err := m.SpinMachine(args...); err != nil {
 				out[i].err = fmt.Errorf("restore %d of %d: %w", i+1, len(cs), err)
 				return
 			}
 			out[i].running = time.Since(t0)
-			login, err := m.Key.LoggedIn(machines[i], c.cid, t0)
+			login, err := c.Key.LoggedIn(machines[i], c.CID, t0)
 			if err != nil {
 				out[i].err = fmt.Errorf("restore %d of %d: %w", i+1, len(cs), err)
 				return
