@@ -276,7 +276,8 @@ anything else does not stop it. A `/proc/<pid>/mem` opened before the exec reads
 replaced. A child the supervisor forked has the supervisor's memory until it execs, the very same
 when it is cloned as Go starts a command (`CLONE_VM`), so until then an attach to it is refused too.
 
-It does not hold against root reading the supervisor's credential files, killing it or restarting
+The guard judges attaches, and is no promise that root cannot learn what the supervisor holds. It does
+not hold against root reading the supervisor's credential files, killing it or restarting
 it: a supervisor started again is protected only if init starts it from the extension again. Reads
 at `PTRACE_MODE_READ` (`/proc/<pid>` files, perf samples of it) are not refused, since journald
 reads `/proc/<pid>/exe` of every process it logs for. An agent that becomes uid 0 is no longer an
