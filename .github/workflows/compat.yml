@@ -19,10 +19,9 @@ name: Compat
 # On the KVM fleet (spin-stack/ci), because it boots: the newest release is unpacked as the machine
 # before, and the machine here is that tree with this change's QEMU, firmware and kernel over it -
 # the base image is the release's, since a checkpoint resumes with the disks it was saved with. A
-# part the change does not reach is not built: QEMU is main's published one (fetch qemu), and the
-# kernel the release's own, because a resumed guest runs the kernel in its saved memory. A part it
-# reaches is built, reading the BuildKit cache main's lanes export (--cache-registry). A release
-# (workflow_call) builds both, so what it checks is what it ships.
+# QEMU the change does not reach is main's published one (fetch qemu). One it reaches, and the
+# kernel always, is built, reading the BuildKit cache main's lanes export (--cache-registry). A
+# release (workflow_call) builds both, so what it checks is what it ships.
 #
 # The test holds the promise only where it is made: when this machine refuses a release's
 # checkpoint the machine moved on purpose, and the run's summary says so with every difference.
@@ -67,17 +66,16 @@ env:
   GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
-  # Whether this change reaches what a resumed guest is loaded into, and which of QEMU and the
-  # kernel it reaches: what each build is handed (its pins in versions.yaml) at the base and here,
-  # and the paths it is built from, as parts.yml's `changed`. It errs towards building: a release
-  # has no base, and builds both.
+  # Whether this change reaches what a resumed guest is loaded into, and whether it reaches QEMU:
+  # what a build is handed (its pins in versions.yaml) at the base and here, and the paths it is
+  # built from, as parts.yml's `changed`. It errs towards building: a release has no base, and
+  # builds QEMU.
   changed:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       machine: ${{ steps.machine.outputs.build }}
       qemu: ${{ steps.qemu.outputs.build }}
-      kernel: ${{ steps.kernel.outputs.build }}
       shirudo: ${{ steps.shirudo.outputs.build }}
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base }}
@@ -103,7 +101,7 @@ jobs:
         run: task bin
 
       # The machine's definition, what builds and boots it here, the checks below, and QEMU's and
-      # the kernel's own inputs: everything the two steps after it name, and more. Not image/: every
+      # the kernel's own inputs: everything the step after it names, and more. Not image/: every
       # run boots the release's base image, so a change to it reaches nothing this checks.
       - name: Does the change reach the machine
         id: machine
@@ -112,10 +110,6 @@ jobs:
       - name: Does the change reach QEMU
         id: qemu
         run: spin-machine-dev changed --base "$BASE" --part qemu go.mod cmd/spin-machine-dev internal/build
-
-      - name: Does the change reach the kernel
-        id: kernel
-        run: spin-machine-dev changed --base "$BASE" --part kernel go.mod cmd/spin-machine-dev internal/build
 
       # shirudo, its pins, the kernel it hooks, the QEMU it boots on (swtpm and qboot's measured
       # boot are built there), the machine, the check itself and spin's egress seal that it signs.
@@ -146,7 +140,6 @@ jobs:
 
       # A builder that can read a cache Docker's own cannot.
       - name: A BuildKit that reads the lanes' cache
-        if: needs.changed.outputs.qemu == 'true' || needs.changed.outputs.kernel == 'true'
         run: task boot:buildkit
 
       # The cache and the published QEMU are this repository's packages, and reading either takes
@@ -184,13 +177,15 @@ jobs:
         if: needs.changed.outputs.qemu != 'true'
         run: spin-machine-dev fetch qemu
 
+      # Always, as main's QEMU above is taken where the change does not reach it: the checks below are
+      # of this tree's patches, and the newest release's kernel has none carried since (boot:tpm failed
+      # so, run 50538674821). From the cache main's lane writes, it takes 2 s.
       - name: Build this change's kernel
-        if: needs.changed.outputs.kernel == 'true'
         run: spin-machine-dev build kernel --cache-registry --cache-export=false
 
       # The newest release, checked against its sha256 and its signature, as the machine before;
-      # this change's machine is the same tree with the QEMU above and the kernel built, if any,
-      # in place of its own. The steps after boot that tree: it is their SPIN_MACHINE_OUTPUT.
+      # this change's machine is the same tree with the QEMU and the kernel above in place of its
+      # own. The steps after boot that tree: it is their SPIN_MACHINE_OUTPUT.
       - name: The machine before, and this one
         run: task boot:here
 
