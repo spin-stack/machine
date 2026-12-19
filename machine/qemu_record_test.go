@@ -207,6 +207,7 @@ func TestTargetRefusesWhatItCannotRead(t *testing.T) {
 		{"no device to read", failsReading("/machine/q35/mch"), "reading the machine's devices"},
 		{"no RAM blocks", fails("x-query-ramblock"), "listing the machine's RAM blocks"},
 		{"a machine that is not a machine type", path("/machine", `[{"name": "type", "type": "string", "value": "none"}]`), `"none", not a machine type`},
+		{"a device whose type no QEMU has the name of", path("/serial", `[{"name": "type", "type": "string", "value": "`+strings.Repeat("t", maxTypeName+1)+`"}]`), "/serial is of a type named in 129 bytes"},
 		{"an option it cannot read back", path("/machine", `[{"name": "type", "type": "string", "value": "pc-q35-11.2-machine"}]`), "no smp to read back"},
 		{"a device on the root complex with no slot", path("/machine/q35/mch", `[{"name": "type", "type": "string", "value": "mch"}]`), "has no slot"},
 		{"a count that is not one", path("/machine/peripheral/scsi0", `[{"name": "type", "type": "string", "value": "virtio-scsi-pci"},

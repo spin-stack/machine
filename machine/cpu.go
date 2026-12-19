@@ -5,6 +5,7 @@ package machine
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -184,16 +185,20 @@ func (m *QEMU) CPU(ctx context.Context) (CPU, error) {
 	if err != nil {
 		return CPU{}, err
 	}
+	shown := make(map[string]json.RawMessage, len(vcpu.Properties))
+	for _, p := range vcpu.Properties {
+		shown[p.Name] = p.Value
+	}
 	var on []string
 	for name, v := range flags {
-		if _, flag := v.(bool); flag && string(vcpu.value(name)) == "true" {
+		if _, flag := v.(bool); flag && string(shown[name]) == "true" {
 			on = append(on, name)
 		}
 	}
 	slices.Sort(on)
 	props := map[string]string{}
 	for _, name := range cpuidProperties {
-		if v := vcpu.value(name); v != nil {
+		if v := shown[name]; v != nil {
 			props[name] = qomValue(v)
 		}
 	}

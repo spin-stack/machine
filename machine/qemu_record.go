@@ -245,12 +245,14 @@ func machineFacts(machine qomObject) ([]part, error) {
 	return facts, nil
 }
 
-// flatten is a value as parts: a struct as one part a field, "name.field", anything else as one.
+// flatten is a value as parts: a struct as one part a field, "name.field", anything else as one. A
+// struct in a field is the field's one value: smp and memory have none, and a part for each level
+// QEMU nests would name every level over it again.
 func flatten(out []part, name string, v json.RawMessage) []part {
 	var fields map[string]json.RawMessage
 	if bytes.HasPrefix(bytes.TrimSpace(v), []byte("{")) && json.Unmarshal(v, &fields) == nil {
 		for k, f := range fields {
-			out = flatten(out, name+"."+k, f)
+			out = append(out, part{name + "." + k, qomValue(f)})
 		}
 		return out
 	}
@@ -307,6 +309,11 @@ func childIndex(name string) (string, int) {
 	return prefix, n
 }
 
+// maxTypeName bounds a device's type name, which begins the name of each of its properties' facts:
+// a QEMU that answers one of megabytes would have the record be that many times its answer. QEMU's
+// longest is under 64.
+const maxTypeName = 128
+
 // deviceFacts are the devices as parts, objs being each device's properties, and their at-least
 // counts. A device is left out when it is hot-plugged - what a checkpoint re-plugs (Saved.Added)
 // - or a disk's place; of the rest every property is a part but its children and links, which
@@ -323,6 +330,9 @@ func deviceFacts(devices []device, objs []qomObject) ([]part, []count, error) {
 	for i, d := range devices {
 		o := objs[i]
 		typ := o.text("type")
+		if len(typ) > maxTypeName {
+			return nil, nil, fmt.Errorf("the device %.80s is of a type named in %d bytes, more than any QEMU has", d.path, len(typ))
+		}
 		if string(o.value("hotplugged")) == "true" || slices.Contains(devicePlaces, typ) {
 			continue
 		}
