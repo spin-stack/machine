@@ -37,6 +37,9 @@ type QEMU struct {
 	// chained is whether QEMU refused query-blockstats' x-flat (DiskUsage). Atomic because spin's
 	// probe and the probe's watch ask from their own goroutines.
 	chained atomic.Bool
+	// serials is the serial of each place's device, by the place's index, once slotsIn has read it.
+	// A sync.Map because spin's runner asks for a disk from more than one goroutine.
+	serials sync.Map
 }
 
 var _ VM = (*QEMU)(nil)

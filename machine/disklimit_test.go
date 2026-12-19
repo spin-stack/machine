@@ -69,6 +69,33 @@ func TestADiskLimitIsSetOnItsBackendAndReadBack(t *testing.T) {
 	}
 }
 
+// A place is the machine's from its start, so one query-block says both which device has the disk
+// and what its backend is. A disk attached while the machine ran is looked for in a second one,
+// asked after the devices are listed: it may have been attached since the first. A place's serial
+// is read once, and a disk attached while the machine ran has its own read each time, as another
+// may have its target by then.
+func TestADiskLimitAsksForTheMachinesDisksOnce(t *testing.T) {
+	for serial, want := range map[string][]string{
+		"home": {"query-block", "qom-get", "qom-get", "block_set_io_throttle",
+			"query-block", "block_set_io_throttle"},
+		"ext": {"query-block", "qom-get", "qom-get", "qom-list", "qom-get", "qom-get", "query-block", "block_set_io_throttle",
+			"query-block", "qom-list", "qom-get", "qom-get", "query-block", "block_set_io_throttle"},
+	} {
+		t.Run(serial, func(t *testing.T) {
+			f := &fakeQEMU{answer: limitAnswers(`"bps_rd": 0`, "")}
+			m := f.attach(t)
+			for range 2 {
+				if err := m.SetDiskLimit(ctx(t), serial, DiskLimit{Reads: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.commands(); !reflect.DeepEqual(got, want) {
+				t.Errorf("commands\n%v\nwant\n%v", got, want)
+			}
+		})
+	}
+}
+
 func TestADiskLimitNamesTheDiskItCannotSet(t *testing.T) {
 	for _, tc := range []struct {
 		name, serial, refuse, want string
