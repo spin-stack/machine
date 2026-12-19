@@ -70,16 +70,23 @@ banks active (the release's swtpm 0.10.2 on an empty state; boot:tpm replayed al
 and every active bank is extended, with the digest cut to SHA-1's 20 bytes or zero-padded to 48 and 64: no bank is left at zero for the guest to
 extend to the values of a log it wrote. Only the SHA-256 bank holds the algorithm's digests of what
 was measured; SeaBIOS filled its banks the same way until it hashed each with its own algorithm
-(commit 1be65c56, 2021). A TPM that fails or does not answer a command (about a minute of polls)
-stops the measuring and the boot goes on: what was extended before it is in the PCRs and the log
-alike, so a verifier sees a boot measured short, never a log the PCRs disagree with.
+(commit 1be65c56, 2021). A TPM that fails or does not answer one of the commands that measure (about
+a minute of polls) stops the measuring and the boot goes on: what was extended before it is in the
+PCRs and the log alike, so a verifier sees a boot measured short, never a log the PCRs disagree with.
 
-Once `TPM2_Startup` succeeded, the measuring ends with `TPM2_HierarchyControl(TPM_RH_PLATFORM,
-phEnable, NO)`, however far it got (#1051). Platform authority is the firmware's, and SeaBIOS and EDK2
+The measuring ends with `TPM2_HierarchyControl(TPM_RH_PLATFORM, phEnable, NO)`, however far it got
+(#1051). Platform authority is the firmware's, and SeaBIOS and EDK2
 close it before the handoff too. Left open with the empty platformAuth a TPM starts with, guest root
 held it: a `TPM2_PCR_Allocate` persists in the state every later machine of the workspace boots on,
 and a platform `TPM2_Clear` or platform NV index would too. `Startup(CLEAR)` opens it again at the
 next boot, where qboot closes it again; a resumed guest keeps the TPM it was saved with, closed.
+
+A TPM qboot could not close gets no kernel. That is one whose `TPM2_Startup` failed, which Linux
+would send again, one whose `TPM2_HierarchyControl` failed, or a machine that names events and has no
+`etc/tpm/log`. No PCR and no event says the hierarchy was left open, so a verifier could not refuse
+that boot as it refuses one measured short. qboot says which of the three it was on the console and
+halts, as it does on an ACPI table it cannot load, and QEMU runs on until its caller ends it. No
+guest can cause it. It takes a faulty swtpm.
 
 qboot writes a command where the control area's `CMD_LADDR` says. In QEMU 11.2 that is 0x80 into
 the registers' page, which KVM cannot map, so every access to it was an exit: copied a byte at a
@@ -100,7 +107,8 @@ fails there. What it does is held where it shows: `0001-write-pointer.patch` by 
 (vmgenid published and the guest reseeded after a restore), `0003-mtrr.patch` by `task boot:patches`
 (the guest's `/proc/mtrr` has the PCI hole uncachable), and `0005-tpm.patch` by `task boot:tpm`
 (the guest's log has the events the machine named, every bank of every PCR in it holds what
-the log replays to, and `tpmcheck platform` is refused platform authority), both of which compat runs. `0002-pam.patch` and
+the log replays to, `tpmcheck platform` is refused platform authority, and a swtpm without
+`TPM2_HierarchyControl` gets no kernel), both of which compat runs. `0002-pam.patch` and
 `0004-no-pci-walk.patch` only save time. Taken back alone, cold read +3.9 [−3.4, +8.0] and +5.2
 [−1.7, +9.2] ms, 40 boots a side (lab 44993790452): inside the noise, kept because the upper
 bounds are over +5 ms (docs/measuring.md, rule 5).

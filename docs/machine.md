@@ -247,6 +247,10 @@ m, err := machine.Start(ctx, spec, machine.StartOptions{
   machine is booted with, so a PCR 9 is the release's, the initrd's and the caller's flags'.
   Only the SHA-256 bank holds those digests: the other banks are extended with the same 32 bytes,
   cut or zero-padded, so none is left at zero.
+- **A TPM the firmware cannot close gets no kernel.** qboot closes the TPM's platform hierarchy
+  before the kernel (#1051). When swtpm fails that or the TPM2_Startup before it, qboot says so on the
+  console (`qboot: no boot with the TPM's platform hierarchy open: ...`) and halts. QEMU runs on, so
+  the caller sees a machine that never answers.
 - **systemd measures the phases into PCR 11.** A machine with a TPM boots with
   `systemd.tpm2_measured_os=1` (`Spec.cmdline`), so systemd 262's `ConditionSecurity=measured-os`
   passes without the EFI variable only systemd-stub sets, and `systemd-pcrphase-initrd.service`
