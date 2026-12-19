@@ -51,7 +51,7 @@ They are spin-os's (spin-stack/ami, `docs/cli.md`), because the two commands sol
 ```
 spin-machine-dev build [part...]      what is missing or stale, every part when none is named; each verified
 spin-machine-dev fetch qemu           main's published QEMU of the pinned version, in seconds
-spin-machine-dev verify [part|args]   assert what _output holds, building nothing; args asks QEMU for the machine's command lines
+spin-machine-dev verify [part|args]   assert what _output holds, building nothing but shirudo's objects, to compare; args asks QEMU for the machine's command lines
 spin-machine-dev shell                boot it and get a console in the base image, which is checked unchanged after
 spin-machine-dev vsock                make /dev/vhost-vsock usable, for the probes and verify args
 spin-machine-dev menuconfig           edit the kernel's configuration in place

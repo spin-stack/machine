@@ -380,16 +380,7 @@ func TestVerifyIsEveryPartsCheckJoined(t *testing.T) {
 func TestEachPartIsBuiltAsItsDockerfileWantsIt(t *testing.T) {
 	v := pins(t)
 	root, out := t.TempDir(), t.TempDir()
-	// shirudo's build leaves its operator half, whose clang compiles the objects from the seal in root.
-	shirudo := t.TempDir()
-	shirudoTree(t, shirudo, staticELF(t), v)
-	if err := os.MkdirAll(filepath.Join(root, "seal/bpf"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "seal/bpf/seal.bpf.c"), []byte("this tree's seal"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	log := fakeDocker(t, `case "$*" in *shirudo/Dockerfile*) cp -r `+filepath.Join(shirudo, ShirudoOperator)+` `+out+`/;; esac`)
+	log := fakeDocker(t, "")
 	goLog := fakeGo(t, staticELF(t))
 	o := Options{Root: root, Out: out, Pins: v, Registry: true, Export: true, SystemdExperiment: "exp"}
 	for _, f := range []string{"bin/qemu-img", "qemu/x", "sbom/qemu.apk", "kernel/old.patch", ShirudoBinary, ShirudoRuntime, ShirudoLicenses, ShirudoPackages, ShirudoOperator + "/install", ShirudoOperatorPackages, ShirudoObjects + "/old.o", "bin/debugfs", "e2fsprogs/x", "systemd/old.deb", "openssh/old.deb", "bin/keep"} {
@@ -409,9 +400,6 @@ func TestEachPartIsBuiltAsItsDockerfileWantsIt(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(out, f)); err == nil {
 			t.Errorf("%s survived its part's build", f)
 		}
-	}
-	if b, err := os.ReadFile(filepath.Join(out, ShirudoObjects, "spin-seal.o")); err != nil || string(b) != "this tree's seal" {
-		t.Errorf("the shirudo part compiled the seal as %q, %v", b, err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "bin/keep")); err != nil {
 		t.Error("a build removed what is not its part's")

@@ -55,6 +55,18 @@ RUN apt-get install -y --no-install-recommends curl zstd && \
     tar -I 'zstd -d --long=31' -xf llvm.tar.zst -C /opt/llvm --strip-components=1 --wildcards \
         '*/bin/clang' '*/bin/clang-[0-9]*' '*/bin/llvm-strip' '*/bin/llvm-objcopy' '*/bin/llvm-symbolizer' '*/lib/clang/*'
 
+# The LLVM tools the operator half ships, as it lays them out: clang with its own headers, and
+# llvm-objcopy, stripped. From the tarball checked above and not from `build`, whose /opt/llvm
+# shirudo's Makefile runs beside as root and could replace.
+FROM llvm AS llvm-shipped
+RUN --network=none set -e; v=${LLVM_VERSION%%.*}; \
+    mkdir -p /out/bin "/out/lib/clang/$v"; \
+    /opt/llvm/bin/llvm-strip -o /out/bin/clang "/opt/llvm/bin/clang-$v"; \
+    /opt/llvm/bin/llvm-strip -o /out/bin/llvm-objcopy /opt/llvm/bin/llvm-objcopy; \
+    ln -s llvm-objcopy /out/bin/llvm-strip; \
+    cp -R "/opt/llvm/lib/clang/$v/include" "/out/lib/clang/$v/include"; \
+    test "$(/out/bin/clang -dumpversion)" = "${LLVM_VERSION}"
+
 # Every ARG a stage declares is in the environment of each RUN after it, so in each RUN's cache key:
 # the installs come before the ARGs, or a new pin would install every package again. The packages
 # shirudo lists come in by their list's content, not by its commit. snapshot.ubuntu.com answers a
@@ -178,11 +190,12 @@ RUN echo dracut-core zstd cpio cryptsetup-bin binutils llvm python3 > wanted && 
 # The operator half, which a release ships as a tarball of its own beside the main one
 # (docs/shirudo.md): shirudo-build, static as guest/shirudo is and from the same objects' commit and
 # dependencies, the scripts, dracut module, units, headers and upatch sources around it
-# (shirudo/operator.mk), the clang guest/shirudo's BPF objects are compiled with and its own
-# headers, which shirudo-build execs at the path compiled in. It runs in a guest of the release, as
-# root (shirudo/operator-install); every file a machine boots is untouched by it. Its shirudo-build
-# and gen-image are copied to shirudo/libexec too, the signing subset the main tarball ships: what
-# an installation's control plane signs the objects and makes the images with, without clang (#886).
+# (shirudo/operator.mk). `extract` adds llvm-shipped, the clang guest/shirudo's BPF objects are
+# compiled with, which shirudo-build execs at the path compiled in. It runs in a guest of the
+# release, as root (shirudo/operator-install); every file a machine boots is untouched by it. Its
+# shirudo-build and gen-image are copied to shirudo/libexec too, the signing subset the main tarball
+# ships: what an installation's control plane signs the objects and makes the images with, without
+# clang (#886).
 # The units a workspace's root runs go to shirudo/units, rendered as shirudo-operator.sh renders
 # them, for spin's control plane to publish (#905).
 FROM build AS operator
@@ -195,13 +208,7 @@ RUN --network=none --mount=type=bind,from=kernel,source=vmlinux,target=/kernel/v
       PROFILE=target CONFIG_MK=config-target.mk BPF_VMLINUX_BTF=/kernel/vmlinux \
       libexecdir=/usr/local/libexec sharedir=/usr/local/share \
       SHIRUDO_CLANG_PATH=/usr/local/libexec/shirudo/llvm/bin/clang OPERATOR=/out/shirudo-operator operator
-RUN set -e; o=/out/shirudo-operator; l=$o/libexec/shirudo/llvm; \
-    mkdir -p "$l/bin" "$l/lib/clang/${LLVM_VERSION%%.*}"; \
-    llvm-strip -o "$l/bin/clang" /opt/llvm/bin/clang-${LLVM_VERSION%%.*}; \
-    llvm-strip -o "$l/bin/llvm-objcopy" /opt/llvm/bin/llvm-objcopy; \
-    ln -s llvm-objcopy "$l/bin/llvm-strip"; \
-    cp -R "/opt/llvm/lib/clang/${LLVM_VERSION%%.*}/include" "$l/lib/clang/${LLVM_VERSION%%.*}/include"; \
-    test "$("$l/bin/clang" -dumpversion)" = "${LLVM_VERSION}"; \
+RUN set -e; o=/out/shirudo-operator; \
     install -m 0755 /spin/operator-install "$o/install"; \
     mkdir -p /out/shirudo/libexec; \
     cp -R "$o/libexec/shirudo/shirudo-build" "$o/libexec/shirudo/gen-image" /out/shirudo/libexec/; \
@@ -222,5 +229,42 @@ RUN set -e; \
     { cat /out/shirudo-licenses.txt; printf '\n==> LLVM %s: clang, llvm-objcopy and clang'"'"'s headers\n\n' "${LLVM_VERSION}"; cat /tmp/llvm-license; } \
       > /out/shirudo-operator/licenses.txt
 
+# The headers and upatch sources the objects below are compiled from. Verification hands it
+# _output's instead (--build-context headers=, internal/build.VerifyShirudo), and then builds no
+# shirudo.
+FROM scratch AS headers
+COPY --from=operator /out/shirudo-operator/share/shirudo /
+
+# The objects an installation signs (docs/shirudo.md, "The objects"), each named as the upatch it is
+# signed under: spin's seal, its egress seal and its guard, from the source package seal exports,
+# which spin reads its agent range, DSCP and guard from (spin-stack/spin#1913), and shirudo's
+# CVE-2026-31431 mitigation, which refuses every AF_ALG socket, as shirudo-operator.sh builds it.
+#
+# Compiled here and never on the host, which in release.yml holds the role that signs the kernel's
+# modules: with the clang that ships and no network, against the vmlinux.h of the release's kernel
+# and with the flags shirudo-build compiles an upatch with (tools/shirudo-build/compile.c at the
+# pin, read 2026-11-30). -ffile-prefix-map leaves this stage's directories out of the object. Their
+# names still count: clang writes BTF's forward declarations in the order of their heap addresses,
+# which the length of its arguments moves (docs/shirudo.md). These give the bytes v20261218.06 has.
+FROM llvm AS compile
+WORKDIR /machine
+COPY --from=llvm-shipped /out/ _output/shirudo-operator/libexec/shirudo/llvm/
+COPY --from=headers / _output/shirudo-operator/share/shirudo/
+COPY seal/bpf/seal.bpf.c ./
+RUN --network=none set -e; op=/machine/_output/shirudo-operator; s=$op/share/shirudo; \
+    cp "$s/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" .; \
+    for o in spin-seal:seal.bpf.c af-alg-block:cve-2026-31431-af-alg-block.bpf.c; do \
+      "$op/libexec/shirudo/llvm/bin/clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g \
+        -Wall -Wextra -Wshadow -Wtype-limits -Wno-missing-declarations -Wno-unused-parameter \
+        "-I$s" "-I$s/bpf/include" -ffile-prefix-map=/machine=. "-ffile-prefix-map=$op=/usr/local" \
+        -c "${o#*:}" -o "${o%%:*}.o"; \
+    done; \
+    mkdir /out; mv ./*.o /out/
+
+FROM scratch AS objects
+COPY --from=compile /out/ /
+
 FROM scratch AS extract
 COPY --from=operator /out/ /
+COPY --from=llvm-shipped /out/ /shirudo-operator/libexec/shirudo/llvm/
+COPY --from=objects / /shirudo/objects/

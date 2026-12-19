@@ -81,12 +81,20 @@ the sources, so that a ladder still makes its machine.
 
 ## The objects
 
-The shirudo part compiles each object with the operator half's clang and the flags `shirudo-build`
-compiles an upatch with, against the release kernel's `vmlinux.h`, with `-ffile-prefix-map` so the
-bytes do not depend on where the tree is (`internal/build`, `compileObject`). Its verification
-compiles each one again in another directory and refuses an object that is not that build, a missing
-one, and any file in `shirudo/objects/` it does not compile: the release ships what the directory
-holds. Two builds from different checkout, output and scratch paths gave the same bytes (2026-11-30).
+The shirudo part compiles each object in a stage of `shirudo/Dockerfile` without a network, with the
+operator half's clang and the flags `shirudo-build` compiles an upatch with, against the release
+kernel's `vmlinux.h`. That clang is the pinned LLVM's, from its own checked tarball, so nothing
+shirudo's Makefile runs can replace it. Verification compiles each object again in the same stage, from
+the headers in `_output`, and refuses an object that is not that build, a missing one, and any file in
+`shirudo/objects/` it does not compile: the release ships what the directory holds. Neither runs a
+file of the operator half on the host: in `release.yml` that host holds the role that signs the
+kernel's modules.
+
+clang writes the forward declarations of an object's BTF in the order of their addresses in its heap
+(`FixupDerivedTypes` in LLVM's `BTFDebug.cpp`, a map keyed by pointer), so the bytes of `spin-seal.o`
+move with the libc and with the length of the paths clang is given. The stage fixes both. The same
+command gave a laptop and Ubuntu 26.04 two objects with the same types in another order; in the stage
+it gives the object v20261218.06 ships (2026-12-19).
 
 `spin-seal.o` is one object with both of spin's enforcements in a shirudo workspace, the egress
 seal and spin's guard, so that neither loads, upgrades or is unloaded without the other. "What a

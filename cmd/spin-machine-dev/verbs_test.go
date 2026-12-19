@@ -624,13 +624,10 @@ func packed(t *testing.T, dir string) string {
 	}
 	op := func(p string) string { return filepath.Join(out, build.ShirudoOperator, p) }
 	put(t, op(build.ShirudoBuild), string(staticELF())+"shirudo-build "+sh.Pin[:7], 0o755)
-	// A clang whose object is its source, and the objects it compiles, each its source's build.
-	put(t, op(build.ShirudoClang), "#!/bin/sh\n[ \"$1\" = -dumpversion ] && { echo "+llvm.Version+"; exit 0; }\n"+
-		"while [ $# -gt 1 ]; do case $1 in -c) src=$2;; -o) obj=$2;; esac; shift; done\ncat \"$src\" >\"$obj\"\n", 0o755)
-	afAlg := "share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"
-	put(t, op(afAlg), afAlg, 0o644)
-	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), afAlg, 0o644)
-	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal/bpf/seal.bpf.c", 0o644)
+	// A clang that names its version, as it is read and not run, and the objects the part compiles.
+	put(t, op(build.ShirudoClang), "clang version "+llvm.Version+"\x00", 0o755)
+	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "spin-seal", 0o644)
 	put(t, op("libexec/shirudo/llvm/bin/llvm-objcopy"), "llvm-objcopy", 0o755)
 	put(t, op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"), "#!/bin/sh\n", 0o755)
 	put(t, filepath.Join(out, build.ShirudoSigning, "shirudo-build"), string(staticELF())+"shirudo-build "+sh.Pin[:7], 0o755)

@@ -3,12 +3,13 @@
 package build
 
 import (
-	"bytes"
 	"context"
 	"debug/elf"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -171,7 +172,7 @@ func mustCopy(t *testing.T, from, to string) {
 
 // shirudoTree lays out what the shirudo part leaves in out: bin as the guest's shirudo and the
 // operator's shirudo-build, their licences and packages, a clang of the pinned LLVM, the rest of
-// the operator half and the objects that clang compiles.
+// the operator half and the objects, each as objectsDocker compiles it.
 func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 	t.Helper()
 	b, err := os.ReadFile(bin)
@@ -184,7 +185,7 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 	for f, content := range map[string][]byte{
 		ShirudoBinary: b, ShirudoRuntime: b, ShirudoLicenses: []byte("licences"), ShirudoPackages: []byte("libc6-dev 2.43 amd64\n"),
 		ShirudoOperatorPackages: []byte("dracut-core 110 amd64\n"),
-		op(ShirudoBuild):        b, op(ShirudoClang): []byte(fakeClang(llvm.Version)),
+		op(ShirudoBuild):        b, op(ShirudoClang): []byte("clang -cc1 version " + llvm.Version + "\x00"),
 		op("install"): []byte("#!/bin/sh\n"), op("licenses.txt"): []byte("licences"),
 		op("debs/Packages"): []byte("Package: dracut-core\n"), op("debs/wanted"): []byte("dracut-core\n"),
 		op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"): []byte("#!/bin/sh\n"),
@@ -194,7 +195,8 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		op("share/shirudo/vmlinux.h"):                           []byte("struct x;\n"),
 		filepath.Join(ShirudoUnits, "shirudo.service"):          []byte("[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n"),
 		filepath.Join(ShirudoUnits, "shirudo-handover.service"): []byte("[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n"),
-		op("share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"): []byte("af-alg-block\n"),
+		op(afAlgSource): []byte("af-alg-block\n"), filepath.Join(ShirudoObjects, "af-alg-block.o"): []byte("af-alg-block\n"),
+		filepath.Join(ShirudoObjects, "spin-seal.o"): mustReadFile(t, filepath.Join(repo, "seal/bpf/seal.bpf.c")),
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, f)), 0o755); err != nil {
 			t.Fatal(err)
@@ -203,18 +205,87 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 			t.Fatal(err)
 		}
 	}
-	if err := compileObjects(Options{Root: repo, Out: out}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // repo is the repository, from this package's directory: the seal's source is in it.
 var repo = filepath.Join("..", "..")
 
-// fakeClang is a clang of version whose object is its source, written where -o says.
-func fakeClang(version string) string {
-	return "#!/bin/sh\n[ \"$1\" = -dumpversion ] && { echo " + version + "; exit 0; }\n" +
-		"while [ $# -gt 1 ]; do case $1 in -c) src=$2;; -o) obj=$2;; esac; shift; done\ncat \"$src\" >\"$obj\"\n"
+// afAlgSource is the mitigation's source in the operator half.
+const afAlgSource = "share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"
+
+// objectsDocker is a docker that leaves each source as its object: the seal of the repository it
+// runs in, and the mitigation of the headers it is handed.
+var objectsDocker = `for a; do case "$a" in headers=*) h=${a#headers=};; type=local,dest=*) d=${a#type=local,dest=};; esac; done
+case "$*" in *"--target objects "*) cat seal/bpf/seal.bpf.c >"$d/spin-seal.o"; cat "$h/` + strings.TrimPrefix(afAlgSource, "share/shirudo/") + `" >"$d/af-alg-block.o";; esac`
+
+// namedELF is an executable with progs as its program headers that names commit, as shirudo's do.
+func namedELF(t *testing.T, progs []elf.Prog64, commit string) string {
+	t.Helper()
+	path := writeELF(t, progs)
+	if err := os.WriteFile(path, append(mustReadFile(t, path), "shirudo version "+commit+"\n"...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Nothing of the operator half, which shirudo's own Makefile made, runs on the host that builds or
+// verifies it: in release.yml that host holds the role that signs the kernel's modules.
+func TestNothingOfTheOperatorHalfRunsOnTheHost(t *testing.T) {
+	v := pins(t)
+	e, _ := v.Get("shirudo")
+	made, out, ran := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	shirudoTree(t, made, namedELF(t, []elf.Prog64{{Type: uint32(elf.PT_LOAD)}}, e.Pin[:7]), v)
+	clang := filepath.Join(made, ShirudoOperator, ShirudoClang)
+	if err := os.WriteFile(clang, append([]byte("#!/bin/sh\necho \"$0 $*\" >>"+ran+"\nexit 0\n"), mustReadFile(t, clang)...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeDocker(t, `case "$*" in *"--target extract "*) cp -r `+made+`/. `+out+`/;; esac
+`+objectsDocker)
+	part := Parts[slices.IndexFunc(Parts, func(p Part) bool { return p.Name == "shirudo" })]
+	o := Options{Root: repo, Out: out, Pins: v}
+	if err := errors.Join(part.make(context.Background(), o, part), part.check(o)); err != nil {
+		t.Error(err)
+	}
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Errorf("ran on the host:\n%s", b)
+	}
+}
+
+// The clang that ships, and the one that compiles the objects, are the checked LLVM tarball's: no
+// stage they come from runs shirudo's Makefile, which is root in its own and could replace them.
+func TestTheShippedClangIsFromNoStageThatRunsShirudosMakefile(t *testing.T) {
+	stage, from := "", map[string][]string{}
+	uses := regexp.MustCompile(`(?m)^FROM (\S+) AS (\S+)|--from=(\S+)|[, ]from=([^\s,]+)`)
+	dockerfile := string(mustReadFile(t, filepath.Join(repo, "shirudo/Dockerfile")))
+	for _, m := range uses.FindAllStringSubmatch(dockerfile, -1) {
+		if m[2] != "" {
+			stage = m[2]
+		}
+		from[stage] = append(from[stage], m[1]+m[3]+m[4])
+	}
+	var reach func(stage string) []string
+	reach = func(stage string) []string {
+		all := []string{stage}
+		for _, s := range from[stage] {
+			// headers is data, with nothing in it to run: vmlinux.h and the sources.
+			if s != "headers" {
+				all = append(all, reach(s)...)
+			}
+		}
+		return all
+	}
+	if got := reach("operator"); !slices.Contains(got, "build") || !slices.Contains(got, "source") {
+		t.Fatalf("the operator half comes from %v, and not from shirudo's build: this test reads the Dockerfile wrong", got)
+	}
+	for _, s := range []string{"llvm-shipped", "compile"} {
+		if got := reach(s); slices.Contains(got, "source") || !slices.Contains(got, "llvm") {
+			t.Errorf("stage %s comes from %v", s, got)
+		}
+	}
+	into := regexp.MustCompile(`(?m)^COPY --from=(\S+) \S+ /(?:shirudo-operator/libexec/shirudo/llvm/)?$`).FindAllStringSubmatch(dockerfile, -1)
+	if len(into) == 0 || into[len(into)-1][1] != "llvm-shipped" {
+		t.Errorf("the clang of the extracted tree comes from %v, want llvm-shipped last", into)
+	}
 }
 
 // The shirudo a release ships is a static binary that names the pinned commit, with its licences
@@ -222,20 +293,10 @@ func fakeClang(version string) string {
 func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	v := pins(t)
 	e, _ := v.Get("shirudo")
-	named := func(t *testing.T, progs []elf.Prog64, commit string) string {
-		t.Helper()
-		path := writeELF(t, progs)
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = f.WriteString("shirudo version " + commit + "\n")
-		_ = f.Close()
-		return path
-	}
+	fakeDocker(t, objectsDocker)
 	load := []elf.Prog64{{Type: uint32(elf.PT_LOAD)}}
 	out := t.TempDir()
-	shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
+	shirudoTree(t, out, namedELF(t, load, e.Pin[:7]), v)
 	o := Options{Root: repo, Out: out, Pins: v}
 	if err := VerifyShirudo(o); err != nil {
 		t.Errorf("a static shirudo of the pin: %v", err)
@@ -253,7 +314,7 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		filepath.Join(ShirudoUnits, "shirudo-handover.service"):        "missing " + filepath.Join(ShirudoUnits, "shirudo-handover.service"),
 	} {
 		out := t.TempDir()
-		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
+		shirudoTree(t, out, namedELF(t, load, e.Pin[:7]), v)
 		_ = os.Remove(filepath.Join(out, name))
 		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no %s: %v", name, err)
@@ -262,8 +323,8 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	for what, c := range map[string]struct {
 		bin, want string
 	}{
-		"a dynamic shirudo":      {named(t, append(load, elf.Prog64{Type: uint32(elf.PT_INTERP)}), e.Pin[:7]), "is linked dynamically"},
-		"another commit's":       {named(t, load, "0000000"), "built from another commit"},
+		"a dynamic shirudo":      {namedELF(t, append(load, elf.Prog64{Type: uint32(elf.PT_INTERP)}), e.Pin[:7]), "is linked dynamically"},
+		"another commit's":       {namedELF(t, load, "0000000"), "built from another commit"},
 		"a shirudo that is none": {filepath.Join(t.TempDir(), "none"), "missing shirudo"},
 	} {
 		out := t.TempDir()
@@ -275,8 +336,8 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		}
 	}
 	dynamic := t.TempDir()
-	shirudoTree(t, dynamic, named(t, load, e.Pin[:7]), v)
-	mustCopy(t, named(t, append(load, elf.Prog64{Type: uint32(elf.PT_INTERP)}), e.Pin[:7]), filepath.Join(dynamic, ShirudoOperator, ShirudoBuild))
+	shirudoTree(t, dynamic, namedELF(t, load, e.Pin[:7]), v)
+	mustCopy(t, namedELF(t, append(load, elf.Prog64{Type: uint32(elf.PT_INTERP)}), e.Pin[:7]), filepath.Join(dynamic, ShirudoOperator, ShirudoBuild))
 	if err := VerifyShirudo(Options{Root: repo, Out: dynamic, Pins: v}); err == nil || !strings.Contains(err.Error(), "is linked dynamically") {
 		t.Errorf("a dynamic shirudo-build: %v", err)
 	}
@@ -287,7 +348,7 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		"[Service]\nExecStart=/usr/bin/shirudo init\n": "does not run /run/shirudo/runtime/usr/bin/shirudo",
 	} {
 		out := t.TempDir()
-		shirudoTree(t, out, named(t, load, e.Pin[:7]), v)
+		shirudoTree(t, out, namedELF(t, load, e.Pin[:7]), v)
 		if err := os.WriteFile(filepath.Join(out, ShirudoUnits, "shirudo.service"), []byte(unit), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -296,18 +357,13 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 		}
 	}
 	other := t.TempDir()
-	shirudoTree(t, other, named(t, load, e.Pin[:7]), v)
-	if err := os.WriteFile(filepath.Join(other, ShirudoOperator, ShirudoClang), []byte("#!/bin/sh\necho 22.1.0\n"), 0o755); err != nil {
+	shirudoTree(t, other, namedELF(t, load, e.Pin[:7]), v)
+	llvm, _ := v.Get("llvm")
+	if err := os.WriteFile(filepath.Join(other, ShirudoOperator, ShirudoClang), []byte("clang -cc1 version "+llvm.Version+"0\x00"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyShirudo(Options{Root: repo, Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "is clang 22.1.0") {
+	if err := VerifyShirudo(Options{Root: repo, Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "is not clang "+llvm.Version) {
 		t.Errorf("another clang: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(other, ShirudoOperator, ShirudoClang), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyShirudo(Options{Root: repo, Out: other, Pins: v}); err == nil || !strings.Contains(err.Error(), "clang -dumpversion") {
-		t.Errorf("a clang that does not run: %v", err)
 	}
 	if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: pinsWithout(t, "llvm")}); err == nil {
 		t.Error("no llvm pin gave no error")
@@ -323,51 +379,38 @@ func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 func TestShirudoObjectsAreTheBuildOfTheirSource(t *testing.T) {
 	v := pins(t)
 	e, _ := v.Get("shirudo")
-	bin := writeELF(t, []elf.Prog64{{Type: uint32(elf.PT_LOAD)}})
-	f, err := os.OpenFile(bin, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = f.WriteString("shirudo version " + e.Pin[:7] + "\n")
-	_ = f.Close()
+	bin := namedELF(t, []elf.Prog64{{Type: uint32(elf.PT_LOAD)}}, e.Pin[:7])
 	objects := func(t *testing.T) string {
 		out := t.TempDir()
 		shirudoTree(t, out, bin, v)
 		return out
 	}
-	out := objects(t)
-	seal, err := os.ReadFile(filepath.Join(out, ShirudoObjects, "spin-seal.o"))
-	if err != nil || !bytes.Equal(seal, mustReadFile(t, filepath.Join(repo, "seal/bpf/seal.bpf.c"))) {
-		t.Fatalf("the seal's object is not its build: %v", err)
-	}
 	for what, c := range map[string]struct {
-		change func(out string) error
-		want   string
+		change       func(out string) error
+		docker, want string
 	}{
 		"a stale object": {func(out string) error {
 			return os.WriteFile(filepath.Join(out, ShirudoObjects, "spin-seal.o"), []byte("old"), 0o644)
-		}, ShirudoObjects + "/spin-seal.o is not the build of"},
+		}, objectsDocker, ShirudoObjects + "/spin-seal.o is not the build of"},
 		"a missing object": {func(out string) error {
 			return os.Remove(filepath.Join(out, ShirudoObjects, "af-alg-block.o"))
-		}, "holds [spin-seal.o], and the shirudo part compiles [af-alg-block.o spin-seal.o]"},
+		}, objectsDocker, "holds [spin-seal.o], and the shirudo part compiles [af-alg-block.o spin-seal.o]"},
 		"an object nothing compiles": {func(out string) error {
 			return os.WriteFile(filepath.Join(out, ShirudoObjects, "other.o"), nil, 0o644)
-		}, "holds [af-alg-block.o other.o spin-seal.o]"},
+		}, objectsDocker, "holds [af-alg-block.o other.o spin-seal.o]"},
 		"no objects": {func(out string) error {
 			return os.RemoveAll(filepath.Join(out, ShirudoObjects))
-		}, "missing the shirudo objects"},
-		"a source that does not compile": {func(out string) error {
-			clang := filepath.Join(out, ShirudoOperator, ShirudoClang)
-			return os.WriteFile(clang, []byte("#!/bin/sh\n[ \"$1\" = -dumpversion ] && { echo "+mustVersion(t, v)+"; exit 0; }\necho refused; exit 1\n"), 0o755)
-		}, "compiling the spin-seal object from"},
-		"a source that is not there": {func(out string) error {
-			return os.Remove(filepath.Join(out, ShirudoOperator, "share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"))
-		}, "reading the af-alg-block object's source"},
+		}, objectsDocker, "missing the shirudo objects"},
+		"a mitigation its source no longer makes": {func(out string) error {
+			return os.WriteFile(filepath.Join(out, ShirudoOperator, afAlgSource), []byte("new"), 0o644)
+		}, objectsDocker, ShirudoObjects + "/af-alg-block.o is not the build of"},
+		"a source that does not compile": {func(string) error { return nil }, "exit 1", "compiling the shirudo objects"},
 	} {
 		out := objects(t)
 		if err := c.change(out); err != nil {
 			t.Fatal(err)
 		}
+		fakeDocker(t, c.docker)
 		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", what, err, c.want)
 		}
@@ -381,13 +424,4 @@ func mustReadFile(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-func mustVersion(t *testing.T, v *versions.Versions) string {
-	t.Helper()
-	llvm, err := v.Get("llvm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return llvm.Version
 }

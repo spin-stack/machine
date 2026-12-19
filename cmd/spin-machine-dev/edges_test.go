@@ -110,9 +110,11 @@ func TestAReleaseIsBuiltAndPacked(t *testing.T) {
 	dir := checkout(t)
 	gitRepo(t, dir)
 	fixture := everything(t, dir)
-	// Each build leaves its part: here, the whole fixture, which the next build's emptying trims.
+	// Each build leaves its part: here, the whole fixture, which the next build's emptying trims, and
+	// of shirudo's objects, built again to check them, those alone.
 	docker := `dest=""; prev=""; for a; do case "$a" in type=local,dest=*) dest=${a#type=local,dest=};; esac
   [ "$prev" = -v ] && case "$a" in *:/out) dest=${a%:/out};; esac; prev=$a; done
+case "$*" in *"--target objects "*) cp ` + fixture + `/shirudo/objects/* "$dest"/; exit 0;; esac
 case "$dest" in */systemd) cp -r ` + fixture + `/systemd/. "$dest"/;; */openssh) cp -r ` + fixture + `/openssh/. "$dest"/;; ?*) cp -r ` + fixture + `/. "$dest"/;; esac; exit 0`
 	// A go that builds the image's sender and spin-machine, which the release ships.
 	sender := filepath.Join(t.TempDir(), "sender")

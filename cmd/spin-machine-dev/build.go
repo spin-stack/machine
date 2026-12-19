@@ -172,6 +172,8 @@ func verifyCmd() *cobra.Command {
              defines, as the module defines it; QEMU has the TPM's device and its emulator
              backend, swtpm says it offers a TPM 2.0, and passt takes --fd
   kernel     a vmlinux with both Xen notes and a filled .data.reloc
+  shirudo    its static binaries of the pinned commit, its units and its pinned clang, none of them run,
+             and the objects an installation signs, each compiled again in Docker to the same bytes
   e2fsprogs  the four tools and mke2fs.conf, and mkfs.ext4 answers the pinned version
   systemd    the packages the image installs
   openssh    the packages the image installs
