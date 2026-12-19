@@ -316,7 +316,7 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	m := &Measurement{Tree: trees("A")[0], Options: spins, Dir: "/m"}
 	want := []string{"boot", "--release", "/A", "--disk", "/o.qcow2", "--memory", "2048", "--cpus", "1", "--max-memory", "8192",
 		"--max-cpus", "16", "--hotplug-disks", "16", "--vsock-cid", "9",
-		"--initrd", "/A/shirudo/initrd.img", "--tpm", "/m/tpm1", "--lockdown", "shirudo", "--disk-under", "/A/shirudo/rootfs.qcow2"}
+		"--initrd", "/A/shirudo-machine/initrd.img", "--tpm", "/m/tpm1", "--lockdown", "shirudo", "--disk-under", "/A/shirudo-machine/rootfs.qcow2"}
 	if got := m.BootArgs("/o.qcow2", "--vsock-cid", "9"); !slices.Equal(got, want) {
 		t.Errorf("BootArgs = %v", got)
 	}
@@ -327,7 +327,7 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	if got := shapeOf(spins); got != "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, a TPM and shirudo" {
 		t.Errorf("spin's shape is said %q", got)
 	}
-	if m.base() != "/A/shirudo/rootfs.qcow2" {
+	if m.base() != "/A/shirudo-machine/rootfs.qcow2" {
 		t.Errorf("the shirudo machine's overlays are over %s", m.base())
 	}
 	// The tree's flags come after the experiment's, and the shirudo machine's after them: a tree of a
