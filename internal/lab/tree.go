@@ -377,9 +377,14 @@ func MakeTree(dir string, spec TreeSpec, src Sources) (*Tree, error) {
 	return OpenTree(dir)
 }
 
-// writeManifest writes m as the manifest of the tree at dir.
+// writeManifest writes m as the manifest of the tree at dir, where one may be a link to the tree it was
+// made from.
 func writeManifest(dir string, m Manifest) error {
-	return writeJSON(filepath.Join(dir, manifestName), m)
+	path := filepath.Join(dir, manifestName)
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("removing %s: %w", path, err)
+	}
+	return writeJSON(path, m)
 }
 
 // addSystemd builds systemd with the experiment patch and adds the edit that installs it to m.

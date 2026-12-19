@@ -28,12 +28,16 @@ const (
 	machinePlain   = "plain"
 )
 
+// shirudoDir is where a tree's shirudo machine is, and not shirudo/: that is the release's, with the
+// objects spin's machine is made from.
+const shirudoDir = "shirudo-machine"
+
 // ShirudoInitrd is the initrd the tree's shirudo machine boots.
-func (t *Tree) ShirudoInitrd() string { return filepath.Join(t.Dir, "shirudo", "initrd.img") }
+func (t *Tree) ShirudoInitrd() string { return filepath.Join(t.Dir, shirudoDir, "initrd.img") }
 
 // ShirudoRoot is the base image of the tree's shirudo machine, which every overlay of it is backed
 // by: the tree's own with shirudo installed. It is never opened for writing.
-func (t *Tree) ShirudoRoot() string { return filepath.Join(t.Dir, "shirudo", "rootfs.qcow2") }
+func (t *Tree) ShirudoRoot() string { return filepath.Join(t.Dir, shirudoDir, "rootfs.qcow2") }
 
 // bootsShirudo is whether a probe whose needs are needs, run with options o, boots the shirudo
 // machine: o asks for it, and the probe boots something.
@@ -108,7 +112,7 @@ func (t *Tree) makeShirudo(ctx context.Context, scratch string, log io.Writer) e
 	if err := root.Fsck(); err != nil {
 		return err
 	}
-	made := filepath.Join(t.Dir, "shirudo.new")
+	made := filepath.Join(t.Dir, shirudoDir+".new")
 	if err := os.RemoveAll(made); err != nil {
 		return fmt.Errorf("clearing %s: %w", made, err)
 	}

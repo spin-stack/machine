@@ -169,7 +169,7 @@ func TestARestoreNamesTheRecordItIsHanded(t *testing.T) {
 	}
 	// The shirudo machine's overlay is over its root, which restore opens it with.
 	m.Options = Options{"machine": "shirudo"}
-	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--disk-under", "/tree/shirudo/rootfs.qcow2", "--target", "/m/record.json"); !slices.Equal(got, want) {
+	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--disk-under", "/tree/shirudo-machine/rootfs.qcow2", "--target", "/m/record.json"); !slices.Equal(got, want) {
 		t.Errorf("on the shirudo machine: %q, want %q", got, want)
 	}
 }

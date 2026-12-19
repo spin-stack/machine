@@ -143,6 +143,27 @@ func TestATreeIsItsBaseLinkedAndSaysWhereEachPartCameFrom(t *testing.T) {
 	}
 }
 
+// A tree made from another, or given a shirudo machine, leaves what it came from as it was: the other
+// tree's manifest, and the release's own shirudo/, which spin's machine is made from.
+func TestATreeLeavesWhatItWasMadeFromWhole(t *testing.T) {
+	base := fakeRelease(t, "k")
+	write(t, filepath.Join(base, "shirudo/objects.json"), []byte("{}"))
+	a, err := MakeTree(filepath.Join(t.TempDir(), "a"), TreeSpec{Name: "a", From: base}, src(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(a.ShirudoRoot())); err == nil {
+		t.Errorf("a shirudo machine would replace %s, which the release has", filepath.Dir(a.ShirudoRoot()))
+	}
+	b, err := MakeTree(filepath.Join(t.TempDir(), "b"), TreeSpec{Name: "b", From: a.Dir}, src(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := OpenTree(a.Dir); err != nil || again.Name() != "a" || b.Name() != "b" {
+		t.Errorf("the tree b was made from, reopened: %+v, %v", again, err)
+	}
+}
+
 func TestAPartPutIntoATreeIsACopyAndTheBaseIsUntouched(t *testing.T) {
 	base := fakeRelease(t, "release kernel")
 	newKernel := filepath.Join(t.TempDir(), "k", "bzImage")
