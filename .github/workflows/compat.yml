@@ -205,10 +205,12 @@ jobs:
 
       # qemu/patches/0011 (spin-stack/spin#1747). Without it, each of three runs stopped at its
       # first load (labs 46015140066, 46016828489, 46016833115), so five loads see it.
+      # Its disk is throttled by io.max, so it is on the root disk: a runner with an instance store
+      # has its checkout on no block device (#1215).
       - name: A guest reading a cold disk keeps running through fast loads
         env:
           SPIN_FASTLOAD_READS_ROUNDS: "5"
-        run: task boot:fastload-reads
+        run: task boot:fastload-reads SCRATCH=/var/tmp/spin-machine
 
       # A machine that asks for a TPM gets one its guest uses as shirudo does, its boot measured
       # into it by qboot (#742), and a checkpoint carries it (#719). A tree whose kernel has no tpm_crb driver, a release's from before #733,
