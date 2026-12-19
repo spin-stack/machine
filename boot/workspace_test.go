@@ -14,7 +14,7 @@ import (
 )
 
 // A correctness test, including under TCG: what a workspace expects of the image (the journal,
-// timers, apt, locales, time zones, docker, a disk attached and formatted) works in a booted guest, and what docs/image.md says the image
+// timers, apt, locales, time zones, docker, a disk attached and formatted, memory plugged) works in a booted guest, and what docs/image.md says the image
 // gives up is still given up. It edits a private raw copy, without mounts or NBD.
 func TestAWorkspaceHasWhatItExpects(t *testing.T) {
 	if os.Getenv("SPIN_WORKSPACE_TEST") != "1" {
@@ -38,10 +38,22 @@ func TestAWorkspaceHasWhatItExpects(t *testing.T) {
 	if err := os.Truncate(empty, 64<<20); err != nil {
 		t.Fatal(err)
 	}
-	attached := false
+	attached, grown := false, false
 	t.Log(checkGuest(t, rel, root, "WORKSPACE_CHECK_OK", "WORKSPACE_CHECK_FAILED",
-		func(s *machine.Spec) { s.HotplugDisks = 1 },
+		func(s *machine.Spec) { s.HotplugDisks, s.Memory.CeilingMB = 1, s.Memory.BaseMB+1024 },
 		func(m *machine.QEMU, console string) {
+			if !grown && strings.Contains(console, "WS waiting for memory") {
+				grown = true
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				size, err := m.Memory(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.SetMemory(ctx, size.Ceiling); err != nil {
+					t.Fatalf("growing the machine: %v", err)
+				}
+			}
 			if attached || !strings.Contains(console, "WS waiting for a disk") {
 				return
 			}
