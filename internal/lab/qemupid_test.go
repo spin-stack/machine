@@ -3,9 +3,12 @@
 package lab
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -17,7 +20,8 @@ var standIns = []string{"qemu-system-x86_64", "spin-machine"}
 // TestMain runs this binary as a stand-in when it was exec'd under one's name: it sleeps as long
 // as its argument says, in seconds. A copy of the host's sleep stood in before, and the uutils
 // coreutils that Ubuntu 26.04 ships is one binary that refuses a name it does not know and exits at
-// once, so the stand-in was seen only when a poll landed in the moment before it did (#996).
+// once, so the stand-in was seen only when a poll landed in the moment before it did (#996). A
+// test inSpinNet runs again has its SpinNet from here.
 func TestMain(m *testing.M) {
 	name := filepath.Base(os.Args[0])
 	for _, s := range standIns {
@@ -28,6 +32,13 @@ func TestMain(m *testing.M) {
 			}
 			time.Sleep(d)
 			os.Exit(0)
+		}
+	}
+	if slices.Contains(os.Args, inASpinNet) {
+		var err error
+		if spinNet, _, err = TakeSpinNet(context.Background(), os.Stdin); err != nil {
+			fmt.Println("no SpinNet:", err)
+			os.Exit(3)
 		}
 	}
 	os.Exit(m.Run())
