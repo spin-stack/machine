@@ -114,7 +114,8 @@ read. The tarballs are kept in `.cache/alpine-sources` and checked again on ever
 - `notes`: what changed since the release before, and its manifest.
 - `provenance`: SLSA.
 - `sign`: go-tools' `sign` over every file (P-384), each bundle checked with `sigcheck`, then attestgate.
-- `resign`: a published release's files signed again as `sign` does, its bundles replaced.
+- `resign`: a published release's files, each checked against its published bundle, signed again as
+  `sign` does, its bundles replaced.
 - `tag`: through the API, because GITHUB_TOKEN cannot push a ref over a workflow change.
 - `pack`: pack what `_output` holds, building nothing.
 - `alpine-licenses DB...`: what `pack` reads for `alpine-licenses.txt`, from the named apk

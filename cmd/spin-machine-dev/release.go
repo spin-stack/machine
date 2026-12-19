@@ -6,13 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha512"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -484,10 +482,12 @@ func releaseResignCmd() *cobra.Command {
 		Use:    "resign --version <version> --identity <workflow@ref>",
 		Short:  "Sign a published release's files again as --identity, and replace its bundles",
 		Hidden: true,
-		Long: `Download every file release --version published into _output/release, sign and attest each
-again as release sign does - with the provenance the release was attested with, read back from its
-tarball's provenance bundle, and the tarball's SBOM - and replace the release's bundles with the new
-ones. Its files stay as they are. For a release whose signatures are not P-384
+		Long: `Download every file release --version published into _output/release, hold each to the bundle
+published with it, as signed by release.yml on main, and sign and attest each again as release sign
+does - with the provenance the release was attested with, read back from its tarball's provenance
+bundle, held to the tarball and release.yml too, and the tarball's SBOM - and replace the release's
+bundles with the new ones. A file or a provenance with no such bundle, and nothing is signed. Its
+files stay as they are. For a release whose signatures are not P-384
 (spin-stack/spin#2318), which nothing that fetches a release takes. Needs gh and a GitHub Actions
 job with id-token: write.`,
 		Args: cobra.NoArgs,
@@ -512,7 +512,9 @@ job with id-token: write.`,
 }
 
 // resign signs release version's published files again into w.out/release and replaces its
-// bundles with the new ones.
+// bundles with the new ones. Whoever can write a release can replace its files, so each is signed
+// only once the bundle published with it, and the provenance published with the tarball, are
+// release.yml's: one that is not, and nothing is signed.
 func resign(ctx context.Context, w workspace, version, workflow, ref string) error {
 	dir := filepath.Join(w.out, "release")
 	if err := os.RemoveAll(dir); err != nil {
@@ -525,21 +527,16 @@ func resign(ctx context.Context, w workspace, version, workflow, ref string) err
 	if err != nil {
 		return couldNot(err)
 	}
-	attested := release.Name(version) + ".tar.gz.provenance" + attestgate.BundleSuffix
-	if !slices.Contains(assets, attested) {
-		return exitError{code: 1, err: fmt.Errorf("release %s publishes no %s to read its provenance from", version, attested)}
-	}
-	args := []string{"release", "download", version, "-R", release.Repo, "-D", dir, "-p", attested}
 	for _, a := range assets {
-		if !strings.HasSuffix(a, attestgate.BundleSuffix) {
-			args = append(args, "-p", a)
+		if strings.HasSuffix(a, attestgate.BundleSuffix) {
+			continue
+		}
+		if _, err := release.Signed(ctx, w.pins, version, dir, a); err != nil {
+			return couldNot(err)
 		}
 	}
-	if _, err := gh(ctx, args...); err != nil {
-		return couldNot(err)
-	}
 	// Read, then written over by the tarball's new attestation, which has its name.
-	predicate, err := attestedPredicate(filepath.Join(dir, attested))
+	predicate, err := release.Provenance(ctx, w.pins, version, dir, release.Name(version)+".tar.gz")
 	if err != nil {
 		return couldNot(err)
 	}
@@ -551,26 +548,6 @@ func resign(ctx context.Context, w workspace, version, workflow, ref string) err
 		return exitError{code: 1, err: err}
 	}
 	return nil
-}
-
-// attestedPredicate is the predicate of the in-toto statement the Sigstore bundle at path signs.
-func attestedPredicate(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // a bundle the release published
-	if err != nil {
-		return nil, err
-	}
-	var b struct {
-		DSSEEnvelope struct {
-			Payload []byte `json:"payload"`
-		} `json:"dsseEnvelope"`
-	}
-	var statement struct {
-		Predicate json.RawMessage `json:"predicate"`
-	}
-	if err := json.Unmarshal(raw, &b); err != nil || json.Unmarshal(b.DSSEEnvelope.Payload, &statement) != nil || len(statement.Predicate) == 0 {
-		return nil, fmt.Errorf("%s is no attestation with a predicate", filepath.Base(path))
-	}
-	return statement.Predicate, nil
 }
 
 // signer makes a release's bundles, each beside its file: what go-tools' sign.Sigstore does.

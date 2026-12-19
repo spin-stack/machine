@@ -5,6 +5,7 @@ package release
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -93,6 +94,36 @@ func Signed(ctx context.Context, pins *versions.Versions, tag, dir, name string)
 	return path, verify(ctx, pins, path)
 }
 
+// Provenance downloads the provenance release tag published of name, a file Signed put in dir, and
+// returns its predicate, once the attestation is Identity's and its subject that file: release
+// assets can be replaced, and what the bundle says is read only after that.
+func Provenance(ctx context.Context, pins *versions.Versions, tag, dir, name string) ([]byte, error) {
+	bundle := name + ".provenance.sigstore.json"
+	if err := download(ctx, tag, dir, bundle); err != nil {
+		return nil, err
+	}
+	if err := cosign(ctx, pins, "provenance", filepath.Join(dir, name), filepath.Join(dir, bundle), Identity,
+		"verify-blob-attestation", "--type", "slsaprovenance1"); err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, bundle)) //nolint:gosec // the bundle just verified
+	if err != nil {
+		return nil, fmt.Errorf("reading release %s's provenance: %w", tag, err)
+	}
+	var b struct {
+		DSSEEnvelope struct {
+			Payload []byte `json:"payload"`
+		} `json:"dsseEnvelope"`
+	}
+	var statement struct {
+		Predicate json.RawMessage `json:"predicate"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || json.Unmarshal(b.DSSEEnvelope.Payload, &statement) != nil || len(statement.Predicate) == 0 {
+		return nil, fmt.Errorf("release %s's %s is no attestation with a predicate", tag, bundle)
+	}
+	return statement.Predicate, nil
+}
+
 // Assets are the names of the files published with release tag.
 func Assets(ctx context.Context, tag string) ([]string, error) {
 	var stderr bytes.Buffer
@@ -120,23 +151,32 @@ func download(ctx context.Context, tag, dir string, names ...string) error {
 	return nil
 }
 
-// verify checks file against the sigstore bundle beside it, as signed by Identity, with the cosign
-// versions.yaml pins, built by go run: one pin for a laptop and a runner alike, and nothing on the
-// PATH to drift from it.
+// verify checks file against the sigstore bundle beside it, as signed by Identity.
 func verify(ctx context.Context, pins *versions.Versions, file string) error {
 	return verifyBy(ctx, pins, file, Identity)
 }
 
 // verifyBy is verify, as signed by identity.
 func verifyBy(ctx context.Context, pins *versions.Versions, file, identity string) error {
-	cosign, err := pins.Get("cosign")
+	return cosign(ctx, pins, "signature", file, file+".sigstore.json", identity, "verify-blob")
+}
+
+// cosign checks file against bundle, its what, as signed by identity, with the cosign versions.yaml
+// pins, built by go run: one pin for a laptop and a runner alike, and nothing on the PATH to drift
+// from it. It takes the P-256 keys releases before spin-stack/spin#2318 were signed with, which
+// go-tools' sigcheck does not. An attestation's file is read whole, and refused over 128 MiB unless
+// told otherwise; 2 GiB is the largest file GitHub publishes with a release.
+func cosign(ctx context.Context, pins *versions.Versions, what, file, bundle, identity string, verb ...string) error {
+	pin, err := pins.Get("cosign")
 	if err != nil {
 		return fmt.Errorf("verifying %s: %w", filepath.Base(file), err)
 	}
-	cmd := exec.CommandContext(ctx, "go", "run", cosign.Source+"@"+cosign.Version, "verify-blob",
-		"--bundle", file+".sigstore.json", "--certificate-identity-regexp", identity, "--certificate-oidc-issuer", OIDCIssuer, file)
+	args := append([]string{"run", pin.Source + "@" + pin.Version}, verb...)
+	cmd := exec.CommandContext(ctx, "go", append(args,
+		"--bundle", bundle, "--certificate-identity-regexp", identity, "--certificate-oidc-issuer", OIDCIssuer, file)...)
+	cmd.Env = append(os.Environ(), "COSIGN_MAX_ATTACHMENT_SIZE=2GiB")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s's signature is not %s's: %w: %s", filepath.Base(file), identity, err, bytes.TrimSpace(out))
+		return fmt.Errorf("%s's %s is not %s's: %w: %s", filepath.Base(file), what, identity, err, bytes.TrimSpace(out))
 	}
 	return nil
 }

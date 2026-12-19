@@ -291,11 +291,13 @@ holds it to the version they asked for.
 
 A release signed before its signatures were P-384 (spin-stack/spin#2318) is one `sigcheck` refuses:
 spin's, and every fetch of compat, the lab and the scans once they hold a release to it. Run `release.yml` from main with `resign` set
-to its version. The `resign` job downloads what the release published and signs and attests every
-file again as `release.yml@refs/heads/main`. It uses the provenance the release was attested with,
-read back from its tarball's bundle, and its SBOM. Then it replaces the release's bundles
-(`spin-machine-dev release resign`). The files stay byte for byte, and nothing is built, tagged or
-measured. A run signs one release.
+to its version. The `resign` job downloads what the release published, checks every file against its
+published bundle, as signed by `release.yml@refs/heads/main`, and signs and attests every file again
+as that workflow. It uses the provenance the release was attested with, read back from its tarball's
+bundle once that is checked against the tarball the same way, and its SBOM. Then it replaces the
+release's bundles (`spin-machine-dev release resign`). A file or a provenance whose bundle does not
+pass, or a file with none, stops it before anything is signed. The files stay byte for byte, and
+nothing is built, tagged or measured. A run signs one release.
 
 ## Measure releases from before records
 
