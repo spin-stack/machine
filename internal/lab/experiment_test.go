@@ -33,6 +33,7 @@ type recorder struct {
 	spins   []bool // each measurement's key, whether it logs in by spin's path
 	// certified is each measurement's key, whether it logs in with the owner's certificate.
 	certified []bool
+	nets      []*SpinNet // where each measurement's key logs in
 }
 
 func (r *recorder) Name() string  { return "recorder" }
@@ -57,6 +58,7 @@ func (r *recorder) Measure(_ context.Context, m *Measurement) error {
 	if m.Key != nil {
 		_, cert := m.Key.Signer.PublicKey().(*xssh.Certificate)
 		r.certified = append(r.certified, cert)
+		r.nets = append(r.nets, m.Key.net)
 	}
 	switch at {
 	case r.miss:
