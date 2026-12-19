@@ -126,7 +126,7 @@ func onSpinsMachine() []Option {
 	o := slices.Clone(shape)
 	o[slices.IndexFunc(o, func(o Option) bool { return o.Name == "machine" })] = Option{"machine", machineSpin,
 		"spin: the machine a spin host boots a shirudo workspace on, made by versions.yaml's spin; shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"}
-	return append(o, Option{"nic", "false", "true: spin's machine with the NIC a workspace has, on a TAP of the lab's own in its namespace, at the uplink's MTU (needs a spin whose runner takes lab machine --tap)"})
+	return append(o, Option{"nic", "true", "spin's machine with the NIC a workspace has, on a TAP of the lab's own in its namespace, at the uplink's MTU; false: with none, as is every other machine"})
 }
 
 // shapeBefore is the shape every probe booted before shape was spin's, which a record from then
@@ -197,6 +197,9 @@ func settle(p Probe, given Options) (Options, error) {
 	}
 	if _, ok := known["machine"]; !ok { // a probe that takes no machine option boots the plain one
 		return out, nil
+	}
+	if _, asked := given["nic"]; !asked && out["machine"] != machineSpin && out["nic"] != "" {
+		out["nic"] = "false"
 	}
 	switch m := out["machine"]; {
 	case m == machineSpin && !slices.ContainsFunc(p.Options(), func(o Option) bool { return o.Name == "machine" && o.Default == machineSpin }):

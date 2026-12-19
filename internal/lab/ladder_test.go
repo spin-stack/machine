@@ -228,6 +228,15 @@ func TestAWithdrawnReleaseIsNeverTheOneMeasuredAgainst(t *testing.T) {
 	}
 }
 
+// unplugged is spinProbe on spin's machine with no NIC, whose TAP only root makes.
+type unplugged struct{ *spinProbe }
+
+func (unplugged) Options() []Option {
+	o := onSpinsMachine()
+	o[slices.IndexFunc(o, func(o Option) bool { return o.Name == "nic" })].Default = "false"
+	return o
+}
+
 // A release whose machine cannot be made - its shirudo machine, or spin's, made by spin - is a cell
 // that says why, in every probe that boots it, and the ladder measures the others: v20261129.01's
 // report lost its whole ladder to v20261127.03's shirudo machine (#882), and a release whose spin
@@ -245,7 +254,7 @@ func TestALadderMeasuresTheOthersWhenAReleasesMachineCannotBeMade(t *testing.T) 
 			made, _ := shirudoTree(t, "v2", true)
 			return unmade, made, nil
 		}},
-		machineSpin: {func() Probe { return &spinProbe{recorder{phases: 1, rows: []string{"r"}}} }, func(t *testing.T) (*Tree, *Tree, *Spin) {
+		machineSpin: {func() Probe { return unplugged{&spinProbe{recorder{phases: 1, rows: []string{"r"}}}} }, func(t *testing.T) (*Tree, *Tree, *Spin) {
 			return spinTree(t, "v1", false), spinTree(t, "v2", true), spinMakes(t)
 		}},
 	} {

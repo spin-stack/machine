@@ -34,7 +34,7 @@ import (
 // spin's own. The lab boots spin's Spec as it is, in one launch as a start's (Measurement.Boot), and gives
 // only what is each launch's own. It stands in for what needs spin's host or control plane
 // (spinSupervisor). All of it is in a network namespace of the lab's whose vsock is its own
-// (SpinNet). With nic=true the machine has a workspace's NIC, on a TAP there (#1150); without it, none.
+// (SpinNet). The machine has a workspace's NIC, on a TAP there (#1150); with nic=false, none.
 const machineSpin = "spin"
 
 // Spin is a released spin, unpacked: what makes machineSpin.

@@ -173,15 +173,17 @@ func TestASpinNICIsAtTheUplinksMTU(t *testing.T) {
 // A NIC is spin's machine's, and the result's shape says it was there; its boot needs a
 // spin-machine that takes --tap.
 func TestANICIsSpinsMachinesAndTheShapeSaysSo(t *testing.T) {
-	o, err := settle(&spinProbe{}, Options{"nic": "true"})
+	o, err := settle(&spinProbe{}, nil)
 	if err != nil || !strings.HasSuffix(shapeOf(o), ", a NIC on a TAP") {
 		t.Errorf("settle = %v, %v; shape %q", o, err, shapeOf(o))
 	}
 	if needs := bootsNeeds(o); !slices.Contains(needs, Need{"boot", "tap"}) || !slices.Contains(needs, Need{"args", "tap"}) {
 		t.Errorf("a boot with a NIC needs %v", needs)
 	}
-	if o, err := settle(&spinProbe{}, nil); err != nil || o.Bool("nic") || strings.Contains(shapeOf(o), "NIC") || slices.Contains(bootsNeeds(o), Need{"boot", "tap"}) {
-		t.Errorf("spin's machine by default: %v, %v, %q", o, err, shapeOf(o))
+	for _, none := range []Options{{"nic": "false"}, {"machine": machinePlain, "login": "lane"}} {
+		if o, err := settle(&spinProbe{}, none); err != nil || o.Bool("nic") || strings.Contains(shapeOf(o), "NIC") || slices.Contains(bootsNeeds(o), Need{"boot", "tap"}) {
+			t.Errorf("%v has a NIC: %v, %v, %q", none, o, err, shapeOf(o))
+		}
 	}
 	if _, err := settle(&spinProbe{}, Options{"nic": "true", "machine": machinePlain, "login": "lane"}); err == nil || !strings.Contains(err.Error(), "spin's machine's") {
 		t.Errorf("a NIC on the plain machine: %v", err)
