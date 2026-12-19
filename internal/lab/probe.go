@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -304,82 +305,77 @@ func (m *Measurement) BootArgs(overlay string, extra ...string) []string {
 	return append(args, m.shirudoFlags()...)
 }
 
-// Workspace is what a boot of m's machine is given before its clock starts, as a start has it
-// before its launch: the root's overlay, and on spin's machine a copy of the TPM spin's runner
-// enrolled (spinTPM) and, with a NIC, a TAP of its own (SpinNet.tap).
-type Workspace struct{ Overlay, tpm, tap string }
+// Workspace is one workspace on m's machine: what a launch of it is given before its clock starts,
+// as a start has it before its launch. Its root is Overlay, and Key logs into its guest at CID.
+type Workspace struct {
+	Overlay string
+	CID     uint32
+	Key     *Key
 
-// Workspace makes a fresh one of m's machine at m.Dir/name, its overlay with what a boot needs to be
-// logged into with m.Key - on spin's machine, its own (spinEdits) - and the edits given.
+	// The rest is spin's machine's workspace's: the machine it is launched on, a TPM of its own
+	// (copyTPM), the namespace its guest is served and reached in, with its TAP when the machine
+	// has a NIC, and what serves it its run (carry), until ctx ends, which close has it do.
+	spin  *spinMachine
+	tpm   string
+	net   *SpinNet
+	carry *verb
+	ctx   context.Context
+	close context.CancelFunc
+}
+
+// Workspace makes a fresh one at m.Dir/name, its overlay with the edits given. On spin's machine
+// its login is spin's (carry), and nothing of it is in the overlay; on the lab's it is m.Key, with
+// what that needs there (Key.Edits). It lasts until its machine is stopped, or ctx or m is over.
 // mutate-lane: TestEveryProbeMeasuresATree, which edits the overlay through NBD as only the VM lane can
-func (m *Measurement) Workspace(name string, edits ...Edit) (Workspace, error) {
-	login := m.Key.Edits()
-	if m.spin != nil {
-		login = spinEdits(m.Key)
+func (m *Measurement) Workspace(ctx context.Context, name string, edits ...Edit) (*Workspace, error) {
+	ws := &Workspace{CID: NewCID(), Key: m.Key}
+	if m.spin == nil {
+		edits = append(m.Key.Edits(), edits...)
 	}
-	overlay, err := m.Overlay(name, append(login, edits...)...)
-	if err != nil || m.spin == nil {
-		return Workspace{Overlay: overlay}, err
-	}
-	ws := Workspace{Overlay: overlay}
-	if ws.tpm, err = m.spinTPM(); err != nil || m.spin.tap == "" {
+	var err error
+	if ws.Overlay, err = m.Overlay(name, edits...); err != nil || m.spin == nil {
 		return ws, err
 	}
-	ws.tap, err = m.Spin.Net.tap()
-	return ws, err
+	return ws, m.onSpin(ctx, ws, m.spin)
 }
 
-// Boot launches the machine m's options boot on ws, its guest's vsock at cid and its monitor at
-// qmp: spin's as a start launches it, in one spin-machine boot of spin's Spec
-// (spinMachine.bootArgs), or the lab's own (BootArgs) with the login's init. extra are the probe's
-// flags, each a launch's own, which spin's Spec takes as the lab's machine does. Every boot opens
-// its monitor, as spin's does: Plug sizes the guest through it, and a probe reads it.
+// Boot launches the machine m's options boot for ws, its monitor at qmp: spin's as a start launches
+// it, in one spin-machine boot of spin's Spec, or the lab's own (BootArgs) with the login's init.
+// extra are the probe's flags, each a launch's own, which spin's Spec takes as the lab's machine
+// does. Every boot opens its monitor, as spin's does: Plug sizes the guest through it, and a probe
+// reads it.
 //
-// spin's runner asks spin's guest to hand off beside the boot, until ctx ends; handedOff says
-// whether it did, and a measurement of one that did not is lost at once, as a machine that exited
-// is (Machine.Exited). The lab's machine hands off as its init does, and its handedOff is always
-// nil. A miss after the launch returns the machine with it, for the caller to stop.
+// spin's runner asks spin's guest to hand off beside the boot, and handedOff says whether it did. A measurement of one that did not is lost at once, as a machine that exited is
+// (Machine.Exited). The lab's machine hands off as its init does, and its handedOff is always nil.
 // mutate-lane: TestEveryProbeMeasuresATree
-func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, cid uint32, qmp string, extra ...string) (mc *Machine, handedOff func() error, err error) {
-	if m.spin == nil {
-		args := append([]string{"--vsock-cid", strconv.FormatUint(uint64(cid), 10), "--qmp", qmp, "--append", m.cmdline(m.Key.Init())}, extra...)
-		mc, err := m.Launch(stdout, m.BootArgs(ws.Overlay, args...)...)
+func (m *Measurement) Boot(stdout io.Writer, ws *Workspace, qmp string, extra ...string) (mc *Machine, handedOff func() error, err error) {
+	if ws.spin == nil {
+		mc, err := m.launch(stdout, ws, qmp, extra...)
 		return mc, func() error { return nil }, err
 	}
-	argv := append([]string{m.Tree.SpinMachine()}, m.spin.bootArgs(m.Tree, m.Options, ws.Overlay, ws.tpm, qmp, cid, extra...)...)
-	if ws.tap != "" {
-		argv = append(argv, "--tap", ws.tap)
-	}
-	if mc, err = m.launch(m.Spin.Net, stdout, argv); err != nil {
+	if mc, err = m.launch(stdout, ws, qmp, append(ws.spin.diskArgs(ws.Overlay), extra...)...); err != nil {
 		return nil, nil, err
 	}
-	mc.handoff = make(chan struct{})
-	// ctx-lifetime: the caller's; the handoff's runner is killed when it ends
-	go mc.handOff(m.Spin.Net, exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)))
-	return mc, func() error {
-		<-mc.handoff
-		return mc.unhanded
-	}, nil
+	handoff := m.runner(ws, nil, "did not see the guest hand off", "handoff", "--plan", ws.spin.plan, "--cid", strconv.FormatUint(uint64(ws.CID), 10))
+	mc.beside(handoff)
+	return mc, func() error { <-handoff.ended; return handoff.lost }, nil
 }
 
-// handOff runs runner, spin's asking mc's guest to hand off, in net. A guest that did not is a
-// machine lost, which is stopped: whatever waits on it - a login a guest accepted and never
-// answered - ends then, and not at its own deadline.
-func (mc *Machine) handOff(net *SpinNet, runner *exec.Cmd) {
-	var said bytes.Buffer
-	runner.Stdout, runner.Stderr = &said, &said
-	var err error
-	net.do(func() { err = runner.Start() })
-	if err == nil {
-		err = runner.Wait()
+// launch starts ws's machine with its monitor at qmp and the flags extra, its disks' among them
+// when it boots. ws is closed when the machine is stopped.
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) launch(stdout io.Writer, ws *Workspace, qmp string, extra ...string) (*Machine, error) {
+	if ws.spin == nil {
+		return m.Launch(stdout, m.BootArgs(ws.Overlay, append([]string{"--vsock-cid", strconv.FormatUint(uint64(ws.CID), 10),
+			"--qmp", qmp, "--append", m.cmdline(m.Key.Init())}, extra...)...)...)
 	}
+	mc, err := m.start(ws.net, stdout, append([]string{m.Tree.SpinMachine()}, ws.spin.launchArgs(m.Tree, m.Options, ws.tpm, qmp, ws.CID, extra...)...))
 	if err != nil {
-		mc.unhanded = Miss("spin's runner did not see the guest hand off: %v: %s", err, bytes.TrimSpace(said.Bytes()))
+		return nil, err
 	}
-	close(mc.handoff)
-	if err != nil {
-		mc.Stop()
-	}
+	mc.over = ws.close
+	mc.beside(ws.carry)
+	return mc, nil
 }
 
 // bootsNeeds are what a probe that boots through Boot runs with options o: spin's Spec booted
@@ -472,16 +468,11 @@ func Refuse(format string, args ...any) error {
 const refusedHere = "Host doesn't support requested features"
 
 // Exited says why a machine that should still be running is not, once it has exited: a refusal of
-// the tree when QEMU would not make it on this host, else a lost measurement, which a guest of
-// spin's that was not handed off is as soon as spin's runner says so. It is nil while the machine
-// runs.
+// the tree when QEMU would not make it on this host, else a lost measurement, which one of spin's
+// is as soon as a verb of spin's runner's beside it fails. It is nil while the machine runs.
 func (mc *Machine) Exited() error {
-	select {
-	case <-mc.handoff:
-		if mc.unhanded != nil {
-			return mc.unhanded
-		}
-	default:
+	if lost := mc.lost.Load(); lost != nil {
+		return *lost
 	}
 	select {
 	case <-mc.done:
@@ -511,22 +502,34 @@ type Machine struct {
 	// outlived is how long QEMU ran on after Stop's spin-machine had exited.
 	outlived time.Duration
 	stopping sync.Once
-	// handoff is closed once spin's runner has ended, unhanded then the measurement lost if the
-	// guest was not handed off; nil for a machine that is not spin's.
-	handoff  chan struct{}
-	unhanded error
+	// lost is the measurement lost with the first of spin's runner's verbs beside the machine to
+	// fail, and over what a machine stopped lets go: its workspace, when it is spin's.
+	lost atomic.Pointer[error]
+	over func()
+}
+
+// beside loses mc's measurement if v, one of spin's runner's verbs, fails: the machine is stopped,
+// and whatever waits on it - a login a guest accepted and never answered - ends then, and not at
+// its own deadline.
+func (mc *Machine) beside(v *verb) {
+	go func() {
+		if <-v.ended; v.lost != nil {
+			mc.lost.CompareAndSwap(nil, &v.lost)
+			mc.Stop()
+		}
+	}()
 }
 
 // Launch starts the tree's spin-machine with args. The machine is killed when m is cleaned up if
 // nothing has stopped it.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Launch(stdout io.Writer, args ...string) (*Machine, error) {
-	return m.launch(nil, stdout, append([]string{m.Tree.SpinMachine()}, args...))
+	return m.start(nil, stdout, append([]string{m.Tree.SpinMachine()}, args...))
 }
 
-// launch is Launch of argv, a spin-machine boot, in net.
+// start is Launch of argv, a spin-machine boot, in net.
 // mutate-lane: TestEveryProbeMeasuresATree
-func (m *Measurement) launch(net *SpinNet, stdout io.Writer, argv []string) (*Machine, error) {
+func (m *Measurement) start(net *SpinNet, stdout io.Writer, argv []string) (*Machine, error) {
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the tree's spin-machine, as Launch runs it
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr := &bytes.Buffer{}
@@ -534,9 +537,7 @@ func (m *Measurement) launch(net *SpinNet, stdout io.Writer, argv []string) (*Ma
 	if stdout == nil {
 		cmd.Stdout = io.Discard
 	}
-	var err error
-	net.do(func() { err = cmd.Start() })
-	if err != nil {
+	if err := net.do(cmd.Start); err != nil {
 		return nil, fmt.Errorf("launching %s: %w", strings.Join(argv, " "), err)
 	}
 	mc := &Machine{cmd: cmd, done: make(chan struct{}), Stderr: stderr}
@@ -605,9 +606,16 @@ func (mc *Machine) Done() <-chan struct{} { return mc.done }
 
 // Stop kills the machine's process group and waits for spin-machine, and then for QEMU, which
 // exits once the kernel has torn its guest's memory down: the next boot measured would otherwise
-// start beside that teardown (#1089).
+// start beside that teardown (#1089). Its workspace on spin's machine is over with it.
 // mutate-lane: TestEveryProbeMeasuresATree
-func (mc *Machine) Stop() { mc.stopping.Do(mc.stop) }
+func (mc *Machine) Stop() {
+	mc.stopping.Do(func() {
+		mc.stop()
+		if mc.over != nil {
+			mc.over()
+		}
+	})
+}
 
 // mutate-lane: TestEveryProbeMeasuresATree
 func (mc *Machine) stop() {

@@ -3,6 +3,7 @@
 package lab
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -31,10 +32,11 @@ import (
 // canonical shape, the TPM it enrolls - and asks the guest to hand off as a start does (spin's
 // `runner lab`); spin's control plane makes the shirudo bootstrap and root extension a first
 // installation's control plane makes (`controlplane lab-shirudo`); the supervisor's extension is
-// spin's own. The lab boots spin's Spec as it is, in one launch as a start's (Measurement.Boot), and gives
-// only what is each launch's own. It stands in for what needs spin's host or control plane
-// (spinSupervisor). All of it is in a network namespace of the lab's whose vsock is its own
-// (SpinNet). The machine has a workspace's NIC, on a TAP there (#1150); with nic=false, none.
+// spin's own, and spin's runner serves it its run and its control plane, as a host serves a
+// workspace's (Measurement.carry). The lab boots spin's Spec as it is, in one launch as a start's
+// (Measurement.Boot), and gives only what is each launch's own. Each machine is in a network
+// namespace of the lab's whose vsock is its own (SpinNet), with a workspace's NIC on a TAP there
+// (#1150); with nic=false, none.
 const machineSpin = "spin"
 
 // Spin is a released spin, unpacked: what makes machineSpin.
@@ -43,7 +45,7 @@ type Spin struct {
 	Version string
 	// Dir is where its tarball (release.SpinTarball) was unpacked.
 	Dir string
-	// Net is where its machines are made, booted, handed off and logged into.
+	// Net is what the namespaces its machines are in are made from.
 	Net *SpinNet
 }
 
@@ -82,31 +84,12 @@ type spinMachine struct {
 	spec string
 	// tpm is the TPM spin's runner enrolled for the machine, which each boot is given a copy of.
 	tpm string
-	// tap is the TAP spin's runner read the machine's NIC from; with no NIC, none.
-	tap string
 }
-
-// spinSupervisor stands for spin's supervisor's binary in its own extension, every unit of which
-// is spin's: the daemon cannot run here, as it fetches its run's credentials from the runner's
-// metadata service and dials the control plane before it forwards a port. As the daemon it does
-// what spin's does before a login: installs the user CA, which touches no service
-// since spin v20261219.01 (internal/guest/supervisor/handler/userca.go: sshd reads it at each
-// authentication), then lets the login in. spin's forwarder listens on
-// vsock ForwardPort with a port-forward header and holds port 22 until the CA arrives; this one
-// listens on vsock port 22 itself (#1153). The credentials' oneshot ends at once. Everything else - growing the root, the reclaimer, an
-// extension attached - is the real binary's, which runs under another name.
-const spinSupervisor = `#!/bin/sh
-case "$1" in
-bootstrap) exit 0 ;;
-"") exec /usr/bin/socat VSOCK-LISTEN:22,fork,reuseaddr TCP:127.0.0.1:22,nodelay ;;
-*) exec /run/spin-stack/supervisor/bin/spin-supervisor.real "$@" ;;
-esac
-`
 
 // makeSpin makes t's spin machine in dir with spin: the shirudo bootstrap and root extension by
 // spin's control plane (as root only for the key's locked memory and the tree's tools in its unit,
-// run as the caller), spin's supervisor extension with spinSupervisor in place of its binary, and
-// the machine by spin's runner, which the tree's spin-machine is asked whether it boots as it is.
+// run as the caller), and the machine by spin's runner, with spin's supervisor's extension, which
+// the tree's spin-machine is asked whether it boots as it is.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, log io.Writer) (_ *spinMachine, err error) {
 	t0 := time.Now()
@@ -155,11 +138,8 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 		spin.ControlPlane(), "lab-shirudo", "--machine", t.Dir, "--keys", "/run/"+keys, "--out", dir); err != nil {
 		return nil, fmt.Errorf("spin's control plane making the shirudo bootstrap: %w", err)
 	}
-	supervisor, err := standInSupervisor(t, spin, dir)
+	supervisor, err := sealExtension(spin.Supervisor(), sealed)
 	if err != nil {
-		return nil, err
-	}
-	if supervisor, err = sealExtension(supervisor, sealed); err != nil {
 		return nil, err
 	}
 	shirudo, err := sealExtension(filepath.Join(dir, "shirudo.qcow2"), sealed)
@@ -170,16 +150,20 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	runner := []string{spin.Runner(), "lab", "machine", "--machine", t.Dir, "--state", filepath.Join(dir, "state"),
 		"--guest", machineShirudo, "--root", t.Rootfs(), "--supervisor", supervisor,
 		"--shirudo-bootstrap", filepath.Join(dir, "bootstrap.pb"), "--shirudo-extension", shirudo}
-	var tap string
+	// Its NIC is made from a TAP, which each boot has another of, in a namespace of its own.
+	net, err := spin.Net.another()
+	if err != nil {
+		return nil, err
+	}
+	defer net.close()
 	if o.Bool("nic") {
-		if tap, err = spin.Net.tap(); err != nil {
+		if err := net.tap(); err != nil {
 			return nil, err
 		}
-		runner = append(runner, "--tap", tap)
+		runner = append(runner, "--tap", spinTap)
 	}
 	var out []byte
-	spin.Net.do(func() { out, err = exec.CommandContext(ctx, runner[0], runner[1:]...).Output() }) //nolint:gosec // spin's runner, as the lab runs it
-	if err != nil {
+	if err := net.do(func() (err error) { out, err = exec.CommandContext(ctx, runner[0], runner[1:]...).Output(); return err }); err != nil { //nolint:gosec // spin's runner, as the lab runs it
 		return nil, fmt.Errorf("spin's runner making the machine: %w: %s", err, stderrOf(err))
 	}
 	if err := os.WriteFile(plan, out, 0o644); err != nil { //nolint:gosec // the machine, for a person to read
@@ -189,7 +173,7 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	if err != nil {
 		return nil, err
 	}
-	sm.plan, sm.dir, sm.spec, sm.tap = plan, dir, filepath.Join(dir, "spec.json"), tap
+	sm.plan, sm.dir, sm.spec = plan, dir, filepath.Join(dir, "spec.json")
 	if err := writeJSON(sm.spec, sm.Spec); err != nil {
 		return nil, err
 	}
@@ -245,37 +229,6 @@ func stderrOf(err error) string {
 	return ""
 }
 
-// standInSupervisor is spin's supervisor's extension with spinSupervisor in place of its binary,
-// the binary kept beside it: made raw with the tree's qemu-img and debugfs, and read-only, as
-// spin's runner hands an extension.
-func standInSupervisor(t *Tree, spin *Spin, dir string) (string, error) {
-	raw, script := filepath.Join(dir, "supervisor.raw"), filepath.Join(dir, "spin-supervisor")
-	defer func() { _ = os.Remove(raw) }()
-	if err := run(t.QEMUImg(), "convert", "-O", "raw", spin.Supervisor(), raw); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(script, []byte(spinSupervisor), 0o755); err != nil { //nolint:gosec // a program, for the guest to run
-		return "", fmt.Errorf("writing the supervisor's stand-in: %w", err)
-	}
-	cmds := filepath.Join(dir, "supervisor.debugfs")
-	if err := os.WriteFile(cmds, []byte("ln /bin/spin-supervisor /bin/spin-supervisor.real\nunlink /bin/spin-supervisor\n"+
-		"write "+script+" /bin/spin-supervisor\nsif /bin/spin-supervisor mode 0100755\n"+
-		"sif /bin/spin-supervisor uid 0\nsif /bin/spin-supervisor gid 0\n"), 0o600); err != nil {
-		return "", fmt.Errorf("writing debugfs's commands: %w", err)
-	}
-	if err := run(filepath.Join(t.Dir, "bin", "debugfs"), "-w", "-f", cmds, raw); err != nil {
-		return "", err
-	}
-	if err := run(filepath.Join(t.Dir, "bin", "e2fsck"), "-fn", raw); err != nil {
-		return "", fmt.Errorf("the supervisor's extension with its stand-in: %w", err)
-	}
-	ext := filepath.Join(dir, "supervisor.qcow2")
-	if err := run(t.QEMUImg(), "convert", "-f", "raw", "-O", "qcow2", raw, ext); err != nil {
-		return "", err
-	}
-	return ext, os.Chmod(ext, 0o444)
-}
-
 // sealedSize is the filesystem the sealed extensions are on: the supervisor's and shirudo's, tens
 // of MiB each, in a sparse file.
 const sealedSize = 1 << 30
@@ -314,13 +267,13 @@ func unmountSealed(dir string) {
 	_ = run("sudo", "umount", "-q", mnt) // a filesystem left mounted is only space, freed with the host
 }
 
-// sealExtension moves the extension file at path into sealed and makes it what a host hands spin's
+// sealExtension copies the extension file at path into sealed and makes it what a host hands spin's
 // runner: read-only, which `runner lab machine` requires of an extension, and measured by fs-verity,
 // the digest `runner lab handoff` claims the launch with (spin-stack/spin#3484). It returns where
 // the extension is now.
 func sealExtension(path, sealed string) (string, error) {
 	to := filepath.Join(sealed, filepath.Base(path))
-	if err := errors.Join(copyFile(path, to), os.Remove(path)); err != nil {
+	if err := copyFile(path, to); err != nil {
 		return "", fmt.Errorf("sealing the extension %s: %w", path, err)
 	}
 	// fs-verity is turned on by one who may write the file, so before it is made read-only.
@@ -383,16 +336,14 @@ func checkShape(sm *spinMachine, o Options) error {
 	return nil
 }
 
-// bootArgs are spin-machine boot's arguments for sm on tree t with options o: spin's Spec as it is,
-// its root bound at overlay and its extensions attached, and only what is each launch's own given
-// here - its TPM's state, monitor and context id - with the tree's own kernel parameters after
-// spin's. The probe's flags, the run's and the tree's come after them; spin-machine refuses any
-// that would change the machine.
-func (sm *spinMachine) bootArgs(t *Tree, o Options, overlay, tpm, qmp string, cid uint32, extra ...string) []string {
-	args := []string{"boot", "--spec", sm.spec, "--release", t.Dir, "--disk", overlay, "--disk-serial", sm.Root,
-		"--tpm", tpm, "--qmp", qmp, "--vsock-cid", strconv.FormatUint(uint64(cid), 10)}
-	for _, e := range sm.Extensions {
-		args = append(args, "--extension", e.Serial+"="+e.Path)
+// launchArgs are spin-machine boot's arguments for sm on tree t with options o: spin's Spec as it
+// is, and only what is each launch's own given here - its TPM's state, monitor and context id, and
+// the TAP its NIC is on - with the tree's own kernel parameters after spin's. extra, the run's flags
+// and the tree's come after them; spin-machine refuses any that would change the machine.
+func (sm *spinMachine) launchArgs(t *Tree, o Options, tpm, qmp string, cid uint32, extra ...string) []string {
+	args := []string{"boot", "--spec", sm.spec, "--release", t.Dir, "--tpm", tpm, "--qmp", qmp, "--vsock-cid", strconv.FormatUint(uint64(cid), 10)}
+	if o.Bool("nic") {
+		args = append(args, "--tap", spinTap)
 	}
 	if a := strings.TrimSpace(t.Manifest.Append); a != "" {
 		args = append(args, "--append", a)
@@ -400,14 +351,19 @@ func (sm *spinMachine) bootArgs(t *Tree, o Options, overlay, tpm, qmp string, ci
 	return append(append(append(args, extra...), o.Fields("flags")...), t.Manifest.Boot...)
 }
 
+// diskArgs are what gives sm its disks: overlay bound as spin's root, and its extensions attached.
+func (sm *spinMachine) diskArgs(overlay string) []string {
+	args := []string{"--disk", overlay, "--disk-serial", sm.Root}
+	for _, e := range sm.Extensions {
+		args = append(args, "--extension", e.Serial+"="+e.Path)
+	}
+	return args
+}
+
 // checkArgs are spin-machine args's arguments for the command line a boot of sm on tree t with
 // options o would run, which boots nothing: what makeSpin asks before anything is measured.
 func (sm *spinMachine) checkArgs(t *Tree, o Options, dir string) []string {
-	var tap []string
-	if sm.tap != "" {
-		tap = []string{"--tap", sm.tap}
-	}
-	return append([]string{"args"}, sm.bootArgs(t, o, t.Rootfs(), "-", filepath.Join(dir, "check.qmp"), 3, tap...)[1:]...)
+	return append([]string{"args"}, sm.launchArgs(t, o, "-", filepath.Join(dir, "check.qmp"), 3, sm.diskArgs(t.Rootfs())...)[1:]...)
 }
 
 // spinNeeds are the commands and flags a boot of machineSpin runs.
@@ -429,21 +385,94 @@ func spinTPM(spin *Spin, t *Tree, state string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// spinTPM is a copy of the TPM spin's runner enrolled for m's spin machine, in a directory of m's
-// own for this boot: a new workspace's, which is what a boot of it is given. Each boot writes its
-// TPM's state, and neither the next nor one running beside it, as density's crowd does, may start
-// from what another wrote.
-func (m *Measurement) spinTPM() (string, error) {
+// verb is one of spin's runner's lab verbs, run beside a machine of spin's.
+type verb struct {
+	ended chan struct{}
+	// out is what it wrote, and lost the measurement lost if it failed, once it has ended.
+	out  bytes.Buffer
+	lost error
+}
+
+// runner starts `runner lab` with args in ws's namespace, until ws is closed. What it writes goes to
+// stdout, or with none is kept (verb.out); fails says what its failure is of spin's runner.
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) runner(ws *Workspace, stdout io.Writer, fails string, args ...string) *verb {
+	v := &verb{ended: make(chan struct{})}
+	cmd := exec.CommandContext(ws.ctx, m.Spin.Runner(), append([]string{"lab"}, args...)...) //nolint:gosec // spin's runner, as the lab runs it
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = stdout, &said
+	if stdout == nil {
+		cmd.Stdout = &v.out
+	}
+	err := ws.net.do(cmd.Start)
+	go func() {
+		if err == nil {
+			err = cmd.Wait()
+		}
+		if err != nil {
+			v.lost = Miss("spin's runner %s: %v: %s", fails, err, bytes.TrimSpace(said.Bytes()))
+		}
+		close(v.ended)
+	}()
+	return v
+}
+
+// onSpin gives ws what a start or a resume gives a workspace on sm before it launches its machine:
+// a TPM, a network namespace and its TAP, and its run and control plane served there (carry).
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) onSpin(ctx context.Context, ws *Workspace, sm *spinMachine) (err error) {
+	ws.spin = sm
+	ws.ctx, ws.close = context.WithCancel(ctx)
+	m.Cleanup(ws.close)
+	if ws.tpm, err = m.copyTPM(sm.tpm); err != nil {
+		return err
+	}
+	if ws.net, err = m.Spin.Net.another(); err != nil {
+		return err
+	}
+	context.AfterFunc(ws.ctx, ws.net.close)
+	if m.Options.Bool("nic") {
+		if err := ws.net.tap(); err != nil {
+			return err
+		}
+	}
+	return m.carry(ws)
+}
+
+// carry has spin's runner serve ws's guest what a host serves a workspace's supervisor: its run and
+// its stream to a control plane (spin's `runner lab carry`). The supervisor lets nobody log in
+// before it registers there and installs the run's user CA, and ws.Key is m.Key certified by that
+// CA, as a user's key is. A start has both ready before the launch, so nothing of it is timed.
+//
+// The certificate is good for 5 minutes, spin's, so a workspace is made just before its launch.
+// mutate-lane: TestEveryProbeMeasuresATree
+func (m *Measurement) carry(ws *Workspace) error {
+	login := ws.Overlay + ".login.pub"
+	if err := os.WriteFile(login, m.Key.public, 0o644); err != nil { //nolint:gosec // a public key
+		return fmt.Errorf("writing the login's key for spin's runner: %w", err)
+	}
+	r, w := io.Pipe()
+	ws.carry = m.runner(ws, w, "stopped serving the guest's run", "carry", "--cid", strconv.FormatUint(uint64(ws.CID), 10), "--login", login)
+	go func() {
+		<-ws.carry.ended
+		_ = w.CloseWithError(ws.carry.lost) // a pipe's always nil
+	}()
+	cert, err := bufio.NewReader(r).ReadBytes('\n')
+	if err != nil {
+		return fmt.Errorf("spin's runner certified no login: %w", err)
+	}
+	ws.Key, err = m.Key.certified(cert, ws.net)
+	return err
+}
+
+// copyTPM is a copy of the TPM spin's runner enrolled in the directory enrolled, in one of m's own
+// for this launch: a new workspace's. Each launch writes its TPM's state, and neither the next nor
+// one running beside it, as density's crowd does, may start from what another wrote.
+func (m *Measurement) copyTPM(enrolled string) (string, error) {
 	m.tpms++
 	dir := filepath.Join(m.Dir, fmt.Sprintf("spin-tpm%d", m.tpms))
-	if err := os.CopyFS(dir, os.DirFS(m.spin.tpm)); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(enrolled)); err != nil {
 		return "", fmt.Errorf("copying the TPM spin's runner enrolled: %w", err)
 	}
 	return dir, nil
 }
-
-// spinEdits are what a boot of the spin machine logged into with k needs in its overlay: k's own
-// edit and its CA where spin's supervisor installs the installation's. The login is root's with
-// k's certificate (Key.Certified), as spin's is; spin's handoff, its sshd policy, its supervisor
-// and systemd's vsock sshd turned off are spin's, not the overlay's.
-func spinEdits(k *Key) []Edit { return []Edit{k.Edit(), k.caEdit()} }

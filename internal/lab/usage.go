@@ -66,7 +66,7 @@ func (usage) Metrics() []Metric {
 
 // mutate-lane: TestEveryProbeMeasuresATree
 func (usage) Measure(ctx context.Context, m *Measurement) error {
-	ws, err := m.Workspace("overlay.qcow2")
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -74,20 +74,15 @@ func (usage) Measure(ctx context.Context, m *Measurement) error {
 	if err != nil {
 		return err
 	}
-	cid := NewCID()
 	sock := filepath.Join(m.Socks, "usage.qmp")
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	t0 := time.Now()
-	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, sock, under...)
-	if mc != nil {
-		defer mc.Stop()
-	}
+	mc, handedOff, err := m.Boot(nil, ws, sock, under...)
 	if err != nil {
 		return err
 	}
+	defer mc.Stop()
 	plugged := m.Plug(sock)
-	if _, err := m.Key.LoggedIn(mc, cid, t0); err != nil {
+	if _, err := ws.Key.LoggedIn(mc, ws.CID, t0); err != nil {
 		return err
 	}
 	if err := plugged(); err != nil {
@@ -101,8 +96,8 @@ func (usage) Measure(ctx context.Context, m *Measurement) error {
 	if err != nil {
 		return fmt.Errorf("connecting to %s: %w", sock, err)
 	}
-	ctx, cancelCalls := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancelCalls()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	q, err := qmp.New(ctx, qmp.Unix(c), qmp.Observer{})
 	if err != nil {
 		return fmt.Errorf("the monitor %s: %w", sock, err)
