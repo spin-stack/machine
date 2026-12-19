@@ -93,8 +93,8 @@ func (k *Key) Certified() *Key {
 // sshd_config names as TrustedUserCAKeys (spin's supervisor config, UserCAPath).
 const userCAPath = "/etc/ssh/spin_user_ca.pub"
 
-// caEdit is k's CA installed where spin's supervisor installs the installation's: the stand-in
-// daemon then restarts ssh.service as the real one does once it has written it (spinSupervisor).
+// caEdit is k's CA installed where spin's supervisor installs the installation's. Nothing reloads
+// sshd for it, as the real daemon does not: sshd reads the file at each authentication.
 func (k *Key) caEdit() Edit {
 	return Edit{Files: map[string]string{userCAPath: string(xssh.MarshalAuthorizedKey(k.ca))}}
 }

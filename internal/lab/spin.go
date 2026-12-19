@@ -86,16 +86,16 @@ type spinMachine struct {
 // spinSupervisor stands for spin's supervisor's binary in its own extension, every unit of which
 // is spin's: the daemon cannot run here, as it fetches its run's credentials from the runner's
 // metadata service and dials the control plane before it forwards a port. As the daemon it does
-// what spin's does before a login: installs the user CA, which restarts ssh.service
-// (internal/guest/supervisor/handler/userca.go), then lets the login in. spin's forwarder listens on
+// what spin's does before a login: installs the user CA, which touches no service
+// since spin v20261219.01 (internal/guest/supervisor/handler/userca.go: sshd reads it at each
+// authentication), then lets the login in. spin's forwarder listens on
 // vsock ForwardPort with a port-forward header and holds port 22 until the CA arrives; this one
 // listens on vsock port 22 itself (#1153). The credentials' oneshot ends at once. Everything else - growing the root, the reclaimer, an
 // extension attached - is the real binary's, which runs under another name.
 const spinSupervisor = `#!/bin/sh
 case "$1" in
 bootstrap) exit 0 ;;
-"") systemctl reload-or-restart ssh.service
-    exec /usr/bin/socat VSOCK-LISTEN:22,fork,reuseaddr TCP:127.0.0.1:22,nodelay ;;
+"") exec /usr/bin/socat VSOCK-LISTEN:22,fork,reuseaddr TCP:127.0.0.1:22,nodelay ;;
 *) exec /run/spin-stack/supervisor/bin/spin-supervisor.real "$@" ;;
 esac
 `
