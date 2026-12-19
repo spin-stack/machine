@@ -236,8 +236,11 @@ func asRun(t *testing.T, args ...string) (stderr string, status int) {
 // could not run. A run that boots another machine asks for no sudo.
 func TestAVerbThatBootsSpinsMachineRunsItselfAgainThroughSudo(t *testing.T) {
 	outOfTheCheckout(t)
+	fakes(t, map[string]string{"gh": `echo '[{"tagName":"v1"}]'`})
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", "")
+	t.Setenv("GITHUB_ACTIONS", "")
 	t.Setenv("LAB_TEST", "a value=kept")
 	sudo := func(answer string) {
 		t.Helper()
