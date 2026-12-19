@@ -56,10 +56,10 @@ index dee0ede..75c5f4c 100644
  	int id = fw_cfg_file_id("etc/table-loader");
 diff --git a/tpm.c b/tpm.c
 new file mode 100644
-index 0000000..0ca4c02
+index 0000000..1375ba8
 --- /dev/null
 +++ b/tpm.c
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,372 @@
 +/*
 + * Measured boot for a TPM 2.0 behind QEMU's tpm-crb.
 + *
@@ -77,16 +77,21 @@ index 0000000..0ca4c02
 + * is left for the guest to fill with a log of its own, and only the SHA-256
 + * bank's digests are the digests of what was measured.
 + *
-+ * A TPM that fails a command ends the measuring and the boot goes on: what
-+ * was measured until then is in the PCRs and the log alike.
++ * A TPM that fails a command of the measuring ends it and the boot goes on:
++ * what was measured until then is in the PCRs and the log alike.
 + *
 + * A started TPM is handed to the kernel with its platform hierarchy closed,
 + * as SeaBIOS and EDK2 hand theirs: platform authority is the firmware's, and
 + * with an empty platformAuth guest root could reallocate the PCR banks of
 + * the state every later boot reads, clear the TPM or leave platform NV
 + * indices in it.  Startup(CLEAR) opens it again at the next boot.
++ *
++ * A TPM that has no log area, fails Startup, which the kernel would send
++ * again, or fails HierarchyControl is one this firmware did not close, and it
++ * runs no kernel: nothing in the PCRs or the log says the hierarchy is open.
 + */
 +#include "bios.h"
++#include "stdio.h"
 +#include "string.h"
 +#include "fw_cfg.h"
 +#include "bswap.h"
@@ -107,6 +112,12 @@ index 0000000..0ca4c02
 +static uint8_t *log, *log_end;
 +static int nbanks;
 +static struct { uint16_t alg, size; } banks[MAX_BANKS];
++
++static void __attribute__((noreturn)) tpm_panic(const char *why)
++{
++	printf("qboot: no boot with the TPM's platform hierarchy open: %s\n", why);
++	panic();
++}
 +
 +static inline volatile uint32_t *crb(int reg)
 +{
@@ -380,7 +391,8 @@ index 0000000..0ca4c02
 +	memset(buf + 22, 0, 5);
 +	put_be32(buf + 27, 0x4000000c);		/* enable: phEnable */
 +	buf[31] = 0;				/* state: NO */
-+	tpm_transact(buf, 32);
++	if (tpm_transact(buf, 32) != 0)
++		tpm_panic("TPM2_HierarchyControl failed");
 +}
 +
 +void tpm_measure_boot(void)
@@ -395,7 +407,7 @@ index 0000000..0ca4c02
 +		return;
 +	log = acpi_file_addr("etc/tpm/log");
 +	if (!log)
-+		return;
++		tpm_panic("no etc/tpm/log");
 +	log_end = log + fw_cfg_file_size(fw_cfg_file_id("etc/tpm/log"));
 +	n = fw_cfg_file_size(id);
 +	events = malloc(n + 1);
@@ -404,7 +416,7 @@ index 0000000..0ca4c02
 +
 +	*crb(CRB_LOC_CTRL) = 1;			/* locality 0: requestAccess */
 +	if (!tpm_startup())
-+		goto out;
++		tpm_panic("TPM2_Startup failed");
 +	if (!tpm_banks() || !log_spec_id())
 +		goto close;
 +	for (s = events; *s;) {
@@ -418,6 +430,5 @@ index 0000000..0ca4c02
 +	}
 +close:
 +	tpm_close_platform();
-+out:
 +	*crb(CRB_LOC_CTRL) = 2;			/* relinquish */
 +}

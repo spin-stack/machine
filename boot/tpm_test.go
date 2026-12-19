@@ -21,8 +21,9 @@ import (
 // A machine with a TPM (machine.Spec.TPM) at spin's shape, used as shirudo uses it: the guest sees
 // /dev/tpm0 and /dev/tpmrm0, and through the second makes a P-256 primary, extends PCR 16 and
 // writes an NV index (boot/tpmcheck). Its firmware's event log has the events the machine named,
-// its PCRs replay to it, and the firmware closed the platform hierarchy to it (qemu/qboot/0005-tpm.patch).
-// A session saved in one open of /dev/tpmrm0 loads in the next (kernel/patches/0035). A checkpoint of it resumed into a machine whose TPM state is
+// its PCRs replay to it, and the firmware closed the platform hierarchy to it (qemu/qboot/0005-tpm.patch);
+// a TPM whose hierarchy it cannot close gets no kernel. A session saved in one open of /dev/tpmrm0
+// loads in the next (kernel/patches/0035). A checkpoint of it resumed into a machine whose TPM state is
 // a new, empty directory reads back the same primary, PCR and index: the migration stream carries
 // the TPM, and the directory takes it. A machine cold-booted on that directory then has the same
 // seed and the index, and PCR 16 back at zero, as a TPM has after a reset. A machine without one
@@ -256,6 +257,27 @@ func TestTheGuestUsesItsTPMAcrossACheckpoint(t *testing.T) {
 			t.Errorf("the kernel lost its ACPI tables under a 62 MB initrd:\n%s", tail([]byte(g.said()), 3000))
 		}
 		t.Logf("where the initrd and the ACPI tables went:\n%s", tail([]byte(g.said()), 1500))
+	})
+
+	// swtpm with every command but TPM2_HierarchyControl (0x121), so qboot cannot close the platform
+	// hierarchy: the machine stops in its firmware, and no kernel gets that TPM.
+	t.Run("a TPM whose platform hierarchy does not close gets no kernel", func(t *testing.T) {
+		dir := t.TempDir()
+		profile, faulty := filepath.Join(dir, "profile"), filepath.Join(dir, "swtpm")
+		must(t, os.WriteFile(profile, []byte(`{"Name":"custom","Commands":"0x11f-0x120,0x122,0x124-0x12e,0x130-0x140,0x142-0x159,0x15b-0x15e,0x160-0x165,0x167-0x174,0x176-0x178,0x17a-0x193,0x197,0x199-0x19c"}`), 0o600))
+		must(t, os.WriteFile(faulty, []byte("#!/bin/sh\nexec '"+swtpm+"' \"$@\" --profile file='"+profile+"'\n"), 0o700)) // #nosec G306 -- it runs
+		s, mac := r.next(t, "/bin/sh")
+		tpm(t.TempDir())(&s)
+		s.TPM.SWTPM = faulty
+		g := startGuest(t, s, mac, nil)
+		if err := g.Boot(ctx, disk(t)); err != nil {
+			t.Fatalf("booting: %v\n%s", err, g.said())
+		}
+		g.type_(t, "echo KERNEL-RUNS-$((5+5))")
+		g.await(t, regexp.MustCompile(`qboot: .*TPM2_HierarchyControl failed|KERNEL-RUNS-10`), 60*time.Second)
+		if strings.Contains(g.said(), "KERNEL-RUNS-10") {
+			t.Errorf("a kernel runs beside a TPM whose platform hierarchy is open:\n%s", tail([]byte(g.said()), 2000))
+		}
 	})
 
 	t.Run("a machine without a TPM has none", func(t *testing.T) {
