@@ -3,6 +3,7 @@
 package machine
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -91,6 +92,39 @@ func TestADiskLimitAsksForTheMachinesDisksOnce(t *testing.T) {
 			}
 			if got := f.commands(); !reflect.DeepEqual(got, want) {
 				t.Errorf("commands\n%v\nwant\n%v", got, want)
+			}
+		})
+	}
+}
+
+// What is kept of a place between calls is a place's: an index a machine may have, and a serial a
+// Spec may give it. Anything else QEMU says is asked for again, so a hostile QEMU that names new
+// places or sends long serials fills no memory that outlives the call.
+func TestOnlyAPlacesSerialIsKept(t *testing.T) {
+	for _, tc := range []struct {
+		name, node, serial string
+		asked              int
+	}{
+		{"the last place", fmt.Sprint("slot", maxDisks-1), "home", 1},
+		{"a place past the last", fmt.Sprint("slot", maxDisks), "home", 2},
+		{"a place before the first", "slot-1", "home", 2},
+		{"a serial no place may have", "slot0", strings.Repeat("a", 21), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeQEMU{answer: func(c call) string {
+				if c.Command == "query-block" {
+					return ret(`[{"qdev": "/machine/peripheral/disk0/virtio-backend", "inserted": {"node-name": "` + tc.node + `"}}]`)
+				}
+				return ret(`"` + tc.serial + `"`)
+			}}
+			m := f.attach(t)
+			for range 2 {
+				if _, err := m.DiskDevice(ctx(t), tc.serial); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := len(f.sent("qom-get")); got != tc.asked {
+				t.Errorf("the serial was asked for %d times over two calls, want %d", got, tc.asked)
 			}
 		})
 	}
