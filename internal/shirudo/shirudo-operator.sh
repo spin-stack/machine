@@ -226,6 +226,8 @@ esac
 trap 'journalctl --sync || :; journalctl -b -t shirudo -o cat --no-pager || :; journalctl -b -n 40 -o short-monotonic --no-pager || :; echo SHIRUDO_OPERATOR_FAILED' EXIT
 op=/run/op
 mkdir -p "$op"
+# The unit starts on a timer, which waits for no device, and udev may not have made the link yet.
+udevadm wait --timeout=60 /dev/disk/by-id/virtio-op
 mount /dev/disk/by-id/virtio-op "$op"
 release=$op/spin-stack
 work=$op/work
