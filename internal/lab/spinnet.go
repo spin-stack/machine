@@ -25,7 +25,7 @@ import (
 // as a spin host runs a workspace's in the workspace's own: one of the lab's whose vsock is its
 // own, where a CID is no other machine's of the host. spin's runner dials a guest in no other
 // (spin's cmd/runner/lab.go, labCID), and opens no TAP in the host's (spin-stack/spin#3498), so
-// with nic=true the TAPs are made in it too (tap).
+// with a NIC the TAPs are made in it too (tap).
 //
 // A vsock socket, and a machine's /dev/vhost-vsock, belong to the namespace of the thread that
 // opened them, whoever holds them after (measured on 7.3.7, 2026-12-19). One thread of the lab's

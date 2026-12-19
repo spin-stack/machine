@@ -49,7 +49,7 @@ stand, where their time goes, and what was kept, rejected and is open are in
    that changes what spin's Spec fixes (`--profile`, `--qemu`, a traceable tree's lockdown, the
    bootchart's initrd), a QEMU held for another process to start (`--held`), or a restore, which
    spin's resume path takes (#1152). What the lab still does not boot as spin does is each an
-   issue (#1150, #1152, #1153, #1155).
+   issue (#1152, #1153, #1155).
 3. **Compare only inside one interleaved run.** The arms of a comparison boot in turn on one
    host, 20 boots or more each, in one lab run. Two runs are two machines: never subtract a
    number in one run from a number in another. Runs may go at once, each on its own bench
