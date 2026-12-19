@@ -96,10 +96,34 @@ type slot struct {
 // slots are the machine's places for disks, read from QEMU: each is a device over a node named
 // slot<i> (appendDisks).
 func (m *QEMU) slots(ctx context.Context) ([]slot, error) {
+	blocks, err := m.blocks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.slotsIn(ctx, blocks)
+}
+
+// blocks are the machine's block backends, as query-block lists them.
+func (m *QEMU) blocks(ctx context.Context) ([]qmp.BlockInfo, error) {
 	blocks, err := qmp.Do(ctx, m.c, qmp.QueryBlock, qmp.None{})
 	if err != nil {
 		return nil, fmt.Errorf("listing the machine's disks: %w", err)
 	}
+	return blocks, nil
+}
+
+// backendOf is the one of blocks with a disk in it that device id has.
+func backendOf(blocks []qmp.BlockInfo, id string) (qmp.BlockInfo, error) {
+	for _, b := range blocks {
+		if b.Inserted != nil && deviceOf(b.QDev) == id {
+			return b, nil
+		}
+	}
+	return qmp.BlockInfo{}, fmt.Errorf("QEMU lists no disk in device %s", id)
+}
+
+// slotsIn are the places among blocks, each with the serial its device has.
+func (m *QEMU) slotsIn(ctx context.Context, blocks []qmp.BlockInfo) ([]slot, error) {
 	var out []slot
 	for _, b := range blocks {
 		if b.Inserted == nil {
@@ -109,13 +133,31 @@ func (m *QEMU) slots(ctx context.Context) ([]slot, error) {
 		if _, err := fmt.Sscanf(b.Inserted.NodeName, slotNodePrefix+"%d", &i); err != nil {
 			continue
 		}
-		serial, err := readProperty[string](ctx, m, peripheral+slotDevice(i), "serial")
+		serial, err := m.placeSerial(ctx, i)
 		if err != nil {
 			return nil, fmt.Errorf("reading the serial of disk place %d: %w", i, err)
 		}
 		out = append(out, slot{index: i, serial: serial, readonly: b.Inserted.ReadOnly})
 	}
 	return out, nil
+}
+
+// placeSerial is the serial of place i's device, asked of QEMU once: a place is the machine's for
+// as long as QEMU runs, and QEMU refuses to change a realized device's serial (Place). A disk
+// attached while the machine ran is asked for each time, since its target may be another's later.
+func (m *QEMU) placeSerial(ctx context.Context, i int) (string, error) {
+	if s, ok := m.serials.Load(i); ok {
+		return s.(string), nil
+	}
+	s, err := readProperty[string](ctx, m, peripheral+slotDevice(i), "serial")
+	if err != nil {
+		return "", err
+	}
+	// Only what a Spec may give a place is kept, so that a hostile QEMU cannot fill the host's memory.
+	if i >= 0 && i < maxDisks && serialPattern.MatchString(s) {
+		m.serials.Store(i, s)
+	}
+	return s, nil
 }
 
 // hotDisk is a disk attached while the machine ran, at its target on the hotplug controller.
@@ -436,16 +478,15 @@ func (m *QEMU) DetachDisk(ctx context.Context, serial string) error {
 // readBy is the node device id reads, as query-block says. A disk attached while the machine ran
 // always reads one, so a device QEMU lists with none, or not at all, is an error.
 func (m *QEMU) readBy(ctx context.Context, id string) (string, error) {
-	blocks, err := qmp.Do(ctx, m.c, qmp.QueryBlock, qmp.None{})
+	blocks, err := m.blocks(ctx)
 	if err != nil {
-		return "", fmt.Errorf("listing the machine's disks: %w", err)
+		return "", err
 	}
-	for _, b := range blocks {
-		if b.Inserted != nil && deviceOf(b.QDev) == id {
-			return b.Inserted.NodeName, nil
-		}
+	b, err := backendOf(blocks, id)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("QEMU lists no disk in device %s", id)
+	return b.Inserted.NodeName, nil
 }
 
 // releaseLeft lets go of what a detach whose device QEMU let go, and whose caller gave up before
@@ -578,38 +619,50 @@ func (m *QEMU) DiskLimit(ctx context.Context, serial string) (DiskLimit, error) 
 // diskBackend is the id of the device the disk with this serial is in, and the device's backend
 // as query-block lists it.
 func (m *QEMU) diskBackend(ctx context.Context, serial string) (string, qmp.BlockInfo, error) {
-	id, err := m.DiskDevice(ctx, serial)
+	id, blocks, err := m.findDisk(ctx, serial)
 	if err != nil {
 		return "", qmp.BlockInfo{}, err
 	}
-	blocks, err := qmp.Do(ctx, m.c, qmp.QueryBlock, qmp.None{})
+	if blocks == nil {
+		if blocks, err = m.blocks(ctx); err != nil {
+			return "", qmp.BlockInfo{}, fmt.Errorf("finding disk %q's backend: %w", serial, err)
+		}
+	}
+	b, err := backendOf(blocks, id)
 	if err != nil {
 		return "", qmp.BlockInfo{}, fmt.Errorf("finding disk %q's backend: %w", serial, err)
 	}
-	for _, b := range blocks {
-		if b.Inserted != nil && deviceOf(b.QDev) == id {
-			return id, b, nil
-		}
-	}
-	return "", qmp.BlockInfo{}, fmt.Errorf("finding disk %q's backend: QEMU lists no disk in device %s", serial, id)
+	return id, b, nil
 }
 
 // DiskDevice is the id of the device the disk with this serial is in: its place's, or the one it
 // was attached as while the machine ran. It is the Device of that disk's DiskUsage.
 func (m *QEMU) DiskDevice(ctx context.Context, serial string) (string, error) {
-	slots, err := m.slots(ctx)
+	id, _, err := m.findDisk(ctx, serial)
+	return id, err
+}
+
+// findDisk is the id of the device the disk with this serial is in, and the backends it was found
+// among when it is in a place. A disk attached while the machine ran comes with none: it may have
+// been attached after they were listed.
+func (m *QEMU) findDisk(ctx context.Context, serial string) (string, []qmp.BlockInfo, error) {
+	blocks, err := m.blocks(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
+	}
+	slots, err := m.slotsIn(ctx, blocks)
+	if err != nil {
+		return "", nil, err
 	}
 	if i := slices.IndexFunc(slots, func(s slot) bool { return s.serial == serial }); i >= 0 {
-		return slotDevice(slots[i].index), nil
+		return slotDevice(slots[i].index), blocks, nil
 	}
 	hot, err := m.hotDisks(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if i := slices.IndexFunc(hot, func(h hotDisk) bool { return h.Serial == serial }); i >= 0 {
-		return hotDiskID(hot[i].Target), nil
+		return hotDiskID(hot[i].Target), nil, nil
 	}
-	return "", fmt.Errorf("the machine has no disk %q", serial)
+	return "", nil, fmt.Errorf("the machine has no disk %q", serial)
 }
