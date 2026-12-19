@@ -286,20 +286,32 @@ type ImageInfo struct {
 	Backing *ImageInfo
 }
 
-// UnmarshalJSON reads QEMU's ImageInfo, in which Corrupt is a qcow2 image's format-specific data.
-func (i *ImageInfo) UnmarshalJSON(b []byte) error {
-	var info struct {
-		Filename       string     `json:"filename"`
-		Backing        *ImageInfo `json:"backing-image"`
-		FormatSpecific struct {
-			Data struct {
-				Corrupt bool `json:"corrupt"`
-			} `json:"data"`
-		} `json:"format-specific"`
+// wireImage is QEMU's ImageInfo as it writes it, in which Corrupt is a qcow2 image's
+// format-specific data. Its Backing has no UnmarshalJSON of its own, so the whole chain is decoded in
+// one pass: with one, the decoder reads each image again for every image over it.
+type wireImage struct {
+	Filename       string     `json:"filename"`
+	Backing        *wireImage `json:"backing-image"`
+	FormatSpecific struct {
+		Data struct {
+			Corrupt bool `json:"corrupt"`
+		} `json:"data"`
+	} `json:"format-specific"`
+}
+
+func (w *wireImage) info() *ImageInfo {
+	if w == nil {
+		return nil
 	}
-	if err := json.Unmarshal(b, &info); err != nil {
+	return &ImageInfo{Filename: w.Filename, Corrupt: w.FormatSpecific.Data.Corrupt, Backing: w.Backing.info()}
+}
+
+// UnmarshalJSON reads QEMU's ImageInfo (wireImage).
+func (i *ImageInfo) UnmarshalJSON(b []byte) error {
+	var w wireImage
+	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
-	*i = ImageInfo{Filename: info.Filename, Corrupt: info.FormatSpecific.Data.Corrupt, Backing: info.Backing}
+	*i = *w.info()
 	return nil
 }
