@@ -89,13 +89,19 @@ func TestEveryProbeMeasuresATree(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := Probes[name]
 			trees, keep := trees, t.TempDir()
+			// spin's runner makes its monitor's socket in it, and a t.TempDir leaves a socket's path no room.
+			scratch, err := os.MkdirTemp("", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer removeAll(scratch)()
 			switch name {
 			case bootchartName:
 				trees = []*Tree{charted}
 			case ledgerName:
 				trees = []*Tree{traced}
 			}
-			r, err := Experiment{Probe: p, Trees: trees, Reps: 1, Options: Options{}, Scratch: t.TempDir(), Keep: keep, Log: io.Discard, Spin: spin}.Run(t.Context())
+			r, err := Experiment{Probe: p, Trees: trees, Reps: 1, Options: Options{}, Scratch: scratch, Keep: keep, Log: io.Discard, Spin: spin}.Run(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
