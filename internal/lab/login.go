@@ -3,7 +3,6 @@
 package lab
 
 import (
-	crand "crypto/rand"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -28,13 +27,8 @@ type Key struct {
 	// than the lane's: see spinsPath.
 	SpinsPath bool
 
-	// ca is the experiment's user CA, which spin's machine's sshd trusts in place of the
-	// installation's, and owner the login key certified by it as spin certifies a workspace
-	// owner's (Certified).
-	ca    xssh.PublicKey
-	owner xssh.Signer
-
-	// net is where the machines k logs into are: spin's are in a namespace of their own.
+	// net is where the machine k logs into is, when it is spin's: its sshd is reached through
+	// spin's supervisor (SpinNet.dial), and Signer is certified for it (Measurement.carry).
 	net *SpinNet
 }
 
@@ -50,56 +44,25 @@ func NewKey() (*Key, error) {
 	if err := errors.Join(errLogin, errHost); err != nil {
 		return nil, fmt.Errorf("making the keys: %w", err)
 	}
-	ca, err := xssh.GenerateCompositeKey(xssh.KeyAlgoMLDSA44Ed25519)
-	if err != nil {
-		return nil, fmt.Errorf("making the keys: %w", err)
-	}
-	caSigner, err := xssh.NewSignerFromKey(ca)
-	if err != nil {
-		return nil, fmt.Errorf("making the keys: %w", err)
-	}
-	owner, err := ownerCert(caSigner, signer)
-	if err != nil {
-		return nil, err
-	}
-	return &Key{Signer: signer, public: xssh.MarshalAuthorizedKey(signer.PublicKey()), hostKey: string(pem.EncodeToMemory(block)),
-		ca: caSigner.PublicKey(), owner: owner}, nil
+	return &Key{Signer: signer, public: xssh.MarshalAuthorizedKey(signer.PublicKey()), hostKey: string(pem.EncodeToMemory(block))}, nil
 }
 
-// spinOwner is the principal spin's handoff lets in (spin's guestpath.OwnerPrincipal, written to
-// the AuthorizedPrincipalsFile of its sshd policy at every launch): its sshd takes a certificate
-// of the installation's CA for it, and no key without one (sshauth.SSHDPolicy).
-const spinOwner = "spin-owner"
-
-// ownerCert is signer certified by ca as spin's control plane certifies a workspace owner's key
-// (spin's sshca): a user certificate for spinOwner, with the extensions spin gives it and a serial
-// of its own, which sshd logs to tell one login's certificate from another's.
-func ownerCert(ca, signer xssh.Signer) (xssh.Signer, error) {
-	now := time.Now()
-	cert := &xssh.Certificate{Key: signer.PublicKey(), Serial: rand.Uint64(), KeyId: "spin-machine-lab", CertType: xssh.UserCert,
-		ValidPrincipals: []string{spinOwner}, ValidAfter: uint64(now.Add(-time.Minute).Unix()), ValidBefore: uint64(now.Add(24 * time.Hour).Unix()),
-		Permissions: xssh.Permissions{Extensions: map[string]string{"permit-pty": "", "permit-agent-forwarding": "", "permit-port-forwarding": ""}}}
-	if err := cert.SignCert(crand.Reader, ca); err != nil {
-		return nil, fmt.Errorf("certifying the login key: %w", err)
+// certified is k's login to spin's machine in net: root's, with the certificate line holds, which
+// spin's runner signed for k's public half.
+func (k *Key) certified(line []byte, net *SpinNet) (*Key, error) {
+	public, _, _, _, err := xssh.ParseAuthorizedKey(line)
+	if err != nil {
+		return nil, fmt.Errorf("reading the login's certificate: %w", err)
 	}
-	return xssh.NewCertSigner(cert, signer)
-}
-
-// Certified is k logging in with its certificate, as spin's login to spin's machine does.
-func (k *Key) Certified() *Key {
-	c := *k
-	c.Signer = k.owner
-	return &c
-}
-
-// userCAPath is where spin's supervisor installs the installation's user CA, which the image's
-// sshd_config names as TrustedUserCAKeys (spin's supervisor config, UserCAPath).
-const userCAPath = "/etc/ssh/spin_user_ca.pub"
-
-// caEdit is k's CA installed where spin's supervisor installs the installation's. Nothing reloads
-// sshd for it, as the real daemon does not: sshd reads the file at each authentication.
-func (k *Key) caEdit() Edit {
-	return Edit{Files: map[string]string{userCAPath: string(xssh.MarshalAuthorizedKey(k.ca))}}
+	cert, ok := public.(*xssh.Certificate)
+	if !ok {
+		return nil, fmt.Errorf("the login's certificate is a %s", public.Type())
+	}
+	signer, err := xssh.NewCertSigner(cert, k.Signer)
+	if err != nil {
+		return nil, fmt.Errorf("logging in with the certificate: %w", err)
+	}
+	return &Key{Signer: signer, SpinsPath: true, net: net}, nil
 }
 
 // User is who logs in: root on spin's path, whose certificates are issued for root (spin's
@@ -263,25 +226,35 @@ func NewCID() uint32 {
 	return uint32(100000 + rand.IntN(1<<20)) // mutate-exempt: where the range starts; any start clear of the host's own context ids (0-2) and its other machines' holds
 }
 
-// DialVsock connects to cid's port 22. The connect timeout is short because a machine not yet
-// started is the common answer, and the default is two seconds of not knowing.
+// dial connects to the sshd of the guest at cid, by deadline where spin's supervisor is in between.
 // mutate-lane: TestEveryProbeMeasuresATree
-func DialVsock(cid uint32) (net.Conn, error) { return dialVsock(nil, cid) }
+func (k *Key) dial(cid uint32, deadline time.Time) (net.Conn, error) {
+	if k.net != nil {
+		return k.net.dial(cid, deadline)
+	}
+	return DialVsock(cid)
+}
 
-// dialVsock is DialVsock of a machine in in.
+// DialVsock connects to cid's port 22, in the lab's own namespace.
 // mutate-lane: TestEveryProbeMeasuresATree
-func dialVsock(in *SpinNet, cid uint32) (net.Conn, error) {
-	var fd int
-	var err error
-	in.do(func() { fd, err = unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0) })
+func DialVsock(cid uint32) (net.Conn, error) {
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("opening a vsock socket: %w", err)
 	}
+	return connectVsock(fd, cid, 22)
+}
+
+// connectVsock connects fd, a vsock socket that is its own from here, to cid's port. The connect
+// timeout is short because a machine not yet started is the common answer, and the default is two
+// seconds of not knowing.
+// mutate-lane: TestEveryProbeMeasuresATree
+func connectVsock(fd int, cid, port uint32) (net.Conn, error) {
 	tv := unix.NsecToTimeval((50 * time.Millisecond).Nanoseconds())
 	_ = unix.SetsockoptTimeval(fd, unix.AF_VSOCK, unix.SO_VM_SOCKETS_CONNECT_TIMEOUT, &tv)
-	if err := unix.Connect(fd, &unix.SockaddrVM{CID: cid, Port: 22}); err != nil {
+	if err := unix.Connect(fd, &unix.SockaddrVM{CID: cid, Port: port}); err != nil {
 		_ = unix.Close(fd)
-		return nil, fmt.Errorf("connecting to vsock %d:22: %w", cid, err)
+		return nil, fmt.Errorf("connecting to vsock %d:%d: %w", cid, port, err)
 	}
 	// Non-blocking, so that os.NewFile puts it on Go's poller: a blocking descriptor is closed
 	// only once nothing reads it, and the SSH client's reader blocks on it until the guest sends
@@ -333,7 +306,7 @@ func (k *Key) Run(cid uint32, kex, command string) (time.Duration, string, error
 // mutate-lane: TestEveryProbeMeasuresATree
 func (k *Key) run(cid uint32, kex, command string, deadline time.Time, wrap func(net.Conn) net.Conn) (time.Duration, string, error) {
 	t0 := time.Now()
-	conn, err := dialVsock(k.net, cid)
+	conn, err := k.dial(cid, deadline)
 	if err != nil {
 		return 0, "", err
 	}
@@ -404,18 +377,19 @@ func (k *Key) LoggedIn(mc *Machine, cid uint32, t0 time.Time) (time.Duration, er
 	return 0, Miss("never logged into on vsock: %v", last)
 }
 
-// firstLogin waits until deadline for cid's sshd to accept on vsock, and runs command over the
+// firstLogin waits until deadline for ws's sshd to accept on vsock, and runs command over the
 // connection it accepted, then over new ones while that fails, as a login spin starts is. It
-// answers when sshd accepted, from t0. The first login runs over the connection accepted: a login
+// answers when sshd accepted, from t0: on spin's machine, once its supervisor has joined the
+// connection to it, which is after it registered (SpinNet.dial). The first login runs over the connection accepted: a login
 // on a new one, after the accepted one closed, had sshd start a session for that one on the
 // guest's one vCPU beside the login timed, which spin, opening the user's connection once, never
 // makes it do (#450).
 // mutate-lane: TestEveryProbeMeasuresATree
-func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time, command string) (time.Duration, error) {
+func (m *Measurement) firstLogin(mc *Machine, ws *Workspace, t0, deadline time.Time, command string) (time.Duration, error) {
 	var accepts time.Duration
 	var first net.Conn
 	for first == nil && time.Now().Before(deadline) {
-		c, err := dialVsock(m.Key.net, cid)
+		c, err := ws.Key.dial(ws.CID, deadline)
 		if err == nil {
 			accepts, first = time.Since(t0), c
 			break
@@ -428,7 +402,7 @@ func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time
 	if first == nil {
 		return 0, Miss("sshd never accepted on vsock; spin-machine: %s", strings.TrimSpace(mc.Stderr.String()))
 	}
-	_, why := m.Key.session(first, cid, xssh.KeyExchangeMLKEM768X25519, command, deadline)
+	_, why := ws.Key.session(first, ws.CID, xssh.KeyExchangeMLKEM768X25519, command, deadline)
 	if why != nil {
 		m.Logf("the login on the connection accepted failed, logging in again: %v", why)
 	}
@@ -437,7 +411,7 @@ func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time
 			return 0, err
 		}
 		time.Sleep(10 * time.Millisecond)
-		_, _, why = m.Key.run(cid, xssh.KeyExchangeMLKEM768X25519, command, deadline, func(c net.Conn) net.Conn { return c })
+		_, _, why = ws.Key.run(ws.CID, xssh.KeyExchangeMLKEM768X25519, command, deadline, func(c net.Conn) net.Conn { return c })
 	}
 	if why != nil {
 		return 0, Miss("sshd accepted and no login came: %v", why)

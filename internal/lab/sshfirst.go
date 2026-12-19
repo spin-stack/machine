@@ -25,8 +25,11 @@ import (
 // port 22 when it finds one. The host tries to connect every 2 ms; the first connection accepted
 // is sshd_accepts, and `true` run as spin over SSH on that same connection is first_login. What
 // first_login holds beyond sshd_accepts is the first login's own chain: sshd's host keys, the key
-// exchange, PAM, logind, the user's manager. The console's prompt is timed in the same boot, the
-// getty an echo.
+// exchange, PAM, logind, the user's manager. The console's prompt is timed in the same boot: on the
+// lab's machine the getty is an echo, and on spin's it is the image's own, which waits a second.
+//
+// On spin's machine the connection is its supervisor's, which joins it to sshd once it has
+// registered (SpinNet.dial): sshd_accepts is that answer.
 type sshFirst struct{}
 
 func (sshFirst) Name() string { return "ssh-first" }
@@ -47,11 +50,11 @@ func (sshFirst) Needs(o Options) []Need { return bootsNeeds(o, Need{"boot", "con
 // Metrics end with a third login's phases (clientPhases), where a login's time goes.
 func (sshFirst) Metrics() []Metric {
 	return append([]Metric{
-		{"sshd_accepts", "ms", "the first vsock connection accepted"},
+		{"sshd_accepts", "ms", "the first vsock connection accepted; on spin's machine, joined to sshd by its supervisor, once it has registered"},
 		{"first_login", "ms", "`true` run as spin over SSH, mlkem768x25519"},
 		{"accept_to_login", "ms", "first_login less sshd_accepts: the first login's own chain"},
 		{"second_login", "ms", "a second login right after the first, from its connect: on spin's machine it shares the vCPU with the boot's work after the first login, sysinit's and udev's among it"},
-		{"console_prompt", "ms", "the serial console's prompt, the getty an echo"},
+		{"console_prompt", "ms", "the serial console's prompt: the lab's machine's getty is an echo, and spin's is the image's own, which waits a second before it"},
 		{"curve25519_in", "count", "1 when a client offering only curve25519 got in, which the image refuses"},
 		{"qemu_rss", "MiB", "QEMU's resident memory after the second login: a diagnostic, not a target"},
 		{"qemu_rss_anon", "MiB", "of qemu_rss, anonymous memory: each machine's own"},
@@ -86,24 +89,16 @@ echo guest_exec $(( ($(date +%s%N)-t)/1000000 ))
 
 // mutate-lane: TestEveryProbeMeasuresATree
 func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
-	ws, err := m.Workspace("overlay.qcow2")
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
-	cid := NewCID()
 	console, w := io.Pipe()
 	qmp := filepath.Join(m.Socks, "m.qmp")
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	// t0 before the exec, so QEMU's start and the firmware are inside what is measured.
 	t0 := time.Now()
-	mc, handedOff, err := m.Boot(ctx, w, ws, cid, qmp, "--console", "file:/dev/stdout")
+	mc, handedOff, err := m.Boot(w, ws, qmp, "--console", "file:/dev/stdout")
 	if err != nil {
-		_ = console.Close()
-		if mc != nil {
-			mc.Stop()
-		}
-		_ = w.Close()
 		return err
 	}
 	plugged := m.Plug(qmp)
@@ -120,7 +115,7 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 	}()
 
 	deadline := t0.Add(60 * time.Second)
-	accepts, err := m.firstLogin(mc, cid, t0, deadline, "true")
+	accepts, err := m.firstLogin(mc, ws, t0, deadline, "true")
 	if err != nil {
 		return err
 	}
@@ -134,16 +129,16 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 	m.RecordMs("sshd_accepts", accepts)
 	m.RecordMs("first_login", login)
 	m.RecordMs("accept_to_login", login-accepts)
-	if d, err := m.Key.Login(cid, xssh.KeyExchangeMLKEM768X25519); err == nil {
+	if d, err := ws.Key.Login(ws.CID, xssh.KeyExchangeMLKEM768X25519); err == nil {
 		m.RecordMs("second_login", d)
 	}
 	if settled, _ := strconv.ParseBool(m.Options["settled"]); settled {
 		// degraded is an answer too: the boot ended with a unit failed, which a stand-in may be.
-		if _, out, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, "systemctl list-jobs --no-legend --no-pager; systemctl is-system-running --wait || true; "+unitTimes); err == nil {
+		if _, out, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, "systemctl list-jobs --no-legend --no-pager; systemctl is-system-running --wait || true; "+unitTimes); err == nil {
 			m.RecordMs("boot_done", time.Since(t0))
 			m.Logf("the jobs left after the second login, and how the boot ended:\n%s", strings.TrimSpace(out))
 		}
-		if _, out, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, guestCheck); err == nil {
+		if _, out, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, guestCheck); err == nil {
 			for line := range strings.Lines(out) {
 				if f := strings.Fields(line); len(f) == 2 && slices.Contains([]string{"guest_busy", "guest_loop", "guest_exec"}, f[0]) {
 					if v, err := strconv.ParseFloat(f[1], 64); err == nil {
@@ -153,7 +148,7 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 			}
 		}
 	}
-	if phases, err := m.Key.LoginPhases(cid, xssh.KeyExchangeMLKEM768X25519); err == nil {
+	if phases, err := ws.Key.LoginPhases(ws.CID, xssh.KeyExchangeMLKEM768X25519); err == nil {
 		for _, p := range clientPhases {
 			m.RecordMs(p.Name, phases[p.Name])
 		}
@@ -169,7 +164,7 @@ func (sshFirst) Measure(ctx context.Context, m *Measurement) error {
 	}
 	// Whether sshd turns away a client with no ML-KEM, as the image's drop-in has it do. A release
 	// from before it lets one in, so this is counted rather than failed.
-	_, err = m.Key.Login(cid, xssh.KeyExchangeCurve25519)
+	_, err = ws.Key.Login(ws.CID, xssh.KeyExchangeCurve25519)
 	m.Record("curve25519_in", map[bool]float64{true: 1, false: 0}[err == nil])
 	// The prompt is usually there by now; it is waited for so the column is not empty.
 	for time.Now().Before(deadline) {

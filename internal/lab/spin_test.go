@@ -5,6 +5,7 @@ package lab
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,48 +25,57 @@ import (
 	"github.com/spin-stack/machine/machine"
 )
 
-// The login to spin's machine is a certificate of the experiment's CA for spin's owner principal,
-// the one spin's sshd lets in, and the CA is what the overlay installs as the user CA.
-func TestTheLoginToSpinsMachineIsTheOwnersCertificate(t *testing.T) {
+// certificateFor is the certificate line spin's runner writes for the public key login, an
+// authorized_keys line: one for root, signed by a CA of its own.
+func certificateFor(t *testing.T, login []byte) []byte {
+	t.Helper()
+	ca, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, _, _, err := xssh.ParseAuthorizedKey(login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &xssh.Certificate{Key: key, CertType: xssh.UserCert, ValidPrincipals: []string{"owner"}, ValidBefore: xssh.CertTimeInfinity}
+	if err := cert.SignCert(rand.Reader, ca.Signer); err != nil {
+		t.Fatal(err)
+	}
+	return xssh.MarshalAuthorizedKey(cert)
+}
+
+// A login to spin's machine is root's, with the certificate spin's runner wrote for the
+// experiment's key, in the machine's namespace; a line that is no certificate of that key is none.
+func TestTheLoginToSpinsMachineIsTheCertificateSpinsRunnerWrote(t *testing.T) {
 	k, err := NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert, ok := k.Certified().Signer.PublicKey().(*xssh.Certificate)
-	if !ok {
-		t.Fatal("the certified key offers no certificate")
+	line, net := certificateFor(t, k.public), &SpinNet{}
+	got, err := k.certified(line, net)
+	if err != nil {
+		t.Fatal(err)
 	}
-	checker := xssh.CertChecker{IsUserAuthority: func(a xssh.PublicKey) bool { return bytes.Equal(a.Marshal(), k.ca.Marshal()) }}
-	// sshd reads root's principals from its AuthorizedPrincipalsFile: the user here is that principal.
-	if _, err := checker.Authenticate(fakeConn{user: "spin-owner"}, cert); err != nil {
-		t.Errorf("spin's sshd would refuse it: %v", err)
+	if offered := xssh.MarshalAuthorizedKey(got.Signer.PublicKey()); !bytes.Equal(offered, line) || got.User() != "root" || got.net != net {
+		t.Errorf("the login offers %s as %s in %v; want spin's runner's certificate, as root, in the machine's namespace", offered, got.User(), got.net)
 	}
-	if !reflect.DeepEqual(cert.ValidPrincipals, []string{"spin-owner"}) {
-		t.Errorf("principals %v", cert.ValidPrincipals)
-	}
-	if got := k.caEdit().Files["/etc/ssh/spin_user_ca.pub"]; got != string(xssh.MarshalAuthorizedKey(k.ca)) {
-		t.Errorf("the overlay's user CA is %q", got)
-	}
-	if k.Signer == k.Certified().Signer {
-		t.Error("certifying the key changed every login's")
-	}
-	// sshd logs a certificate's serial: each login's is its own.
 	other, err := NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cert.Serial == other.Certified().Signer.PublicKey().(*xssh.Certificate).Serial {
-		t.Errorf("two logins' certificates are both serial %d", cert.Serial)
+	for name, tc := range map[string]struct {
+		line []byte
+		why  string
+	}{
+		"nothing read":                {nil, "reading the login's certificate"},
+		"a key":                       {k.public, "the login's certificate is a " + xssh.KeyAlgoMLDSA44Ed25519},
+		"a certificate for other key": {certificateFor(t, other.public), "logging in with the certificate"},
+	} {
+		if got, err := k.certified(tc.line, net); err == nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: certified = %+v, %v; want %q", name, got, err, tc.why)
+		}
 	}
 }
-
-// fakeConn is the connection metadata CertChecker reads: who logs in.
-type fakeConn struct {
-	xssh.ConnMetadata
-	user string
-}
-
-func (c fakeConn) User() string { return c.user }
 
 // spinRelease is a tree whose release spin-machine opens, with a swtpm, and the machine spin's
 // runner would make of it: everything the release decides as the release has it.
@@ -168,71 +178,6 @@ func TestSpinsMachineIsReadOnlyWhenTheLabKnowsAllOfIt(t *testing.T) {
 	}
 }
 
-// supervisorTools is a tree whose qemu-img, debugfs and e2fsck write their output and record their
-// arguments, except fails, which exits 1, and a spin with a supervisor's extension.
-func supervisorTools(t *testing.T, fails string) (*Tree, *Spin, string) {
-	t.Helper()
-	dir, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck"} {
-		body := "#!/bin/sh\necho " + tool + " \"$@\" >> " + calls + "\nfor a; do last=$a; done\n: > \"$last\"\n"
-		if tool == fails {
-			body = "#!/bin/sh\nexit 1\n"
-		}
-		write(t, filepath.Join(dir, "bin", tool), []byte(body))
-	}
-	spin := &Spin{Version: "v1", Dir: t.TempDir()}
-	write(t, spin.Supervisor(), []byte("spin's supervisor"))
-	sealed(t)
-	return &Tree{Dir: dir}, spin, calls
-}
-
-// The supervisor's stand-in is spin's extension with spinSupervisor in place of its binary, the
-// binary kept beside it, checked whole and handed read-only; a step that fails makes none.
-func TestTheSupervisorsStandInIsSpinsExtensionWithItsBinaryReplaced(t *testing.T) {
-	tree, spin, calls := supervisorTools(t, "")
-	dir := t.TempDir()
-	ext, err := standInSupervisor(tree, spin, dir)
-	if err != nil || ext != filepath.Join(dir, "supervisor.qcow2") {
-		t.Fatalf("standInSupervisor = %q, %v", ext, err)
-	}
-	if fi, err := os.Stat(ext); err != nil || fi.Mode().Perm() != 0o444 {
-		t.Errorf("the extension is %v, %v; want read-only", fi, err)
-	}
-	if got := read(t, filepath.Join(dir, "spin-supervisor")); got != spinSupervisor {
-		t.Errorf("the stand-in written is %q", got)
-	}
-	if got := read(t, filepath.Join(dir, "supervisor.debugfs")); !strings.HasPrefix(got, "ln /bin/spin-supervisor /bin/spin-supervisor.real\nunlink /bin/spin-supervisor\nwrite ") {
-		t.Errorf("debugfs was asked %q", got)
-	}
-	raw := filepath.Join(dir, "supervisor.raw")
-	wantCalls := "qemu-img convert -O raw " + spin.Supervisor() + " " + raw + "\n" +
-		"debugfs -w -f " + filepath.Join(dir, "supervisor.debugfs") + " " + raw + "\n" +
-		"e2fsck -fn " + raw + "\n" +
-		"qemu-img convert -f raw -O qcow2 " + raw + " " + ext + "\n"
-	if got := read(t, calls); got != wantCalls {
-		t.Errorf("the tools ran\n%s\nwant\n%s", got, wantCalls)
-	}
-	if _, err := os.Stat(raw); err == nil {
-		t.Error("the raw image was left behind")
-	}
-	for _, tool := range []string{"qemu-img", "debugfs", "e2fsck"} {
-		tree, spin, _ := supervisorTools(t, tool)
-		if ext, err := standInSupervisor(tree, spin, t.TempDir()); err == nil {
-			t.Errorf("with %s failing, the stand-in is %q", tool, ext)
-		}
-	}
-	for _, f := range []string{"spin-supervisor", "supervisor.debugfs"} {
-		tree, spin, _ := supervisorTools(t, "")
-		dir := t.TempDir()
-		if err := os.Mkdir(filepath.Join(dir, f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if ext, err := standInSupervisor(tree, spin, dir); err == nil || !strings.Contains(err.Error(), "writing") {
-			t.Errorf("with no %s written, the stand-in is %q, %v", f, ext, err)
-		}
-	}
-}
-
 // spin's control plane makes the shirudo bootstrap with the tree's e2fsprogs, where its signer
 // finds e2fsprogs and the config mkfs.ext4 reads, never the host's: a bench host's mkfs.ext4 is
 // 1.47.0, which shirudo-gen-image refuses (lab.yml 49821435475).
@@ -322,14 +267,14 @@ func TestASpinMachinesTPMIsTheOneSpinsRunnerEnrolled(t *testing.T) {
 func TestEachBootOfASpinMachineHasACopyOfTheEnrolledTPM(t *testing.T) {
 	enrolled := t.TempDir()
 	write(t, filepath.Join(enrolled, "tpm2-00.permall"), []byte("enrolled"))
-	m := &Measurement{Dir: t.TempDir(), spin: &spinMachine{tpm: enrolled}}
-	dir, err := m.spinTPM()
+	m := &Measurement{Dir: t.TempDir()}
+	dir, err := m.copyTPM(enrolled)
 	if err != nil || dir == enrolled || read(t, filepath.Join(dir, "tpm2-00.permall")) != "enrolled" {
-		t.Fatalf("spinTPM = %q, %v; want a copy of %s", dir, err, enrolled)
+		t.Fatalf("copyTPM = %q, %v; want a copy of %s", dir, err, enrolled)
 	}
 	write(t, filepath.Join(dir, "tpm2-00.permall"), []byte("booted"))
 	write(t, filepath.Join(dir, "written"), nil)
-	again, err := m.spinTPM()
+	again, err := m.copyTPM(enrolled)
 	if err != nil || again == dir || read(t, filepath.Join(again, "tpm2-00.permall")) != "enrolled" {
 		t.Errorf("the next boot's TPM = %q, %v; want the enrolled one again, beside %s", again, err, dir)
 	}
@@ -342,8 +287,7 @@ func TestEachBootOfASpinMachineHasACopyOfTheEnrolledTPM(t *testing.T) {
 	if read(t, filepath.Join(enrolled, "tpm2-00.permall")) != "enrolled" {
 		t.Error("a boot wrote to the TPM spin's runner enrolled")
 	}
-	m.spin.tpm = filepath.Join(enrolled, "none")
-	if _, err := m.spinTPM(); err == nil {
+	if _, err := m.copyTPM(filepath.Join(enrolled, "none")); err == nil {
 		t.Error("a TPM spin's runner did not enroll was copied")
 	}
 }
@@ -418,21 +362,11 @@ func TestAnExperimentMakesSpinsMachineWithTheSpinItWasGiven(t *testing.T) {
 		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || len(p.calls) != 1 {
 		t.Errorf("a run on the plain machine: %v, measuring %v", err, p.calls)
 	}
-	if !slices.Equal(p.certified, []bool{false}) || !slices.Equal(p.nets, []*SpinNet{nil}) {
-		t.Errorf("a login to the plain machine is certified: %v, in %v; want neither, in the lab's own namespace", p.certified, p.nets)
-	}
 	p = &spinProbe{recorder{phases: 1, rows: []string{"x"}}}
 	spin := spinMakes(t)
-	spin.Net = &SpinNet{calls: make(chan func())}
-	defer close(spin.Net.calls)
-	go func() {
-		for f := range spin.Net.calls {
-			f()
-		}
-	}()
 	if _, err := (Experiment{Probe: p, Trees: []*Tree{spinTree(t, "A", true)}, Reps: 1, Spin: func(context.Context) (*Spin, error) { return spin, nil },
-		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || !slices.Equal(p.certified, []bool{true}) || !slices.Equal(p.nets, []*SpinNet{spin.Net}) {
-		t.Errorf("a run on spin's machine: %v, its logins certified %v, in %v; want spin's, the owner's certificate, in spin's namespace", err, p.certified, p.nets)
+		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || len(p.calls) != 1 {
+		t.Errorf("a run on spin's machine: %v, measuring %v", err, p.calls)
 	}
 }
 
@@ -448,7 +382,7 @@ func TestSpinsMachineIsMadeWithSealedExtensionsAndItsEnrolledTPM(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealedAt := filepath.Join(dir, "sealed")
-	want := []string{filepath.Join(sealedAt, "supervisor.qcow2"), filepath.Join(sealedAt, "shirudo.qcow2")}
+	want := []string{filepath.Join(sealedAt, "spin-supervisor.qcow2"), filepath.Join(sealedAt, "shirudo.qcow2")}
 	if !slices.Equal(*asked, want) {
 		t.Errorf("fs-verity was turned on for %q, want %q", *asked, want)
 	}
@@ -457,10 +391,8 @@ func TestSpinsMachineIsMadeWithSealedExtensionsAndItsEnrolledTPM(t *testing.T) {
 			t.Errorf("%s is %v, %v; want read-only", ext, fi, err)
 		}
 	}
-	for _, left := range []string{"supervisor.qcow2", "shirudo.qcow2"} {
-		if _, err := os.Stat(filepath.Join(dir, left)); err == nil {
-			t.Errorf("%s was left beside its sealed copy", left)
-		}
+	if got := read(t, filepath.Join(sealedAt, "spin-supervisor.qcow2")); got != "spin's supervisor" || read(t, spin.Supervisor()) != got {
+		t.Errorf("the supervisor's extension is %q; want spin's own, which the next machine is made with too", got)
 	}
 	if sm.tpm != filepath.Join(dir, "state", "tpm") || sm.dir != dir {
 		t.Errorf("the machine's TPM is %q in %q, want the one spin's runner enrolled under its state", sm.tpm, sm.dir)
@@ -555,16 +487,17 @@ func TestSpinsMachineIsBootedAsOneLaunchOfItsSpec(t *testing.T) {
 	tree.Manifest.Boot = []string{"--tree"}
 	o := spinShape()
 	o["flags"] = "--run"
-	got := sm.bootArgs(tree, o, "/o.qcow2", "/tpm", "/q", 11, "--console", "file:/dev/stdout")
-	want := []string{"boot", "--spec", "/m/spec.json", "--release", tree.Dir, "--disk", "/o.qcow2", "--disk-serial", "root",
-		"--tpm", "/tpm", "--qmp", "/q", "--vsock-cid", "11", "--extension", "supervisor=/m/supervisor.qcow2",
-		"--extension", "shirudo=/m/shirudo.qcow2", "--append", "lab.b=2", "--console", "file:/dev/stdout", "--run", "--tree"}
+	o["nic"] = "true"
+	got := sm.launchArgs(tree, o, "/tpm", "/q", 11, append(sm.diskArgs("/o.qcow2"), "--console", "file:/dev/stdout")...)
+	want := []string{"boot", "--spec", "/m/spec.json", "--release", tree.Dir, "--tpm", "/tpm", "--qmp", "/q", "--vsock-cid", "11",
+		"--tap", "spin0", "--append", "lab.b=2", "--disk", "/o.qcow2", "--disk-serial", "root", "--extension", "supervisor=/m/supervisor.qcow2",
+		"--extension", "shirudo=/m/shirudo.qcow2", "--console", "file:/dev/stdout", "--run", "--tree"}
 	if !slices.Equal(got, want) {
-		t.Errorf("bootArgs =\n%q\nwant\n%q", got, want)
+		t.Errorf("launchArgs =\n%q\nwant\n%q", got, want)
 	}
 	tree.Manifest.Append = ""
-	if got := sm.bootArgs(tree, spinShape(), "/o", "/t", "/q", 9); slices.Contains(got, "--append") {
-		t.Errorf("a tree with no parameters of its own is booted with %q", got)
+	if got := sm.launchArgs(tree, spinShape(), "/t", "/q", 9); slices.Contains(got, "--append") || slices.Contains(got, "--tap") {
+		t.Errorf("a tree with no parameters of its own, with no NIC, is booted with %q", got)
 	}
 }
 
@@ -584,7 +517,7 @@ func TestSpinsMachineIsMadeOnlyWhenTheTreeBootsItAsSpinMadeIt(t *testing.T) {
 		t.Errorf("the Spec written for the boot is %+v, %v; want spin's %+v", spec, err, sm.Spec)
 	}
 	asked := strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
-	want := append([]string{"args"}, sm.bootArgs(tree, spinShape(), tree.Rootfs(), "-", filepath.Join(dir, "check.qmp"), 3)[1:]...)
+	want := append([]string{"args"}, sm.launchArgs(tree, spinShape(), "-", filepath.Join(dir, "check.qmp"), 3, sm.diskArgs(tree.Rootfs())...)[1:]...)
 	if !slices.Equal(asked, want) {
 		t.Errorf("the tree's spin-machine was asked %q, want %q: its command line, booting nothing", asked, want)
 	}
@@ -606,95 +539,145 @@ func TestSpinsMachineIsMadeOnlyWhenTheTreeBootsItAsSpinMadeIt(t *testing.T) {
 	}
 }
 
-// A probe's boot is spin's machine launched as a start launches it - spin's Spec, the workspace's
-// own TPM, the probe's launch flags - with spin's runner asked for the guest's handoff, which a
-// measurement waits for; on the lab's machine it is the lab's boot with the login's init.
-func TestABootIsSpinsLaunchOfItsSpecOrTheLabsOwn(t *testing.T) {
-	tree := spinTree(t, "A", true)
-	_, sm := spinRelease(t)
-	sm.spec, sm.plan, sm.tpm = "/m/spec.json", "/m/plan.json", t.TempDir()
+// onSpins is a Measurement on spin's machine of a tree whose spin-machine is the script boots, with
+// a runner that says what it was asked, one line a verb, in the file returned, certifies the
+// experiment's login and serves on (carry), and otherwise runs the script verbs.
+func onSpins(t *testing.T, boots, verbs string) (*Measurement, string) {
+	t.Helper()
+	tree, sm := spinTree(t, "A", true), &spinMachine{Root: "root", spec: "/m/spec.json", plan: "/m/plan.json", tpm: t.TempDir()}
+	write(t, tree.SpinMachine(), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+tree.SpinMachine()+".args\n"+boots+"\n"))
+	key, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	spin := &Spin{Dir: t.TempDir()}
-	write(t, spin.Runner(), []byte("#!/bin/sh\n[ \"$*\" = \"lab handoff --plan /m/plan.json --cid 11\" ]\n"))
-	m := &Measurement{Tree: tree, Options: spinShape(), Dir: t.TempDir(), Key: &Key{}, Spin: spin, spin: sm, log: io.Discard}
-	defer func() {
+	cert, asked := filepath.Join(spin.Dir, "cert"), filepath.Join(spin.Dir, "asked")
+	write(t, cert, certificateFor(t, key.public))
+	write(t, spin.Runner(), []byte("#!/bin/sh\necho \"$*\" >> "+asked+"\n"+verbs+"\n[ \"$2\" = carry ] && cat "+cert+" && exec sleep 300\nexit 0\n"))
+	m := &Measurement{Tree: tree, Options: spinShape(), Dir: t.TempDir(), Key: key, Spin: spin, spin: sm, log: io.Discard}
+	t.Cleanup(func() {
 		for _, f := range m.cleanup {
 			f()
 		}
-	}()
-	ws := Workspace{Overlay: "/o.qcow2", tpm: "/tpm1"}
-	mc, handedOff, err := m.Boot(t.Context(), nil, ws, 11, "/q", "--console", "file:/c")
+	})
+	return m, asked
+}
+
+// A workspace on spin's machine has what a start gives one before its launch: a root with nothing
+// of the lab's in it, a TPM of its own, and spin's runner serving its guest its run, with the login
+// it certified. Its machine is then launched as a start launches it - spin's Spec, the workspace's
+// own, the probe's launch flags - with spin's runner asked for the guest's handoff, and the runner
+// serves until the machine is stopped.
+func TestABootIsSpinsLaunchOfItsSpecServedByItsRunner(t *testing.T) {
+	m, asked := onSpins(t, "", "")
+	ws, err := m.Workspace(t.Context(), "o.qcow2") // an edit of its overlay would want root
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := fmt.Sprint(ws.CID)
+	carry := strings.Fields(read(t, asked))
+	if want := []string{"lab", "carry", "--cid", cid, "--login"}; len(carry) != 6 || !slices.Equal(carry[:5], want) || read(t, carry[5]) != string(m.Key.public) {
+		t.Errorf("spin's runner was asked %q; want %q with the experiment's key", carry, want)
+	}
+	if _, certified := ws.Key.Signer.PublicKey().(*xssh.Certificate); !certified || ws.Overlay != filepath.Join(m.Dir, "o.qcow2") || filepath.Dir(ws.tpm) != m.Dir {
+		t.Errorf("the workspace is %+v; want it logged into with a certificate, with a TPM of its own", ws)
+	}
+	mc, handedOff, err := m.Boot(nil, ws, "/q", "--console", "file:/c")
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-mc.Done()
-	asked := strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
-	if want := sm.bootArgs(tree, spinShape(), "/o.qcow2", "/tpm1", "/q", 11, "--console", "file:/c"); !slices.Equal(asked, want) {
-		t.Errorf("spin's machine was booted with %q, want %q", asked, want)
+	booted := strings.Split(strings.TrimSpace(read(t, m.Tree.SpinMachine()+".args")), "\n")
+	if want := m.spin.launchArgs(m.Tree, m.Options, ws.tpm, "/q", ws.CID, append(m.spin.diskArgs(ws.Overlay), "--console", "file:/c")...); !slices.Equal(booted, want) {
+		t.Errorf("spin's machine was booted with %q, want %q", booted, want)
 	}
-	if err := handedOff(); err != nil {
-		t.Errorf("a guest spin's runner saw hand off: %v", err)
+	if err := handedOff(); err != nil || !strings.HasSuffix(read(t, asked), "\nlab handoff --plan /m/plan.json --cid "+cid+"\n") {
+		t.Errorf("the guest's handoff: %v; spin's runner was asked %q", err, read(t, asked))
 	}
-	if _, handedOff, err := m.Boot(t.Context(), nil, ws, 12, "/q"); err != nil || !isMiss(handedOff()) {
-		t.Errorf("a guest spin's runner did not see hand off is not lost: %v", err)
+	select {
+	case <-ws.carry.ended:
+		t.Errorf("spin's runner stopped serving the guest with its machine not stopped: %v", ws.carry.lost)
+	default:
 	}
+	mc.Stop()
+	<-ws.carry.ended
+}
 
+// The lab's machine is booted by the lab's own flags with the login's init, logged into with the
+// experiment's key, and hands off as its init does.
+func TestABootOfTheLabsMachineIsTheLabsOwn(t *testing.T) {
+	m, asked := onSpins(t, "", "")
 	m.spin, m.Options = nil, Options{"memory": "2048", "cpus": "1", "max-memory": "0", "max-cpus": "0", "hotplug-disks": "0"}
-	mc, handedOff, err = m.Boot(t.Context(), nil, Workspace{Overlay: "/o.qcow2"}, 13, "/q", "--console", "file:/c")
+	mc, handedOff, err := m.Boot(nil, &Workspace{Overlay: "/o.qcow2", CID: 13, Key: m.Key}, "/q", "--console", "file:/c")
 	if err != nil || handedOff() != nil {
 		t.Fatalf("the lab's machine: %v", err)
 	}
 	<-mc.Done()
-	asked = strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
-	if want := m.BootArgs("/o.qcow2", "--vsock-cid", "13", "--qmp", "/q", "--append", tree.Cmdline("/sbin/init"), "--console", "file:/c"); !slices.Equal(asked, want) {
-		t.Errorf("the lab's machine was booted with %q, want %q", asked, want)
+	booted := strings.Split(strings.TrimSpace(read(t, m.Tree.SpinMachine()+".args")), "\n")
+	if want := m.BootArgs("/o.qcow2", "--vsock-cid", "13", "--qmp", "/q", "--append", m.Tree.Cmdline("/sbin/init"), "--console", "file:/c"); !slices.Equal(booted, want) {
+		t.Errorf("the lab's machine was booted with %q, want %q", booted, want)
+	}
+	mc.Stop()
+	if _, err := os.Stat(asked); err == nil {
+		t.Errorf("spin's runner was asked %q of the lab's machine", read(t, asked))
 	}
 }
 
-// A guest spin's runner could not hand off loses its measurement as soon as the runner says so, with
-// what it said, whatever the probe is waiting for: a login that will never come, or the machine,
-// which is stopped. spin v20261219.01's runner refused every guest at once, and the lab said 60 s
-// later that sshd never accepted (lab 50527147282).
-func TestAGuestNotHandedOffIsLostAtOnce(t *testing.T) {
-	tree := spinTree(t, "A", true)
-	write(t, tree.SpinMachine(), []byte("#!/bin/sh\nexec sleep 300\n"))
-	_, sm := spinRelease(t)
-	spin := &Spin{Dir: t.TempDir()}
-	write(t, spin.Runner(), []byte("#!/bin/sh\necho 'no namespace of its own' >&2; exit 1\n"))
-	for name, wait := range map[string]func(*Measurement, *Machine, func() error) error{
-		"a first login": func(m *Measurement, mc *Machine, _ func() error) error {
-			_, err := m.firstLogin(mc, 11, time.Now(), time.Now().Add(time.Minute), "true")
-			return err
-		},
-		"a login": func(m *Measurement, mc *Machine, _ func() error) error {
-			_, err := m.Key.LoggedIn(mc, 11, time.Now())
-			return err
-		},
-		"the handoff": func(_ *Measurement, _ *Machine, handedOff func() error) error { return handedOff() },
-		"the machine": func(_ *Measurement, mc *Machine, _ func() error) error {
+// A workspace spin's runner does not serve is none, and the runner's own words say why.
+func TestAWorkspaceSpinsRunnerDoesNotServeIsNone(t *testing.T) {
+	m, _ := onSpins(t, "", "echo 'no vsock of its own' >&2; exit 1")
+	if ws, err := m.Workspace(t.Context(), "o.qcow2"); err == nil || !strings.Contains(err.Error(), "certified no login") || !strings.Contains(err.Error(), "exit status 1: no vsock of its own") {
+		t.Errorf("Workspace = %+v, %v; want none, saying what spin's runner said", ws, err)
+	}
+}
+
+// A verb of spin's runner's that fails beside a machine loses its measurement as soon as it says so,
+// with what it said, whatever the probe is waiting for: a login that will never come, or the
+// machine, which is stopped. spin v20261219.01's runner refused every guest's handoff at once, and
+// the lab said 60 s later that sshd never accepted (lab 50527147282).
+func TestAVerbOfSpinsRunnerThatFailsLosesItsMeasurementAtOnce(t *testing.T) {
+	for _, waits := range []struct {
+		name string
+		wait func(*Measurement, *Machine, *Workspace) error
+	}{
+		{"the machine", func(_ *Measurement, mc *Machine, _ *Workspace) error {
 			select {
 			case <-mc.Done():
 				return mc.Exited()
 			case <-time.After(5 * time.Second):
 				return errors.New("it still runs")
 			}
-		},
+		}},
+		{"a first login", func(m *Measurement, mc *Machine, ws *Workspace) error {
+			_, err := m.firstLogin(mc, ws, time.Now(), time.Now().Add(time.Minute), "true")
+			return err
+		}},
+		{"a login", func(_ *Measurement, mc *Machine, ws *Workspace) error {
+			_, err := ws.Key.LoggedIn(mc, ws.CID, time.Now())
+			return err
+		}},
 	} {
-		key, err := NewKey()
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := &Measurement{Tree: tree, Options: spinShape(), Dir: t.TempDir(), Key: key, Spin: spin, spin: sm, log: io.Discard}
-		t0 := time.Now()
-		mc, handedOff, err := m.Boot(t.Context(), nil, Workspace{Overlay: "/o.qcow2", tpm: "/tpm1"}, 11, "/q")
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = wait(m, mc, handedOff)
-		if took := time.Since(t0); !isMiss(err) || !strings.Contains(err.Error(), "hand off: exit status 1: no namespace of its own") || took > 30*time.Second {
-			t.Errorf("waiting for %s: %v after %v; want a miss at once saying what spin's runner said", name, err, took)
-		}
-		for _, f := range m.cleanup {
-			f()
+		for verb, lost := range map[string]struct{ fails, why string }{
+			"handoff": {"[ $2 = handoff ] && echo 'no guest' >&2 && exit 1", "did not see the guest hand off: exit status 1: no guest"},
+			"carry":   {"[ $2 = carry ] && cat ${0%/usr/*}/cert && sleep 0.2 && echo 'no port' >&2 && exit 1", "stopped serving the guest's run: exit status 1: no port"},
+		} {
+			m, _ := onSpins(t, "exec sleep 300", lost.fails)
+			ws, err := m.Workspace(t.Context(), "o.qcow2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t0 := time.Now()
+			mc, handedOff, err := m.Boot(nil, ws, "/q")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = waits.wait(m, mc, ws)
+			if took := time.Since(t0); !isMiss(err) || !strings.Contains(err.Error(), lost.why) || took > 30*time.Second {
+				t.Fatalf("%s failing, waiting for %s: %v after %v; want a miss at once saying %q", verb, waits.name, err, took, lost.why)
+			}
+			if err := handedOff(); (err != nil) != (verb == "handoff") {
+				t.Errorf("%s failing: the handoff is %v", verb, err)
+			}
 		}
 	}
 }

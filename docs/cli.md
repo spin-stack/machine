@@ -355,15 +355,23 @@ table and record says the shape it measured. A record that names none booted tha
 (`--opt machine=shirudo` or `--opt machine=plain`): the one spin's runner makes, booted with
 `spin-machine boot --spec`, which a tree's spin-machine needs (`--spin-machine here` until a
 release has it). Every other probe's About says why it does not (docs/measuring.md, rule 2).
-spin's runner hands off a guest only in a network namespace whose vsock is its own (spin
-v20261219.01), so spin's machine is booted, handed off and logged into in one of the lab's
-(`internal/lab/spinnet.go`). Only root makes it: a `lab run` that boots spin's machine, `lab ladder`
-and `releases measure` run themselves again through sudo, make it, and are their user again before
-they do anything else. The host needs a kernel with vsock namespaces (7.0 on).
+spin's runner reaches and serves a guest only in a network namespace whose vsock is its own, one
+guest in each, so each of spin's machines is booted, served, handed off and logged into in one of
+the lab's (`internal/lab/spinnet.go`). Only root makes them: a `lab run` that boots spin's machine,
+`lab ladder` and `releases measure` run themselves again through sudo, and are their user again
+before they do anything else, but for the one thread that makes and enters those namespaces. The
+host needs a kernel with vsock namespaces (7.0 on).
+The login to spin's machine is its supervisor's (#1153). Before the launch the lab starts `runner lab
+carry`, which serves the guest its run and a control plane, and writes a certificate for the lab's
+key. The supervisor registers, installs the run's user CA and only then joins a connection to sshd.
+`sshd_accepts` is that answer, and the login is root's with the certificate. Nothing is written in
+the root for it. With a script that only installed a CA and forwarded, as the lab had before, the first
+login reads 278.4 ms [266.5, 292.6] less (lab 50549309103, 40 a side): a number from before this
+supervisor is not comparable with one from after.
 spin's machine has the NIC a workspace has (#1150), unless `--opt nic=false`: the lab makes a TAP of
-its user in that namespace at the MTU of the host's uplink, asks spin's runner for the machine with
-`runner lab machine --tap`, and boots each measurement with `spin-machine boot --spec --tap` on a
-TAP of its own. Sudo makes each TAP. The NIC costs the first login 17.4 ms [11.1, 25.2] (lab
+its user in the machine's namespace at the MTU of the host's uplink, asks spin's runner for the
+machine with `runner lab machine --tap`, and boots each measurement with `spin-machine boot --spec
+--tap` on a TAP of its own. Sudo makes each TAP. The NIC costs the first login 17.4 ms [11.1, 25.2] (lab
 50545752528, 20 a side), all of it before sshd accepts.
 
 The machine is otherwise shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
@@ -388,7 +396,7 @@ Two options make a boot spin's after it starts as well. `plugged=MIB` (default 0
 through virtio-mem right after its start, as spin sizes a workspace that holds more than the
 memory it boots, before handing it its filesystem. The least workspace holds 2048 MiB, the memory
 it boots, and spin plugs nothing for it (spin-stack/spin#1660). `login=spin`, the default, logs
-in as spin does: as root, through a forwarder from vsock to `ssh.service` on 127.0.0.1:22 (`internal/lab/login.go`, `spinsPath`), installed as
+in as spin does. On the lab's machine that is stood in for: as root, through a forwarder from vsock to `ssh.service` on 127.0.0.1:22 (`internal/lab/login.go`, `spinsPath`), installed as
 `spin-supervisor.service`, the unit it stands for, so the image starts it as it starts spin's, with
 spin's host key handed
 over before systemd starts, as spin's vminitd hands it over (`Key.handoff`), so the image's host-key

@@ -15,7 +15,7 @@ import (
 // clientPhases are the parts of one login a client can see, in the order they end, each a metric:
 // how long after the one before it the client saw its end. They add up to the login.
 var clientPhases = []Metric{
-	{"login_dial", "ms", "the vsock connect returning"},
+	{"login_dial", "ms", "the vsock connect returning; on spin's machine, its supervisor's answer too, once it has dialled sshd"},
 	{"login_ident", "ms", "the server's version line arriving: sshd starting a session for the connection"},
 	{"login_kex", "ms", "the server's key exchange reply, verified: the key exchange"},
 	{"login_query", "ms", "the server saying it would take the key: sshd checking the key, and on spin's login its certificate"},
@@ -33,7 +33,7 @@ type clientMarks [7]time.Time
 func (k *Key) LoginPhases(cid uint32, kex string) (map[string]time.Duration, error) {
 	var at clientMarks
 	t0 := time.Now()
-	conn, err := dialVsock(k.net, cid)
+	conn, err := k.dial(cid, t0.Add(HandshakeWait))
 	if err != nil {
 		return nil, err
 	}

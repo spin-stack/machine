@@ -16,8 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	xssh "golang.org/x/crypto/ssh"
 )
 
 // recorder is a probe that boots nothing: it records which measurement it was asked for, in which
@@ -31,9 +29,6 @@ type recorder struct {
 	fail    string // tree/row/rep/phase whose measurement stops the experiment
 	refuse  string // tree/row/rep/phase whose measurement refuses its tree
 	spins   []bool // each measurement's key, whether it logs in by spin's path
-	// certified is each measurement's key, whether it logs in with the owner's certificate.
-	certified []bool
-	nets      []*SpinNet // where each measurement's key logs in
 }
 
 func (r *recorder) Name() string  { return "recorder" }
@@ -55,11 +50,6 @@ func (r *recorder) Measure(_ context.Context, m *Measurement) error {
 	at := fmt.Sprintf("%s/%s/%d/%d", m.Tree.Name(), m.Row, m.Rep, m.Phase)
 	r.calls = append(r.calls, at)
 	r.spins = append(r.spins, m.Key != nil && m.Key.SpinsPath)
-	if m.Key != nil {
-		_, cert := m.Key.Signer.PublicKey().(*xssh.Certificate)
-		r.certified = append(r.certified, cert)
-		r.nets = append(r.nets, m.Key.net)
-	}
 	switch at {
 	case r.miss:
 		m.Detail("k", 1) // as exits records its sites before the Miss that loses them

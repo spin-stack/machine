@@ -41,15 +41,16 @@ stand, where their time goes, and what was kept, rejected and is open are in
    a lead.
    **Boot what spin boots.** The default of `ssh-first`, `density`, `usage` and `exits` is
    `machine=spin`: the machine made by the spin
-   release versions.yaml pins (`spin`), with its vminitd initrd, its Spec, its TPM and its Handoff,
-   all by spin's own `runner lab` (internal/lab/spin.go, #1148), and booted as one launch of that
+   release versions.yaml pins (`spin`), with its vminitd initrd, its Spec, its TPM, its Handoff and
+   its supervisor, which spin's runner serves a run and a control plane, all by spin's own `runner
+   lab` (internal/lab/spin.go, #1148, #1153), and booted as one launch of that
    Spec (`spin-machine boot --spec`), the lab giving only each launch's own. A win on machine's own dracut or
    plain machine is a lead until it moves `machine=spin`: #1067, #1066 and #686 won there and did
    not reach a workspace. Every other probe's About says why it boots the lab's machine: a flag
    that changes what spin's Spec fixes (`--profile`, `--qemu`, a traceable tree's lockdown, the
    bootchart's initrd), a QEMU held for another process to start (`--held`), or a restore, which
    spin's resume path takes (#1152). What the lab still does not boot as spin does is each an
-   issue (#1152, #1153, #1155).
+   issue (#1152, #1155).
 3. **Compare only inside one interleaved run.** The arms of a comparison boot in turn on one
    host, 20 boots or more each, in one lab run. Two runs are two machines: never subtract a
    number in one run from a number in another. Runs may go at once, each on its own bench

@@ -179,7 +179,7 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 	if err != nil {
 		return err
 	}
-	ws, err := m.Workspace("overlay.qcow2")
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -189,20 +189,14 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 		return fmt.Errorf("tracing QEMU's KVM_SET_CLOCK on the host: %w", err)
 	}
 	defer func() { _, _ = asRootSh(setClockScript(false)) }()
-	cid := NewCID()
 	var mono unix.Timespec
 	t0 := time.Now()
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &mono); err != nil {
 		return err
 	}
 	qmp := filepath.Join(m.Socks, "m.qmp")
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, qmp)
+	mc, handedOff, err := m.Boot(nil, ws, qmp)
 	if err != nil {
-		if mc != nil {
-			mc.Stop()
-		}
 		return err
 	}
 	deadline := t0.Add(60 * time.Second)
@@ -211,7 +205,7 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 	plugged := m.Plug(qmp)
 	defer mc.Stop()
 
-	if _, err := m.firstLogin(mc, cid, t0, deadline, ledgerCommand); err != nil {
+	if _, err := m.firstLogin(mc, ws, t0, deadline, ledgerCommand); err != nil {
 		return err
 	}
 	login := time.Since(t0)
@@ -234,10 +228,10 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 		return Miss("%v", err)
 	}
 	asRoot := ""
-	if m.Key.User() != "root" {
+	if ws.Key.User() != "root" {
 		asRoot = "sudo -n "
 	}
-	trips, err := m.Key.trips(cid, asRoot+"sh "+ledgerSync, ledgerTrips, t0)
+	trips, err := ws.Key.trips(ws.CID, asRoot+"sh "+ledgerSync, ledgerTrips, t0)
 	if err != nil {
 		return Miss("no markers for the kernel's clock: %v", err)
 	}
@@ -248,7 +242,7 @@ func (ledgerProbe) Measure(ctx context.Context, m *Measurement) error {
 		{"journal", asRoot + "journalctl -b -o short-monotonic --no-pager"},
 		{"units", asRoot + "sh " + ledgerUnits},
 	} {
-		if _, fetched[f.name], err = m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, f.command); err != nil {
+		if _, fetched[f.name], err = ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, f.command); err != nil {
 			return Miss("fetching the %s: %v", f.name, err)
 		}
 	}
@@ -418,7 +412,7 @@ func traceDropped(stats string) int {
 // saying when each request left and its answer arrived, in ms from t0.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (k *Key) trips(cid uint32, command string, n int, t0 time.Time) ([]Trip, error) {
-	conn, err := dialVsock(k.net, cid)
+	conn, err := k.dial(cid, time.Now().Add(HandshakeWait))
 	if err != nil {
 		return nil, err
 	}

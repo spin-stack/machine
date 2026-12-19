@@ -90,7 +90,7 @@ func (m *Measurement) bootCrowd(ctx context.Context, n int, load string, nice in
 		}
 	}
 	for i := range n {
-		mc, cid, _, err := m.bootLoggedIn(ctx, fmt.Sprintf("crowd%d.qcow2", i))
+		mc, ws, _, err := m.bootLoggedIn(ctx, fmt.Sprintf("crowd%d.qcow2", i))
 		if mc != nil {
 			crowd = append(crowd, mc)
 		}
@@ -101,7 +101,7 @@ func (m *Measurement) bootCrowd(ctx context.Context, n int, load string, nice in
 			// One busy loop a vCPU, left running in the background: nohup, so the session's end
 			// does not take it.
 			busy := `for c in $(seq "$(nproc)"); do nohup sh -c 'while :; do :; done' >/dev/null 2>&1 & done`
-			if _, _, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, busy); err != nil {
+			if _, _, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, busy); err != nil {
 				return stop, Miss("crowd workspace %d took no load: %v", i, err)
 			}
 		}
@@ -134,29 +134,28 @@ func renice(pid, nice int) error {
 }
 
 // bootLoggedIn boots one more of the tree's workspaces, sized as spin sizes one (Plug), and returns
-// it, for the caller to end, with its vsock CID and how long after the moment before its exec it was
+// it, for the caller to end, with its workspace and how long after the moment before its exec it was
 // logged into. A machine that started is returned with any error.
 // mutate-lane: TestEveryProbeMeasuresATree, whose density crowds boot real machines: an overlay a
 // test can make here is edited through NBD, which only the VM lane has.
-func (m *Measurement) bootLoggedIn(ctx context.Context, name string) (*Machine, uint32, time.Duration, error) {
-	ws, err := m.Workspace(name)
+func (m *Measurement) bootLoggedIn(ctx context.Context, name string) (*Machine, *Workspace, time.Duration, error) {
+	ws, err := m.Workspace(ctx, name)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, nil, 0, err
 	}
-	cid := NewCID()
 	qmp := filepath.Join(m.Socks, name+".qmp")
 	t0 := time.Now()
-	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, qmp, "--console", "file:"+m.Dir+"/"+name+".console")
+	mc, handedOff, err := m.Boot(nil, ws, qmp, "--console", "file:"+m.Dir+"/"+name+".console")
 	if err != nil {
-		return mc, 0, 0, err
+		return mc, ws, 0, err
 	}
 	plugged := m.Plug(qmp)
-	login, err := m.Key.LoggedIn(mc, cid, t0)
+	login, err := ws.Key.LoggedIn(mc, ws.CID, t0)
 	if err != nil {
-		return mc, 0, 0, err
+		return mc, ws, 0, err
 	}
 	if err := plugged(); err != nil {
-		return mc, 0, 0, err
+		return mc, ws, 0, err
 	}
-	return mc, cid, login, handedOff()
+	return mc, ws, login, handedOff()
 }

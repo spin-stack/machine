@@ -155,7 +155,7 @@ func (exitsProbe) Measure(ctx context.Context, m *Measurement) error {
 	if m.Keep == "" {
 		return fmt.Errorf("the exits probe keeps its histograms, and the experiment names no directory to keep them in")
 	}
-	ws, err := m.Workspace("overlay.qcow2")
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -166,20 +166,15 @@ func (exitsProbe) Measure(ctx context.Context, m *Measurement) error {
 	}
 	defer func() { _, _ = asRootSh(exitsScript(true)) }()
 
-	cid := NewCID()
 	sock := filepath.Join(m.Socks, "m.qmp")
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	t0 := time.Now()
-	mc, handedOff, err := m.Boot(ctx, nil, ws, cid, sock)
-	if mc != nil {
-		defer mc.Stop()
-	}
+	mc, handedOff, err := m.Boot(nil, ws, sock)
 	if err != nil {
 		return err
 	}
+	defer mc.Stop()
 	plugged := m.Plug(sock)
-	login, err := m.Key.LoggedIn(mc, cid, t0)
+	login, err := ws.Key.LoggedIn(mc, ws.CID, t0)
 	if err != nil {
 		return err
 	}
@@ -199,9 +194,9 @@ func (exitsProbe) Measure(ctx context.Context, m *Measurement) error {
 	if err := handedOff(); err != nil {
 		return err
 	}
-	statsCtx, cancelStats := context.WithTimeout(ctx, 30*time.Second)
-	defer cancelStats()
-	stats, err := readKVMStats(statsCtx, sock)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	stats, err := readKVMStats(ctx, sock)
 	if err != nil {
 		return err
 	}
@@ -211,10 +206,10 @@ func (exitsProbe) Measure(ctx context.Context, m *Measurement) error {
 	}
 
 	asRoot := ""
-	if m.Key.User() != "root" {
+	if ws.Key.User() != "root" {
 		asRoot = "sudo -n "
 	}
-	_, kallsyms, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, asRoot+"awk '$2 ~ /^[tT]$/' /proc/kallsyms")
+	_, kallsyms, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, asRoot+"awk '$2 ~ /^[tT]$/' /proc/kallsyms")
 	if err != nil {
 		return Miss("reading the guest's kallsyms: %v", err)
 	}
@@ -223,7 +218,7 @@ func (exitsProbe) Measure(ctx context.Context, m *Measurement) error {
 		m.Detail("site\x00"+st.Reason+" "+st.Function, float64(st.Count))
 	}
 	if strings.Contains(m.Tree.Manifest.Append, "ftrace=") {
-		_, trace, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, asRoot+"sh -c 'T=/sys/kernel/tracing; mountpoint -q $T || mount -t tracefs tracefs $T; echo 0 > $T/tracing_on; cat $T/trace'")
+		_, trace, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, asRoot+"sh -c 'T=/sys/kernel/tracing; mountpoint -q $T || mount -t tracefs tracefs $T; echo 0 > $T/tracing_on; cat $T/trace'")
 		if err != nil {
 			return Miss("fetching the guest's trace: %v", err)
 		}
