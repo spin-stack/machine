@@ -264,21 +264,29 @@ func (saved Hardware) differences(here Hardware) []Difference {
 		}
 		ds = append(ds, d)
 	}
-	named := make(map[string]bool, len(ds))
-	for _, d := range ds {
-		named[d.Part] = true
-	}
-	ds = slices.DeleteFunc(ds, func(d Difference) bool { return underADifference(d.Part, named) })
 	slices.SortFunc(ds, func(a, b Difference) int { return strings.Compare(a.Part, b.Part) })
-	return ds
+	return withoutParts(ds)
 }
 
-// underADifference is whether a part "a b" belongs to a part "a" that is itself a difference.
-func underADifference(name string, named map[string]bool) bool {
-	for i := range len(name) {
-		if name[i] == ' ' && named[name[:i]] {
-			return true
+// withoutParts is ds, sorted by part, less each part "a b" that belongs to a part "a" that is itself a
+// difference.
+//
+// Sorted, the parts whose names start with another's follow it, so over, the kept parts the last
+// name starts with, each starting with the one before, is all a name is compared with: the names are
+// read once, where asking of each space in one whether a part ends there is the square of a name
+// full of them.
+func withoutParts(ds []Difference) []Difference {
+	var kept []Difference
+	var over []string
+	for _, d := range ds {
+		for len(over) > 0 && !strings.HasPrefix(d.Part, over[len(over)-1]) {
+			over = over[:len(over)-1]
 		}
+		if len(over) > 0 && strings.HasPrefix(d.Part[len(over[len(over)-1]):], " ") {
+			continue
+		}
+		kept = append(kept, d)
+		over = append(over, d.Part)
 	}
-	return false
+	return kept
 }
