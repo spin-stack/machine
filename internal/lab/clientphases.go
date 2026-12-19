@@ -45,6 +45,7 @@ func (k *Key) LoginPhases(cid uint32, kex string) (map[string]time.Duration, err
 	}
 	config := k.config(kex)
 	config.Auth = []xssh.AuthMethod{xssh.PublicKeys(markedSigner{ms, &at[3]})}
+	// codeql[go/insecure-hostkeycallback] as config's own: vsock reaches only this host's guest, and no key is there to check.
 	config.HostKeyCallback = func(string, net.Addr, xssh.PublicKey) error { at[2] = time.Now(); return nil }
 	client, err := Handshake(&firstRead{Conn: conn, at: &at[1]}, cid, config, time.Now().Add(HandshakeWait))
 	if err != nil {
