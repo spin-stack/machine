@@ -690,11 +690,11 @@ func (m *QEMU) removeSet(ctx context.Context, set int) error {
 
 // ErrNoAnswer is a QEMU whose monitor did not answer, within answerWait or the caller's deadline if
 // that is later, what a checkpoint or a resume asked of it to let go of a descriptor or to undo a
-// migration that failed (answered), or what an attach asked to hand it an image or to undo the
-// attach: its main loop is held at least that long, the guest may be
+// migration that failed (answered), what an attach asked to hand it an image or to undo the attach,
+// or what a detach asked to let go of one: its main loop is held at least that long, the guest may be
 // paused with no one to continue it, and the caller stops the machine, as Process.Stop does one
-// that does not answer in the same time. Checkpoint, Resume, AttachDisk and Boot can return it;
-// Checkpoint returns it with the Saved of a migration that completed before QEMU stopped
+// that does not answer in the same time. Checkpoint, Resume, AttachDisk, DetachDisk and Boot can
+// return it; Checkpoint returns it with the Saved of a migration that completed before QEMU stopped
 // answering.
 var ErrNoAnswer = errors.New("QEMU did not answer")
 

@@ -369,7 +369,7 @@ func (m *QEMU) AttachDisk(ctx context.Context, d Disk) error {
 		return err
 	}
 	t := 0
-	for slices.ContainsFunc(hot, func(h hotDisk) bool { return h.Target == t }) {
+	for t < maxHotplugDisks && slices.ContainsFunc(hot, func(h hotDisk) bool { return h.Target == t }) {
 		t++
 	}
 	return m.attachAt(ctx, t, d)
@@ -522,14 +522,18 @@ func (m *QEMU) releaseImages(ctx context.Context, serial string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("listing disk %q's nodes: %w", serial, err)
 	}
+	files := make(map[string]string, len(nodes))
+	for _, n := range nodes {
+		files[n.NodeName] = n.File
+	}
 	// Each node is looked for by itself, not the chain walked until one is missing: a release
 	// that stopped partway left a chain with a node gone from its top or its middle. A disk has
 	// no more images than QEMU lists nodes.
 	found := false
 	for j := range nodes {
 		for _, name := range []string{diskNode(serial, j), diskNode(serial, j) + "-f"} {
-			k := slices.IndexFunc(nodes, func(n qmp.BlockNodeInfo) bool { return n.NodeName == name })
-			if k < 0 {
+			file, listed := files[name]
+			if !listed {
 				continue
 			}
 			found = true
@@ -541,13 +545,13 @@ func (m *QEMU) releaseImages(ctx context.Context, serial string) (bool, error) {
 			// find. Before it, QEMU would close the set's descriptors and drop its name at
 			// once while the node still held the image. A raw format node may name the same
 			// file, and is not the set's.
-			set, ok := qmp.FDSetOf(nodes[k].File)
+			set, ok := qmp.FDSetOf(file)
 			if !ok || name == diskNode(serial, j) {
 				continue
 			}
 			// Past the caller's cancel: its node is gone, and a set left now is one no release
-			// can find again. One command, which QEMU answers at once.
-			if _, err := qmp.Do(context.WithoutCancel(ctx), m.c, qmp.RemoveFD, qmp.RemoveFDArgs{Set: set}); err != nil {
+			// can find again.
+			if err := answered(ctx, func(ctx context.Context) error { return m.removeSet(ctx, set) }); err != nil {
 				return found, fmt.Errorf("letting go of disk %q's descriptor set %d: %w", serial, set, err)
 			}
 		}
