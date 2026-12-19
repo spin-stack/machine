@@ -4,7 +4,6 @@ package lab
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,24 +17,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// inASpinNet is the argument of a test inSpinNet runs again, and spinNet the SpinNet it has, taken
+// before the test starts (TestMain), which then has the environment of the one that ran it.
+const inASpinNet = "in-a-spin-net"
+
+var spinNet *SpinNet
+
 // inSpinNet runs the test t is in again, in a process with a SpinNet, and is that SpinNet there and
 // nil here, where the test has been run and is over. It skips t where the host makes none.
 func inSpinNet(t *testing.T) *SpinNet {
 	t.Helper()
-	const again = "in-a-spin-net"
-	if slices.Contains(flag.Args(), again) {
-		net, _, err := TakeSpinNet(t.Context(), os.Stdin)
-		if err != nil {
-			fmt.Println("no SpinNet:", err)
-			os.Exit(3)
-		}
-		return net
+	if spinNet != nil {
+		return spinNet
 	}
 	if !CanSudo() {
 		t.Skip("only root makes a SpinNet, and sudo asks")
 	}
 	var said bytes.Buffer
-	err := InSpinNet(t.Context(), &said, &said, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=0", again)
+	err := InSpinNet(t.Context(), &said, &said, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=0", inASpinNet)
 	if strings.Contains(said.String(), "no SpinNet:") {
 		t.Skipf("this host makes none: %s", said.String())
 	}
