@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/spin-stack/machine/qmp"
@@ -80,6 +81,8 @@ type Process struct {
 	stderr *tail
 	// console watches the console Start reads, when it reads one.
 	console *panicWatch
+	// outputs are what Start reads of QEMU's: its stderr, its stdout and the console.
+	outputs []*output
 	// sockets are the monitors' sockets Start bound, removed once QEMU has exited.
 	sockets []boundSocket
 	// besides are the processes Start ran beside QEMU, swtpm for a TPM and passt for each NIC on
@@ -211,16 +214,6 @@ func Start(ctx context.Context, s Spec, o StartOptions) (*Process, error) {
 	if err != nil {
 		return fail(err)
 	}
-	observer := o.Observer
-	if o.Pressure != nil {
-		if s.VsockCID == 0 {
-			return fail(errors.New("watching a machine's pressure: its Spec has no vsock for its guest to report on"))
-		}
-		if err := o.Pressure.register(uint32(s.VsockCID)); err != nil {
-			return fail(fmt.Errorf("watching a machine's pressure: %w", err))
-		}
-		observer = o.Pressure.observe(observer, s.Restore)
-	}
 	p := &Process{
 		watch:    o.Pressure,
 		sockets:  h.sockets,
@@ -232,9 +225,35 @@ func Start(ctx context.Context, s Spec, o StartOptions) (*Process, error) {
 	p.cmd = exec.Command(s.QEMU, args...)
 	p.cmd.ExtraFiles = append(slices.Clip(o.Files), h.files...)
 	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr = o.Stdin, o.Stdout, o.Stderr
+	// exec copies only a Stdin that is not a file, and not on past QEMU's exit: whoever else has the
+	// pipe may read none of it.
+	p.cmd.WaitDelay = time.Nanosecond
 	if _, file := o.Stderr.(*os.File); !file {
 		p.stderr = &tail{w: o.Stderr}
-		p.cmd.Stderr = p.stderr
+		out, w, err := newOutput(p.stderr)
+		if err != nil {
+			return fail(err)
+		}
+		defer func() { _ = w.Close() }()
+		p.cmd.Stderr, p.outputs = w, append(p.outputs, out)
+	}
+	if _, file := o.Stdout.(*os.File); !file && o.Stdout != nil {
+		out, w, err := newOutput(o.Stdout)
+		if err != nil {
+			return fail(err)
+		}
+		defer func() { _ = w.Close() }()
+		p.cmd.Stdout, p.outputs = w, append(p.outputs, out)
+	}
+	observer := o.Observer
+	if o.Pressure != nil {
+		if s.VsockCID == 0 {
+			return fail(errors.New("watching a machine's pressure: its Spec has no vsock for its guest to report on"))
+		}
+		if err := o.Pressure.register(uint32(s.VsockCID)); err != nil {
+			return fail(fmt.Errorf("watching a machine's pressure: %w", err))
+		}
+		observer = o.Pressure.observe(observer, s.Restore)
 	}
 	if o.Cmd != nil {
 		o.Cmd(p.cmd)
@@ -252,17 +271,11 @@ func Start(ctx context.Context, s Spec, o StartOptions) (*Process, error) {
 	if p.watch != nil {
 		armErr = p.armHost(cgroupErr)
 	}
-	var read chan struct{}
 	if console != nil {
 		p.console = &panicWatch{w: o.Console}
-		read = make(chan struct{})
-		go func() {
-			defer close(read)
-			_, _ = io.Copy(p.console, console)
-			_ = console.Close()
-		}()
+		p.outputs = append(p.outputs, readOutput(console, p.console))
 	}
-	go p.wait(read)
+	go p.wait()
 	if armErr != nil {
 		p.attached <- nil
 		_ = own.Close()
@@ -304,14 +317,14 @@ func Start(ctx context.Context, s Spec, o StartOptions) (*Process, error) {
 }
 
 // wait reaps QEMU, and makes its Exit once all it said is in: its stderr, the console when Start
-// reads it (read), and the last SHUTDOWN on its monitor.
-func (p *Process) wait(read <-chan struct{}) {
+// reads it, and the last SHUTDOWN on its monitor.
+func (p *Process) wait() {
 	_ = p.cmd.Wait()
 	if p.watch != nil {
 		p.watch.unregister()
 	}
-	if read != nil {
-		<-read
+	for _, out := range p.outputs {
+		out.end()
 	}
 	p.exit = Exit{State: p.cmd.ProcessState}
 	if p.stderr != nil {
@@ -669,6 +682,58 @@ func (h *handover) console(s *Spec, w io.Writer) (*os.File, error) {
 	}
 	s.Console, s.ConsoleFDSet = "", h.set(s, f, path)
 	return nil, nil
+}
+
+// output is what a process writes on a pipe, read into a writer as it comes until the process has
+// exited (end).
+type output struct {
+	r    *os.File
+	read chan struct{}
+}
+
+// newOutput is an output read into w, and the pipe's other end, for the process to write on.
+func newOutput(w io.Writer) (*output, *os.File, error) {
+	r, pw, err := os.Pipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("making a pipe to read a process's output from: %w", err)
+	}
+	return readOutput(r, w), pw, nil
+}
+
+// readOutput starts reading the pipe r into w.
+func readOutput(r *os.File, w io.Writer) *output {
+	o := &output{r: r, read: make(chan struct{})}
+	go func() {
+		defer close(o.read)
+		if _, err := io.Copy(w, r); errors.Is(err, os.ErrDeadlineExceeded) {
+			_, _ = io.Copy(w, bytes.NewReader(left(r)))
+		}
+		_ = r.Close()
+	}()
+	return o
+}
+
+// end returns once what the process wrote is in w. The process has exited, so the pipe has the last
+// of it, and its end of file is not waited for: that comes when every holder has closed it, and a
+// QEMU taken over can hand its stderr to a process that outlives it. exec.Cmd, copying, waits for
+// that process, or for Cmd.WaitDelay, after which it loses what a slow w had not taken.
+func (o *output) end() {
+	_ = o.r.SetReadDeadline(time.Now())
+	<-o.read
+}
+
+// left is what is in the pipe r now, read once end has cut its reader's wait for more.
+func left(r *os.File) []byte {
+	_ = r.SetReadDeadline(time.Time{})
+	b := make([]byte, 64<<10) // mutate-exempt: as much as a pipe holds, and room for more reads the same
+	n := 0
+	if c, err := r.SyscallConn(); err == nil {
+		_ = c.Read(func(fd uintptr) bool {
+			n, _ = syscall.Read(int(fd), b) // #nosec G115 -- a descriptor; nothing left is EAGAIN, for os.Pipe's do not block
+			return true
+		})
+	}
+	return b[:max(n, 0)]
 }
 
 // tail is the last tailSize bytes written to it, passed on to w when w is set. A w that fails is
