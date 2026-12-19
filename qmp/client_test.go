@@ -140,6 +140,56 @@ func TestALineOverTheBoundEndsTheConnection(t *testing.T) {
 	}
 }
 
+// A greeting over the bound is refused as any line is, whether or not it ever ends, and the
+// connection is closed.
+func TestAGreetingOverTheBoundIsRefused(t *testing.T) {
+	long := strings.TrimSuffix(greeting, "}") + `, "pad": "` + strings.Repeat("x", maxLine) + `"}`
+	for name, line := range map[string]string{"a whole line": long + "\n", "a line with no end": long + strings.Repeat("x", 64<<10)} {
+		t.Run(name, func(t *testing.T) {
+			m := newMonitor()
+			go func() { _, _ = m.out.Write([]byte(line)) }() // the rest is refused once New closes
+			if _, err := New(bounded(t), m, Observer{}); !errors.Is(err, ErrLineTooLong) {
+				t.Errorf("New = %v, want ErrLineTooLong", err)
+			}
+			if !m.isClosed() {
+				t.Error("New refused a greeting and left the connection open")
+			}
+		})
+	}
+}
+
+// What QEMU says of itself is kept to a bound, cut where a rune starts: whoever asked carries it
+// into errors, logs and traces.
+func TestWhatQEMUSaysIsCutToABound(t *testing.T) {
+	whole := strings.Repeat("x", maxWords)
+	for _, tc := range []struct{ name, said, want string }{
+		{"at the bound", whole, whole},
+		{"one byte over", whole + "y", whole},
+		{"a rune across the bound", whole[:maxWords-1] + "é", whole[:maxWords-1]},
+		{"a rune that ends at the bound", whole[:maxWords-2] + "éy", whole[:maxWords-2] + "é"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMonitor()
+			go func() { _ = m.greetAs(tc.said) }()
+			c, err := New(bounded(t), m, Observer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }()
+			if got := c.Version().Package; got != tc.want {
+				t.Errorf("a package of %d bytes is kept as %d, want %d", len(tc.said), len(got), len(tc.want))
+			}
+			got := do(bounded(t), c, nothing, None{})
+			s, _ := m.next()
+			_ = m.say(fmt.Sprintf(`{"error": {"class": %q, "desc": %q}, "id": %d}`, tc.said, tc.said, s.ID))
+			var e *Error
+			if r := await(t, got); !errors.As(r.err, &e) || *e != (Error{Command: "x-nothing", Class: tc.want, Desc: tc.want}) {
+				t.Errorf("a refusal in %d bytes is not kept as its first %d", len(tc.said), len(tc.want))
+			}
+		})
+	}
+}
+
 // A line that is not JSON ends the connection: nothing after it can be trusted to be framed.
 func TestALineThatIsNotJSONEndsTheConnection(t *testing.T) {
 	c, m := start(t, Observer{})

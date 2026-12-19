@@ -82,6 +82,30 @@ func TestAnEventThatDoesNotDecodeMatchesNothing(t *testing.T) {
 	}
 }
 
+// An event up to its bound reaches its wait, and one byte more ends the connection: no wait decodes
+// it.
+func TestAnEventOverTheBoundEndsTheConnection(t *testing.T) {
+	c, m := start(t, Observer{})
+	long := func(device string, n int) string { // n bytes with its newline
+		s := deletion(device)
+		return s[:len(s)-1] + `, "pad": "` + strings.Repeat("x", n-len(s)-len(`, "pad": ""`)-1) + `"}`
+	}
+	x := Expect(c, gone, nil)
+	_ = m.say(long("x", maxEvent))
+	if d, err := x.Wait(bounded(t)); err != nil || d.Device != "x" {
+		t.Errorf("an event of exactly %d bytes = %+v, %v; want x", maxEvent, d, err)
+	}
+	y := Expect(c, gone, nil)
+	_ = m.say(long("y", maxEvent+1))
+	if d, err := y.Wait(bounded(t)); !errors.Is(err, ErrClosed) {
+		t.Errorf("an event of %d bytes = %+v, %v; want ErrClosed", maxEvent+1, d, err)
+	}
+	ended(t, c)
+	if !m.isClosed() {
+		t.Error("the connection is still open after an event over the bound")
+	}
+}
+
 // A stopped wait is offered nothing.
 func TestAStoppedWaitSeesNothing(t *testing.T) {
 	c, m := start(t, Observer{})
