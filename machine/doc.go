@@ -26,7 +26,7 @@
 // process's user, root, namespaces and cgroup (which StartOptions.Cmd sets), pools of machines
 // and starting them again, where checkpoints are kept, re-adopting a QEMU a previous runner
 // started, deciding what the guest's init is. A caller owns all of that and passes the results
-// in.
+// in. docs/features.md has every feature: how to turn it on, where it is explained, who uses it.
 //
 // # How a caller uses it
 //
