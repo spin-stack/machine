@@ -354,8 +354,9 @@ func (m *Measurement) Workspace(ctx context.Context, name string, edits ...Edit)
 // does. Every boot opens its monitor, as spin's does: Plug sizes the guest through it, and a probe
 // reads it.
 //
-// spin's runner asks spin's guest to hand off beside the boot, and handedOff says whether it did. A measurement of one that did not is lost at once, as a machine that exited is
-// (Machine.Exited). The lab's machine hands off as its init does, and its handedOff is always nil.
+// spin's runner asks spin's guest to hand off beside the boot, and handedOff says whether it did. A
+// measurement of one that did not is lost at once, as a machine that exited is (Machine.Exited). The
+// lab's machine hands off as its init does, and its handedOff is always nil.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Boot(stdout io.Writer, ws *Workspace, qmp string, extra ...string) (mc *Machine, handedOff func() error, err error) {
 	if ws.spin == nil {

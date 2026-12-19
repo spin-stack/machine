@@ -91,8 +91,8 @@ func InSpinNet(ctx context.Context, stdout, stderr io.Writer, args ...string) er
 }
 
 // TakeSpinNet makes the SpinNet the others are made from in the process InSpinNet started, whose
-// input is in, and makes the process InSpinNet's caller again, with its environment. The context returned ends with ctx, or
-// with the caller.
+// input is in, and makes the process InSpinNet's caller again, with its environment. The context
+// returned ends with ctx, or with the caller.
 // mutate-lane: TestSpinsMachineIsInANamespaceWhoseVsockIsItsOwn, as root, through sudo
 func TakeSpinNet(ctx context.Context, in io.Reader) (*SpinNet, context.Context, error) {
 	var by caller
