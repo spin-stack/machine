@@ -153,7 +153,10 @@ func (m *QEMU) placeSerial(ctx context.Context, i int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	m.serials.Store(i, s)
+	// Only what a Spec may give a place is kept, so that a hostile QEMU cannot fill the host's memory.
+	if i >= 0 && i < maxDisks && serialPattern.MatchString(s) {
+		m.serials.Store(i, s)
+	}
 	return s, nil
 }
 
