@@ -807,8 +807,9 @@ after the login's.
   login in, so the first jobs are done while the login runs, and the rest took the one vCPU from it.
   Held 0.4 s, the first login read −160.6 [−168.9, −148.5] and the second −20.1 [−38.1, −8.9]; held
   3 s, −160.8 [−171.9, −150.3], so 0.4 s gets all of it (lab 50551467595, spin's machine,
-  v20261218.06, 40 a side). `multi-user.target`, which a workspace's tasks wait for, comes about
-  0.2 s later. On a host where the login takes longer the two overlap again, as before.
+  v20261218.06, 40 a side). `multi-user.target`, which a workspace's tasks wait for, comes
+  later: the boot finishes +279.1 [+248.7, +304.9], and a restored login is within noise (lab
+  50552404017, 40 a side). On a host where the login takes longer the two overlap again, as before.
 - **spin's supervisor.** spin's unit has default dependencies and `WantedBy=multi-user.target`. The
   target wants it by name, so spin's login does not wait for the rest; its default dependencies
   still pull `sysinit.target` and `basic.target` in before the login. Off them (the
