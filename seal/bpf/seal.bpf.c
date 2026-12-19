@@ -38,12 +38,14 @@
  *   - io_uring, whose operations no seccomp filter sees.
  *
  * And nobody, root included, attaches to spin's supervisor, which holds the workspace's
- * credentials: no ptrace, no /proc/<pid>/mem, no process_vm_readv. It is judged when someone
- * attaches, from the target alone, so nothing marks it at exec: a process of root's whose parent
- * is init, run from SUPERVISOR_DIR/SUPERVISOR_NAME at the root of a read-only file system, which
- * is where spin's supervisor extension has it. Root's own build of that name, on a file system it
- * can write, is not it. A process that meets the rule without being spin's gains only that
- * refusal.
+ * credentials: no ptrace, no /proc/<pid>/mem, no process_vm_readv. It is a process of root's whose
+ * parent is init, run from SUPERVISOR_DIR/SUPERVISOR_NAME at the root of a read-only file system,
+ * which is where spin's supervisor extension has it. Root's own build of that name, on a file
+ * system it can write, is not it. It is judged when someone attaches, from the target alone, so
+ * nothing marks it at exec. A tracer stays attached through an exec, and no hook is asked about it
+ * again, so a traced process is refused the exec that would make it the supervisor: a supervisor
+ * runs untraced or not at all. A process that meets the rule without being spin's gains only those
+ * refusals.
  *
  * Each refusal is counted by hook, with the kernel uid of the last caller refused, in maps of its
  * own: spin reads them with `shirudo upatch get spin-seal --json` and quarantines the workspace.
@@ -109,7 +111,10 @@ static __always_inline int refuse(enum seal_refusal why)
 	return -EPERM;
 }
 
-/* The order is spin's guard.Hooks: the unsigned guardian's denial id minus one. */
+/*
+ * The order is spin's guard.Hooks: the unsigned guardian's denial id minus one. An attach refused
+ * at the supervisor's exec counts under GUARD_PTRACE_ACCESS_CHECK, as one refused after it does.
+ */
 enum guard_hook {
 	GUARD_SOCKET_CREATE,
 	GUARD_URING_ALLOWED,
@@ -525,20 +530,20 @@ static __always_inline bool named(struct dentry *d, const char *want, __u32 len)
 }
 
 /*
- * The target's real uid; its real parent's tgid, a pid of the initial namespace, so 1 is init,
- * which forks every unit's process; and the file its memory maps as its executable. Read-only is
- * the superblock's flag: a writable file system bind-mounted read-only keeps a writable one.
+ * Whether t is the supervisor when file is its executable: t's real uid; its real parent's tgid, a
+ * pid of the initial namespace, so 1 is init, which forks every unit's process; and where file is.
+ * Read-only is the superblock's flag: a writable file system bind-mounted read-only keeps a
+ * writable one.
  */
-static __always_inline bool supervisor(struct task_struct *t)
+static __always_inline bool supervisor(struct task_struct *t, struct dentry *file)
 {
-	struct dentry *file, *dir;
 	struct super_block *sb;
+	struct dentry *dir;
 
 	if (BPF_CORE_READ(t, real_cred, uid.val) != 0)
 		return false;
 	if (BPF_CORE_READ(t, real_parent, tgid) != 1)
 		return false;
-	file = BPF_CORE_READ(t, mm, exe_file, f_path.dentry);
 	if (!file)
 		return false;
 	sb = BPF_CORE_READ(file, d_sb);
@@ -561,11 +566,40 @@ static __always_inline bool supervisor(struct task_struct *t)
 SEC("lsm/ptrace_access_check")
 int BPF_PROG(spin_seal_ptrace_access_check, struct task_struct *child, unsigned int mode, int ret)
 {
+	struct task_struct *leader;
+
 	if (ret)
 		return ret;
 	if (!(mode & PTRACE_MODE_ATTACH))
 		return 0;
-	if (supervisor(BPF_CORE_READ(child, group_leader)))
+	leader = BPF_CORE_READ(child, group_leader);
+	if (supervisor(leader, BPF_CORE_READ(leader, mm, exe_file, f_path.dentry)))
+		return guard_refuse(GUARD_PTRACE_ACCESS_CHECK);
+	return 0;
+}
+
+#define LSM_UNSAFE_PTRACE 2
+
+/*
+ * A process traced before its exec, seized, born to a tracer that follows init's forks or traced
+ * by PTRACE_TRACEME, stays traced after it, and the hook above is not asked. bprm->unsafe says
+ * whether it is, read with cred_guard_mutex held, which PTRACE_ATTACH and PTRACE_SEIZE take and the
+ * exec keeps until the new executable is in place: an attach waits for it and is judged above.
+ * What else reached the process before its exec reached the memory the exec replaces, a
+ * /proc/<pid>/mem opened then included.
+ *
+ * This hook, not bprm_check_security, which runs for a script and again for its interpreter: it
+ * runs once, for the file the new memory has as its executable, while the exec can still fail.
+ */
+SEC("lsm/bprm_creds_from_file")
+int BPF_PROG(spin_seal_bprm_creds_from_file, struct linux_binprm *bprm, const struct file *from,
+	     int ret)
+{
+	if (ret)
+		return ret;
+	if (!(BPF_CORE_READ(bprm, unsafe) & LSM_UNSAFE_PTRACE))
+		return 0;
+	if (supervisor(bpf_get_current_task_btf(), BPF_CORE_READ(bprm, file, f_path.dentry)))
 		return guard_refuse(GUARD_PTRACE_ACCESS_CHECK);
 	return 0;
 }

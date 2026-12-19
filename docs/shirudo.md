@@ -268,12 +268,19 @@ payload. Each refusal is counted by hook in `guard_refused`, with the kernel uid
 refused in `guard_last_uid`, both arrays keyed by the hook's place in `enum guard_hook`, which
 `shirudo upatch get spin-seal --json --show-full` prints with no decoder.
 
+The kernel asks no hook about a tracer from before the exec, so the guard refuses that exec: a traced
+process of init's does not become the supervisor, whether a tracer seized it, followed init's forks
+to it or it called `PTRACE_TRACEME`. The exec fails with EPERM and counts as `ptrace_access_check`'s.
+While root traces PID 1 and what it forks (`strace -f -p 1`), the supervisor does not start; tracing
+anything else does not stop it. A `/proc/<pid>/mem` opened before the exec reads the memory the exec
+replaced.
+
 It does not hold against root reading the supervisor's credential files, killing it or restarting
 it: a supervisor started again is protected only if init starts it from the extension again. Reads
 at `PTRACE_MODE_READ` (`/proc/<pid>` files, perf samples of it) are not refused, since journald
 reads `/proc/<pid>/exe` of every process it logs for. An agent that becomes uid 0 is no longer an
 agent to the agent hooks. The rule is protection only: a process that meets it without being spin's
-supervisor gains nothing but the refusal of an attach.
+supervisor gains nothing but the refusal of an attach, before its exec or after.
 
 `boot:shirudo` asserts each of these: the three container runs and the build, `LoadNotLoader` before
 and after them, the unit's device policy, a signed `tcx/egress/2` upatch dropping DSCP 21 on a veth
@@ -296,12 +303,15 @@ end and TSO off the container's, and with it then, while its UDP still leaves wi
 
 For the guard, the check tries each hatch as uid 61000 (refused with EPERM and counted once at its
 hook) and as uid 62000 (not counted). As root it attaches to a stand-in for the supervisor, a copy
-of `sleep` at `bin/spin-supervisor` in an ext4 mounted read-only and started by `systemd-run` (the
+of perl at `bin/spin-supervisor` in an ext4 mounted read-only and started by `systemd-run` (the
 open of its memory and `PTRACE_ATTACH` both refused), and to six stand-ins that each differ from it in one thing: the check's
 own child, on a file system mounted read-write, run as uid 62000, named otherwise, in `sbin`, in a
-`bin` below the root (each attached). It then asserts every cell of the guard's maps as `upatch get`
-prints them. An agent can no longer hold a packet socket, so the uplink's drop of an agent's ARP is
-a second line no agent reaches.
+`bin` below the root (each attached). Processes of init's then exec the stand-in under a tracer, one
+seized, one followed from PID 1 and one that called `PTRACE_TRACEME` (each refused and counted
+once), while a traced exec of the copy on the read-write file system, and one by the check's own
+child, go through. It then asserts every cell of the guard's maps as `upatch get` prints them. An
+agent can no longer hold a packet socket, so the uplink's drop of an agent's ARP is a second line no
+agent reaches.
 
 ## Size
 
