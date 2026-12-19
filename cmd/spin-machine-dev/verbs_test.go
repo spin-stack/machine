@@ -1488,16 +1488,16 @@ func TestRefreshProposesThroughVersionsOrTheBuilders(t *testing.T) {
 	}
 }
 
-// shirudo moves to its branch's commit in a pull request that merges itself, once a commit; one
-// whose kernel patches moved is left to a person.
-func TestRefreshShirudoProposesABumpThatMergesItself(t *testing.T) {
+// shirudo moves to its branch's commit in a pull request a person reads and merges, once a commit;
+// one whose kernel patches moved says which, and fails.
+func TestRefreshShirudoProposesABumpForAPersonToMerge(t *testing.T) {
 	for _, tc := range []struct {
 		name, carried, says string
 		status              int
-		merges              bool
+		moved               bool
 	}{
-		{"as carried", "x;", "https://x/pull/8", 0, true},
-		{"a patch moved", "y;", "0027-a.patch: shirudo's 0020-a.patch changes it", 2, false},
+		{"as carried", "x;", "https://x/pull/8", 0, false},
+		{"a patch moved", "y;", "0027-a.patch: shirudo's 0020-a.patch changes it", 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := builderCheckout(t)
@@ -1521,17 +1521,17 @@ func TestRefreshShirudoProposesABumpThatMergesItself(t *testing.T) {
 			for _, want := range []string{
 				"versions bump -by spin-machine-dev bump shirudo",
 				"gh pr create --base main --head refresh/shirudo-" + to[:12] + " --title versions: shirudo " + to[:9] + " --body ",
-				"/compare/" + e.Pin + "..." + to,
+				"Read before merging, since no check does: ", "/compare/" + e.Pin + "..." + to,
 				"gh pr close 7 --delete-branch --comment Superseded by https://x/pull/8.",
 			} {
 				if !strings.Contains(got, want) {
 					t.Errorf("ran %q, without %q", got, want)
 				}
 			}
-			if merges := strings.Contains(got, "gh pr merge https://x/pull/8 --auto --rebase"); merges != tc.merges {
-				t.Errorf("merges itself: %v, want %v", merges, tc.merges)
+			if strings.Contains(got, "gh pr merge") {
+				t.Errorf("merged what nobody read: %q", got)
 			}
-			if tc.merges == strings.Contains(got, "waits for a person") {
+			if tc.moved != strings.Contains(got, "To carry or decline first:") {
 				t.Errorf("the pull request says %q", got)
 			}
 			if out, err := exec.Command("git", "-C", dir, "checkout", "-q", "main").CombinedOutput(); err != nil {

@@ -9,9 +9,9 @@
 # refresh openssh), which the archive stops serving the day Ubuntu replaces them.
 #
 # And the commit shirudo's fork is at (spin-machine-dev refresh shirudo), when the fork says it moved
-# (its machine.yml) and on a schedule that catches a lost dispatch. Its spinbox branch takes a change
-# only with its own checks green, and this pull request merges itself once compat has run that
-# shirudo on a machine installed afresh and on one upgraded. A release stays a person's.
+# (its machine.yml) and on a schedule that catches a lost dispatch. compat runs that shirudo on a
+# machine installed afresh and on one upgraded, and a person reads what the fork changed and merges
+# it: no check does, and a release signs what is built from it.
 #
 # And, weekly, QEMU's and e2fsprogs' builder images (spin-machine-dev refresh builders): Alpine with
 # each part's apk.list installed, made again, published, and proposed when a package in them moved.
