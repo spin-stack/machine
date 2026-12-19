@@ -154,8 +154,11 @@ func (m *monitor) answer(s sent, ret string) error {
 const greeting = `{"QMP": {"version": {"qemu": {"micro": 90, "minor": 1, "major": 11}, "package": "spin"}, "capabilities": ["oob"]}}`
 
 // greet is QEMU's side of the handshake: its greeting, and its answer to qmp_capabilities.
-func (m *monitor) greet() error {
-	if err := m.say(greeting); err != nil {
+func (m *monitor) greet() error { return m.greetAs("spin") }
+
+// greetAs is greet by a QEMU whose version names pkg.
+func (m *monitor) greetAs(pkg string) error {
+	if err := m.say(strings.Replace(greeting, "spin", pkg, 1)); err != nil {
 		return err
 	}
 	s, ok := m.next()
