@@ -418,14 +418,21 @@ func TestAnExperimentMakesSpinsMachineWithTheSpinItWasGiven(t *testing.T) {
 		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || len(p.calls) != 1 {
 		t.Errorf("a run on the plain machine: %v, measuring %v", err, p.calls)
 	}
-	if !slices.Equal(p.certified, []bool{false}) {
-		t.Errorf("a login to the plain machine is certified: %v", p.certified)
+	if !slices.Equal(p.certified, []bool{false}) || !slices.Equal(p.nets, []*SpinNet{nil}) {
+		t.Errorf("a login to the plain machine is certified: %v, in %v; want neither, in the lab's own namespace", p.certified, p.nets)
 	}
 	p = &spinProbe{recorder{phases: 1, rows: []string{"x"}}}
 	spin := spinMakes(t)
+	spin.Net = &SpinNet{calls: make(chan func())}
+	defer close(spin.Net.calls)
+	go func() {
+		for f := range spin.Net.calls {
+			f()
+		}
+	}()
 	if _, err := (Experiment{Probe: p, Trees: []*Tree{spinTree(t, "A", true)}, Reps: 1, Spin: func(context.Context) (*Spin, error) { return spin, nil },
-		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || !slices.Equal(p.certified, []bool{true}) {
-		t.Errorf("a run on spin's machine: %v, its logins certified %v; want spin's, the owner's certificate", err, p.certified)
+		Scratch: t.TempDir(), Log: io.Discard}).Run(t.Context()); err != nil || !slices.Equal(p.certified, []bool{true}) || !slices.Equal(p.nets, []*SpinNet{spin.Net}) {
+		t.Errorf("a run on spin's machine: %v, its logins certified %v, in %v; want spin's, the owner's certificate, in spin's namespace", err, p.certified, p.nets)
 	}
 }
 
@@ -663,7 +670,14 @@ func TestAGuestNotHandedOffIsLostAtOnce(t *testing.T) {
 			return err
 		},
 		"the handoff": func(_ *Measurement, _ *Machine, handedOff func() error) error { return handedOff() },
-		"the machine": func(_ *Measurement, mc *Machine, _ func() error) error { <-mc.Done(); return mc.Exited() },
+		"the machine": func(_ *Measurement, mc *Machine, _ func() error) error {
+			select {
+			case <-mc.Done():
+				return mc.Exited()
+			case <-time.After(5 * time.Second):
+				return errors.New("it still runs")
+			}
+		},
 	} {
 		key, err := NewKey()
 		if err != nil {

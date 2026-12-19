@@ -279,8 +279,8 @@ func TestAVerbThatBootsSpinsMachineRunsItselfAgainThroughSudo(t *testing.T) {
 		}
 	}
 	sudo(runs)
-	if _, status := asRun(t, "lab", "run", "ssh-first", "no-such-tree", "--opt", "machine=plain"); status != 2 || read(t, filepath.Join(bin, "args")) != "" {
-		t.Errorf("a run on the plain machine exits %d, asking sudo for %q", status, read(t, filepath.Join(bin, "args")))
+	if _, status := asRun(t, "lab", "run", "ssh-first", "no-such-tree", "--opt", "machine=plain", "--tree", "a=--from x --opt machine=shirudo"); status != 2 || read(t, filepath.Join(bin, "args")) != "" {
+		t.Errorf("a run on the plain machine and shirudo's exits %d, asking sudo for %q", status, read(t, filepath.Join(bin, "args")))
 	}
 	sudo("echo 'a password is required' >&2; exit 1\n")
 	if stderr, status := asRun(t, "lab", "ladder"); status != 2 || !strings.Contains(stderr, "a password is required") {
