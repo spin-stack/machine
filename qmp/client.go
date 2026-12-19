@@ -128,7 +128,7 @@ func New(ctx context.Context, c Conn, o Observer) (*Client, error) {
 		last:    map[string]json.RawMessage{},
 		done:    make(chan struct{}),
 	}
-	q.version.Package = greeting.QMP.Version.Package
+	q.version.Package = words(greeting.QMP.Version.Package)
 	go q.read(in)
 	if _, err := Do(ctx, q, capabilities, None{}); err != nil {
 		stop()
@@ -179,7 +179,7 @@ func (c *Client) Close() error {
 func (c *Client) Done() <-chan struct{} { return c.done }
 
 // Err is why the connection ended, once Done is closed, and nil before: ErrClosed after Close,
-// io.EOF when QEMU closed it, ErrLineTooLong, or a line that is not JSON.
+// io.EOF when QEMU closed it, ErrLineTooLong, an event too long, or a line that is not JSON.
 func (c *Client) Err() error {
 	select {
 	case <-c.done:
@@ -197,7 +197,7 @@ func (c *Client) closed() error {
 	return fmt.Errorf("%w: %w", ErrClosed, c.err)
 }
 
-// Error is QEMU refusing a command, in its own words.
+// Error is QEMU refusing a command, in its own words, the first 1 KiB of each.
 type Error struct {
 	Command string
 	Class   string // GenericError, CommandNotFound, DeviceNotFound, ...
@@ -384,6 +384,9 @@ func (c *Client) read(in *bufio.Reader) {
 			return
 		}
 		switch {
+		case m.Event != "" && len(line) > maxEvent:
+			c.end(fmt.Errorf("qmp: QEMU sent an event longer than %d bytes", maxEvent))
+			return
 		case m.Event != "" && m.Data == nil:
 			// QEMU leaves data out of an event that has no members: STOP, RESUME, POWERDOWN.
 			c.event(m.Event, json.RawMessage("{}"))
@@ -392,7 +395,7 @@ func (c *Client) read(in *bufio.Reader) {
 		case m.ID != nil:
 			a := answer{ret: m.Return}
 			if m.Error != nil {
-				a = answer{err: &Error{Class: m.Error.Class, Desc: m.Error.Desc}}
+				a = answer{err: &Error{Class: words(m.Error.Class), Desc: words(m.Error.Desc)}}
 			}
 			c.answer(*m.ID, a)
 		}

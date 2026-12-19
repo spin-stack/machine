@@ -11,8 +11,10 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // Conn is what a Client speaks over: the bytes QEMU writes, and lines to QEMU, each with at most
@@ -110,6 +112,28 @@ const maxLine = 4 << 20
 // ErrLineTooLong is a line from QEMU over the bound. The connection is closed, because what
 // follows cannot be framed.
 var ErrLineTooLong = fmt.Errorf("qmp: QEMU sent a line longer than %d bytes", maxLine)
+
+// maxEvent bounds an event's line. Each wait that matches an event decodes its data again, and an
+// Observer may keep it. QEMU's own events are under 1 KiB, so one over the bound is hostile, and it
+// ends the connection as a line over maxLine does.
+const maxEvent = 64 << 10
+
+// maxWords bounds each of the texts QEMU says of itself: a refusal's class and description, and its
+// version's package. QEMU's are a sentence, and whoever asked puts them in errors, logs and traces.
+const maxWords = 1 << 10
+
+// words is s cut to maxWords at a rune's start. What is cut is a copy, so that it does not hold the
+// line it came in.
+func words(s string) string {
+	if len(s) <= maxWords {
+		return s
+	}
+	n := maxWords
+	for !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return strings.Clone(s[:n])
+}
 
 // readLine is the next line QEMU wrote, refused once it runs past maxLine.
 func readLine(in *bufio.Reader) ([]byte, error) {
