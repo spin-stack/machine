@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -332,9 +333,9 @@ func (m *Measurement) Workspace(name string, edits ...Edit) (Workspace, error) {
 // its monitor, as spin's does: Plug sizes the guest through it, and a probe reads it.
 //
 // spin's runner asks spin's guest to hand off beside the boot, until ctx ends; handedOff says
-// whether it did, and a measurement of one that did not is lost. The lab's machine hands off as
-// its init does, and its handedOff is always nil. A miss after the launch returns the machine with
-// it, for the caller to stop.
+// whether it did, and a measurement of one that did not is lost at once, as a machine that exited
+// is (Machine.Exited). The lab's machine hands off as its init does, and its handedOff is always
+// nil. A miss after the launch returns the machine with it, for the caller to stop.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, cid uint32, qmp string, extra ...string) (mc *Machine, handedOff func() error, err error) {
 	if m.spin == nil {
@@ -349,21 +350,27 @@ func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, 
 	if mc, err = m.launch(stdout, argv); err != nil {
 		return nil, nil, err
 	}
-	done := make(chan error, 1)
+	mc.handoff = make(chan struct{})
 	// ctx-lifetime: the caller's; the handoff's runner is killed when it ends
-	go func() {
-		out, err := exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)).CombinedOutput()
-		if err != nil {
-			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
-		}
-		done <- err
-	}()
+	go mc.handOff(exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)))
 	return mc, func() error {
-		if err := <-done; err != nil {
-			return Miss("spin's runner did not see the guest hand off: %v", err)
-		}
-		return nil
+		<-mc.handoff
+		return mc.unhanded
 	}, nil
+}
+
+// handOff runs runner, spin's asking mc's guest to hand off. A guest that did not is a machine
+// lost, which is stopped: whatever waits on it - a login a guest accepted and never answered -
+// ends then, and not at its own deadline.
+func (mc *Machine) handOff(runner *exec.Cmd) {
+	said, err := runner.CombinedOutput()
+	if err != nil {
+		mc.unhanded = Miss("spin's runner did not see the guest hand off: %v: %s", err, bytes.TrimSpace(said))
+	}
+	close(mc.handoff)
+	if err != nil {
+		mc.Stop()
+	}
 }
 
 // bootsNeeds are what a probe that boots through Boot runs with options o: spin's Spec booted
@@ -456,9 +463,17 @@ func Refuse(format string, args ...any) error {
 const refusedHere = "Host doesn't support requested features"
 
 // Exited says why a machine that should still be running is not, once it has exited: a refusal of
-// the tree when QEMU would not make it on this host, else a lost measurement. It is nil while the
-// machine runs.
+// the tree when QEMU would not make it on this host, else a lost measurement, which a guest of
+// spin's that was not handed off is as soon as spin's runner says so. It is nil while the machine
+// runs.
 func (mc *Machine) Exited() error {
+	select {
+	case <-mc.handoff:
+		if mc.unhanded != nil {
+			return mc.unhanded
+		}
+	default:
+	}
 	select {
 	case <-mc.done:
 	default:
@@ -486,6 +501,11 @@ type Machine struct {
 	Stderr *bytes.Buffer
 	// outlived is how long QEMU ran on after Stop's spin-machine had exited.
 	outlived time.Duration
+	stopping sync.Once
+	// handoff is closed once spin's runner has ended, unhanded then the measurement lost if the
+	// guest was not handed off; nil for a machine that is not spin's.
+	handoff  chan struct{}
+	unhanded error
 }
 
 // Launch starts the tree's spin-machine with args. The machine is killed when m is cleaned up if
@@ -577,7 +597,10 @@ func (mc *Machine) Done() <-chan struct{} { return mc.done }
 // exits once the kernel has torn its guest's memory down: the next boot measured would otherwise
 // start beside that teardown (#1089).
 // mutate-lane: TestEveryProbeMeasuresATree
-func (mc *Machine) Stop() {
+func (mc *Machine) Stop() { mc.stopping.Do(mc.stop) }
+
+// mutate-lane: TestEveryProbeMeasuresATree
+func (mc *Machine) stop() {
 	select {
 	case <-mc.done:
 		return

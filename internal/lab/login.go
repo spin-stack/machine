@@ -424,6 +424,9 @@ func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time
 		m.Logf("the login on the connection accepted failed, logging in again: %v", why)
 	}
 	for why != nil && time.Now().Before(deadline) {
+		if err := mc.Exited(); err != nil {
+			return 0, err
+		}
 		time.Sleep(10 * time.Millisecond)
 		_, _, why = m.Key.run(cid, xssh.KeyExchangeMLKEM768X25519, command, deadline, func(c net.Conn) net.Conn { return c })
 	}
