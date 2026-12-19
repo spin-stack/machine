@@ -17,9 +17,11 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spin-stack/go-tools/versions"
+
+	"github.com/spin-stack/machine/internal/lab"
 )
 
-// globals are the flags every verb takes.
+// globals are the flags every verb takes, and what the process has.
 // defaultOut is where builds land and verbs read when --out says nothing.
 const defaultOut = "_output"
 
@@ -29,6 +31,8 @@ var globals = struct {
 	out string
 	// json writes one JSON document on stdout, for a program; progress stays on stderr.
 	json bool
+	// net is the namespace this process makes spin's machines in (inSpinNet).
+	net *lab.SpinNet
 }{out: defaultOut}
 
 // addGlobals registers the flags every verb takes on root.

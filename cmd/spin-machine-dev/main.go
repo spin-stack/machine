@@ -88,7 +88,7 @@ func root() *cobra.Command {
 	addGlobals(c)
 	c.AddCommand(
 		buildCmd(), fetchCmd(), verifyCmd(), publishCmd(), changedCmd(), needsCmd(),
-		labCommand(lab.Probes),
+		labCommand(lab.Probes), spinNetCmd(),
 		shellCmd(), vsockCmd("/dev/vhost-vsock"), menuconfigCmd(), cleanCmd(),
 		outdatedCmd(), bumpCmd(), refreshCmd(),
 		releaseCmd(), certificateCmd(),

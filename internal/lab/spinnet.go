@@ -4,101 +4,192 @@ package lab
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
-	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-// spinNet is the network namespace spin's machine is made and booted in when it has a NIC
-// (nic=true), as a spin host makes and starts a workspace's machine in the workspace's own: a
-// namespace of the lab's, with a TAP of the lab's user for spin's runner to read the NIC from and
-// one more for each boot (spin-stack/spin#3498). A spin host's runner opens only a TAP its caller
-// owns, and none in the host's namespace.
+// SpinNet is the network namespace spin's machine is made, booted, handed off and logged into in,
+// as a spin host runs a workspace's in the workspace's own: one of the lab's whose vsock is its
+// own, where a CID is no other machine's of the host. spin's runner dials a guest in no other
+// (spin's cmd/runner/lab.go, labCID), and opens no TAP in the host's (spin-stack/spin#3498), so
+// with nic=true the TAPs are made in it too (tap).
 //
-// The namespace is a user and a network namespace held by a process that sleeps in them, so that
-// the lab needs no root to make it, enter it, or have it gone: it goes when the holder does. A
-// process is run in it as the lab's user (in), with no capability there. Each TAP is made by root,
-// `ip tuntap` in the network namespace alone, as the lab's user's, at the MTU of the host's uplink,
-// as spin's runner makes a workspace's (PathMTU): the lab's user has every capability in its own
-// namespace, and a bench host's nsenter (util-linux 2.39) cannot keep one past its exec
-// (--keep-caps, lab.yml 50222949853).
-type spinNet struct {
-	holder *exec.Cmd
-	mtu    int
-	taps   atomic.Int32
+// A vsock socket, and a machine's /dev/vhost-vsock, belong to the namespace of the thread that
+// opened them, whoever holds them after (measured on 7.3.7, 2026-12-19). One thread of the lab's
+// is in the namespace for as long as the lab runs, and whatever shares a guest's CID is started or
+// opened on it (do): spin-machine, which opens its own vhost-vsock, spin's runner, and the lab's
+// own dials (dialVsock). A program that entered the namespace and then exec'd spin-machine would be
+// inside what is measured.
+//
+// Root makes it. A namespace its user could make, beneath a user namespace, is one where the
+// kernel refuses spin's runner the reserved port it dials from, whatever capability it has there.
+// So a verb that boots spin's machine runs itself again as root (InSpinNet), and that process
+// makes the namespace and is the lab's user again before it does anything else (TakeSpinNet).
+//
+// A nil SpinNet is the lab's own namespace, where every other machine is.
+type SpinNet struct {
+	calls chan func()
+	taps  atomic.Int32
 }
 
-// newSpinNet makes a spinNet for a machine whose NICs are at mtu.
-// mutate-lane: TestSpinsMachineHasANICInANamespaceOfTheLabs, which makes a namespace
-func newSpinNet(mtu int) (_ *spinNet, err error) {
-	holder := exec.Command("unshare", "--user", "--map-current-user", "--net", "--", "sleep", "infinity")
-	holder.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} // a lab that dies leaves no namespace behind
-	if err := holder.Start(); err != nil {
-		return nil, fmt.Errorf("making the namespace spin's machine's NIC is in: %w", err)
+// caller is who ran the lab, and its environment, which sudo does not keep.
+type caller struct {
+	UID, GID int
+	Groups   []int
+	Env      []string
+}
+
+// InSpinNet runs this program again with args as root, for TakeSpinNet to make a SpinNet and be
+// this process's user again, and returns once it has ended, or when sudo will not run it. The
+// process is told that ctx ended by the end of its input: a user may signal no sudo.
+// mutate-lane: TestSpinsMachineIsInANamespaceWhoseVsockIsItsOwn, as root, through sudo
+func InSpinNet(ctx context.Context, stdout, stderr io.Writer, args ...string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
 	}
-	n := &spinNet{holder: holder, mtu: mtu}
-	defer func() {
-		if err != nil {
-			n.close()
+	groups, err := os.Getgroups()
+	if err != nil {
+		return err
+	}
+	// Asked first, and its status not passed on: one returned is the program's, not that of a sudo
+	// that did not run it.
+	if err := run("sudo", "true"); err != nil {
+		return fmt.Errorf("spin's machine is booted in a network namespace only root makes: %v", err)
+	}
+	cmd := exec.Command("sudo", append([]string{self}, args...)...) //nolint:gosec // this program again
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer context.AfterFunc(ctx, func() { _ = in.Close() })()
+	told := json.NewEncoder(in).Encode(caller{UID: os.Getuid(), GID: os.Getgid(), Groups: groups, Env: os.Environ()})
+	return errors.Join(cmd.Wait(), told)
+}
+
+// TakeSpinNet makes a SpinNet in the process InSpinNet started, whose input is in, and makes the
+// process InSpinNet's caller again, with its environment. The context returned ends with ctx, or
+// with the caller.
+// mutate-lane: TestSpinsMachineIsInANamespaceWhoseVsockIsItsOwn, as root, through sudo
+func TakeSpinNet(ctx context.Context, in io.Reader) (*SpinNet, context.Context, error) {
+	var by caller
+	if err := json.NewDecoder(in).Decode(&by); err != nil {
+		return nil, nil, fmt.Errorf("reading who ran the lab: %w", err)
+	}
+	n := &SpinNet{calls: make(chan func())}
+	entered := make(chan error)
+	go func() {
+		runtime.LockOSThread() // and never unlocked: the thread is the namespace's, and ends with this
+		err := enterLocalVsock("/proc/sys/net/vsock")
+		entered <- err
+		if err == nil {
+			for f := range n.calls {
+				f()
+			}
 		}
 	}()
-	// unshare leaves this process's namespaces and only then runs sleep: the namespace is the
-	// holder's once its network namespace is no longer the lab's.
-	own, err := os.Readlink("/proc/self/ns/net")
-	if err != nil {
-		return nil, err
+	if err := <-entered; err != nil {
+		return nil, nil, err
 	}
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		ns, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", holder.Process.Pid))
-		if err == nil && ns != own {
-			break
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the namespace spin's machine's NIC is in was not made: %v", err)
+	// Every thread's, the namespace's among them, and no capability is left with any.
+	if err := errors.Join(syscall.Setgroups(by.Groups), syscall.Setgid(by.GID), syscall.Setuid(by.UID)); err != nil {
+		return nil, nil, fmt.Errorf("being the lab's user again: %w", err)
+	}
+	os.Clearenv()
+	for _, kv := range by.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		if err := os.Setenv(k, v); err != nil {
+			return nil, nil, fmt.Errorf("setting the lab's environment: %w", err)
 		}
 	}
-	return n, nil
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		_, _ = io.Copy(io.Discard, in) // the caller writes nothing more: its end is the caller's
+		cancel()
+	}()
+	return n, ctx, nil
 }
 
-// tap makes a TAP in n of the lab's user, at n's MTU and up, as a spin host's runner makes a
-// workspace's, and returns its name.
-// mutate-lane: TestSpinsMachineHasANICInANamespaceOfTheLabs, which makes a namespace
-func (n *spinNet) tap() (string, error) {
+// enterLocalVsock puts the calling thread in a new network namespace whose vsock is its own.
+// vsock's mode is a namespace's from its making, what its parent's child_ns_mode says then, and
+// that takes one value for good. So it is said in a namespace made for it, which the second is
+// made from, and never in the host's. vsock is the kernel's directory of it under /proc/sys.
+// mutate-lane: TestSpinsMachineIsInANamespaceWhoseVsockIsItsOwn, as root, through sudo
+func enterLocalVsock(vsock string) error {
+	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+		return fmt.Errorf("making a network namespace: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(vsock, "child_ns_mode"), []byte("local"), 0); err != nil {
+		return fmt.Errorf("keeping vsock to a network namespace (a kernel from 7.0 on, its vsock loaded by task vsock): %w", err)
+	}
+	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+		return fmt.Errorf("making a network namespace: %w", err)
+	}
+	b, err := os.ReadFile(filepath.Join(vsock, "ns_mode"))
+	if err != nil {
+		return err
+	}
+	if mode := strings.TrimSpace(string(b)); mode != "local" {
+		return fmt.Errorf("vsock in the lab's namespace is %s, not its own", mode)
+	}
+	return nil
+}
+
+// do runs f on n's thread, so that a process f starts, and a socket it opens, are in n.
+func (n *SpinNet) do(f func()) {
+	if n == nil {
+		f()
+		return
+	}
+	done := make(chan struct{})
+	n.calls <- func() {
+		defer close(done)
+		f()
+	}
+	<-done
+}
+
+// tap makes a TAP in n of the lab's user, at the MTU of the host's uplink and up, as a spin host's
+// runner makes a workspace's (PathMTU), and returns its name.
+// mutate-lane: TestSpinsMachineIsInANamespaceWhoseVsockIsItsOwn, as root, through sudo
+func (n *SpinNet) tap() (string, error) {
+	mtu, err := uplinkMTU("/")
+	if err != nil {
+		return "", err
+	}
 	name := "spin" + strconv.Itoa(int(n.taps.Add(1)))
-	uid := strconv.Itoa(os.Getuid())
-	for _, ip := range [][]string{{"tuntap", "add", "mode", "tap", "vnet_hdr", "user", uid, "name", name},
-		{"link", "set", name, "mtu", strconv.Itoa(n.mtu), "up"}} {
-		argv := append([]string{"sudo", "nsenter", "--target", strconv.Itoa(n.holder.Process.Pid), "--net", "--", "ip"}, ip...)
-		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil { //nolint:gosec // ip, in the lab's namespace
-			return "", fmt.Errorf("making the TAP %s spin's machine's NIC is on: ip %s: %w: %s", name, strings.Join(ip, " "), err, strings.TrimSpace(string(out)))
+	for _, ip := range [][]string{{"tuntap", "add", "mode", "tap", "vnet_hdr", "user", strconv.Itoa(os.Getuid()), "name", name},
+		{"link", "set", name, "mtu", strconv.Itoa(mtu), "up"}} {
+		n.do(func() { err = run("sudo", append([]string{"ip"}, ip...)...) })
+		if err != nil {
+			return "", fmt.Errorf("making the TAP %s spin's machine's NIC is on: %w", name, err)
 		}
 	}
 	return name, nil
 }
 
-// in is argv run in n as the lab's user, with no capability there.
-func (n *spinNet) in(argv ...string) []string {
-	return append([]string{"nsenter", "--target", strconv.Itoa(n.holder.Process.Pid), "--user", "--net", "--preserve-credentials", "--"}, argv...)
-}
-
-// close ends n's holder, and with it the namespace and its TAPs.
-func (n *spinNet) close() {
-	_ = n.holder.Process.Kill()
-	_ = n.holder.Wait()
-}
-
 // uplinkMTU is the MTU of the link this host's default route leaves by: the MTU spin's runner
 // gives a workspace's TAP on its uplink (spin's network.PathMTU), read from /proc and /sys under
-// root.
+// root, as the calling thread's: the process's may be a SpinNet's.
 func uplinkMTU(root string) (int, error) {
-	f, err := os.Open(filepath.Join(root, "proc", "net", "route"))
+	f, err := os.Open(filepath.Join(root, "proc", "thread-self", "net", "route"))
 	if err != nil {
 		return 0, err
 	}

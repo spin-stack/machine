@@ -3,6 +3,7 @@
 package lab
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,9 +66,6 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		for _, sm := range spins {
 			if sm != nil {
 				unmountSealed(sm.dir)
-				if sm.net != nil {
-					sm.net.close()
-				}
 			}
 		}
 	}()
@@ -131,6 +129,7 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 			values: map[string]float64{}, detail: map[string]float64{}, log: e.Log}
 		if m.spin != nil { // spin's login is the owner's key, certified by the installation's CA
 			m.Key = key.Certified()
+			m.Key.net = spin.Net
 		}
 		m.Cleanup(removeAll(dir))
 		m.Cleanup(removeAll(socks))
@@ -228,6 +227,17 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 	}
 	r.Finished = time.Now().UTC()
 	return r, nil
+}
+
+// BootsSpin is whether a run of p with the options run, or a tree of it with the options of one of
+// trees, boots spin's machine: what a process needs a SpinNet for.
+func BootsSpin(p Probe, run Options, trees ...Options) bool {
+	i := slices.IndexFunc(p.Options(), func(o Option) bool { return o.Name == "machine" })
+	if i < 0 {
+		return false
+	}
+	machine := cmp.Or(run["machine"], p.Options()[i].Default)
+	return machine == machineSpin || slices.ContainsFunc(trees, func(o Options) bool { return o["machine"] == machineSpin })
 }
 
 // madeMachine is the machine a probe whose needs are needs, run with options o, makes of a tree

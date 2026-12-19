@@ -243,6 +243,8 @@ type Sources struct {
 	Cache  string
 	GitHub *GitHub
 	Log    io.Writer
+	// Net is where a spin's machines are booted (Spin); no tree needs one.
+	Net *SpinNet
 }
 
 // MakeTree lays the tree spec asks for out under dir and returns it opened: the From tree linked

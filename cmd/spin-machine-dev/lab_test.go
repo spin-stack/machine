@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -217,6 +218,91 @@ func TestLabRunMakesItsTreesMeasuresThemAndWritesTheResult(t *testing.T) {
 		if !errors.As(err, &e) || e.code != 2 {
 			t.Errorf("lab %v exits %v, want 2", args, err)
 		}
+	}
+}
+
+// asRun runs args as this command's own line, which a verb that boots spin's machine runs again.
+func asRun(t *testing.T, args ...string) (stderr string, status int) {
+	t.Helper()
+	was := os.Args
+	defer func() { os.Args = was }()
+	os.Args = append([]string{was[0]}, args...)
+	_, stderr, status = verb(t, args...)
+	return stderr, status
+}
+
+// A verb that boots spin's machine runs its own command line again through sudo, telling it who ran
+// it and with what environment, and exits as that did; a sudo that runs nothing is a verb that
+// could not run. A run that boots another machine asks for no sudo.
+func TestAVerbThatBootsSpinsMachineRunsItselfAgainThroughSudo(t *testing.T) {
+	outOfTheCheckout(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LAB_TEST", "a value=kept")
+	sudo := func(answer string) {
+		t.Helper()
+		if err := errors.Join(os.RemoveAll(filepath.Join(bin, "args")), os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\n"+answer), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const runs = "[ \"$1\" = true ] && exit 0\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args\"\nhead -n 1 > \"$d/caller\"\nexit 7\n"
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"lab", "run", "ssh-first", "no-such-tree"},
+		{"lab", "run", "usage", "no-such-tree", "--opt", "machine=spin"},
+		{"lab", "run", "ssh-first", "--opt", "machine=shirudo", "--tree", "a=--from x; b=--from x --opt machine=spin"},
+		{"lab", "ladder"},
+		{"releases", "measure", "v1"},
+	} {
+		sudo(runs)
+		if _, status := asRun(t, args...); status != 7 {
+			t.Errorf("%q exits %d; want the 7 of the one run again", args, status)
+		}
+		if got, want := strings.Split(strings.TrimSpace(read(t, filepath.Join(bin, "args"))), "\n"), append([]string{self, "in-spin-net"}, args...); !slices.Equal(got, want) {
+			t.Errorf("sudo was asked for %q, want %q", got, want)
+		}
+		var by struct {
+			UID, GID int
+			Groups   []int
+			Env      []string
+		}
+		groups, _ := os.Getgroups()
+		if err := json.Unmarshal([]byte(read(t, filepath.Join(bin, "caller"))), &by); err != nil || by.UID != os.Getuid() || by.GID != os.Getgid() ||
+			!slices.Equal(by.Groups, groups) || !slices.Contains(by.Env, "LAB_TEST=a value=kept") {
+			t.Errorf("the one run again is told its caller is %+v, %v", by, err)
+		}
+	}
+	sudo(runs)
+	if _, status := asRun(t, "lab", "run", "ssh-first", "no-such-tree", "--opt", "machine=plain"); status != 2 || read(t, filepath.Join(bin, "args")) != "" {
+		t.Errorf("a run on the plain machine exits %d, asking sudo for %q", status, read(t, filepath.Join(bin, "args")))
+	}
+	sudo("echo 'a password is required' >&2; exit 1\n")
+	if stderr, status := asRun(t, "lab", "ladder"); status != 2 || !strings.Contains(stderr, "a password is required") {
+		t.Errorf("a sudo that runs nothing: %d, %q", status, stderr)
+	}
+}
+
+// What runs again through sudo is the same command line as the same user, now with the namespace
+// spin's machine is booted in: it goes on to do what it was asked, here to look for a tree there is
+// not. Skipped where sudo asks, or the host makes no such namespace.
+func TestAVerbThatBootsSpinsMachineRunsInItsNamespace(t *testing.T) {
+	if !lab.CanSudo() {
+		t.Skip("sudo asks")
+	}
+	outOfTheCheckout(t)
+	stderr, status := asRun(t, "lab", "run", "ssh-first", "no-such-tree", "--out", t.TempDir())
+	if strings.Contains(stderr, "keeping vsock to a network namespace") {
+		t.Skip(stderr)
+	}
+	if status != 2 || !strings.Contains(stderr, "no-such-tree has no manifest") {
+		t.Errorf("the verb run again exits %d saying %q", status, stderr)
+	}
+	// Run by hand, with no caller to be: it does nothing as root.
+	if _, stderr, status := verb(t, "in-spin-net", "lab", "ladder"); status != 2 || !strings.Contains(stderr, "who ran the lab") {
+		t.Errorf("run with nobody to be: %d, %q", status, stderr)
 	}
 }
 

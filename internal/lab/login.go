@@ -33,6 +33,9 @@ type Key struct {
 	// owner's (Certified).
 	ca    xssh.PublicKey
 	owner xssh.Signer
+
+	// net is where the machines k logs into are: spin's are in a namespace of their own.
+	net *SpinNet
 }
 
 // NewKey makes the keys for one experiment.
@@ -263,8 +266,14 @@ func NewCID() uint32 {
 // DialVsock connects to cid's port 22. The connect timeout is short because a machine not yet
 // started is the common answer, and the default is two seconds of not knowing.
 // mutate-lane: TestEveryProbeMeasuresATree
-func DialVsock(cid uint32) (net.Conn, error) {
-	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+func DialVsock(cid uint32) (net.Conn, error) { return dialVsock(nil, cid) }
+
+// dialVsock is DialVsock of a machine in in.
+// mutate-lane: TestEveryProbeMeasuresATree
+func dialVsock(in *SpinNet, cid uint32) (net.Conn, error) {
+	var fd int
+	var err error
+	in.do(func() { fd, err = unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0) })
 	if err != nil {
 		return nil, fmt.Errorf("opening a vsock socket: %w", err)
 	}
@@ -324,7 +333,7 @@ func (k *Key) Run(cid uint32, kex, command string) (time.Duration, string, error
 // mutate-lane: TestEveryProbeMeasuresATree
 func (k *Key) run(cid uint32, kex, command string, deadline time.Time, wrap func(net.Conn) net.Conn) (time.Duration, string, error) {
 	t0 := time.Now()
-	conn, err := DialVsock(cid)
+	conn, err := dialVsock(k.net, cid)
 	if err != nil {
 		return 0, "", err
 	}
@@ -406,7 +415,7 @@ func (m *Measurement) firstLogin(mc *Machine, cid uint32, t0, deadline time.Time
 	var accepts time.Duration
 	var first net.Conn
 	for first == nil && time.Now().Before(deadline) {
-		c, err := DialVsock(cid)
+		c, err := dialVsock(m.Key.net, cid)
 		if err == nil {
 			accepts, first = time.Since(t0), c
 			break

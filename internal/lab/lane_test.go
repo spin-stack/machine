@@ -3,6 +3,7 @@
 package lab
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,9 +18,10 @@ import (
 
 // TestEveryProbeMeasuresATree is the VM lane: every probe once over a tree made from a built
 // release (SPIN_LAB_LANE, _output after `spin-machine-dev build`), this checkout's spin-machine and the lane
-// edit, each measurement whole. It holds what only a booted machine reaches - overlays edited
-// through NBD, a machine launched, logged into over vsock, saved, restored, its ring buffer read -
-// and needs KVM, /dev/vhost-vsock and sudo.
+// edit, each measurement whole, on the machine each boots unless asked for another: spin's, made by
+// versions.yaml's spin, for the probes that boot it. It holds what only a booted machine reaches -
+// overlays edited through NBD, a machine launched, logged into over vsock, saved, restored, its
+// ring buffer read - and needs KVM, /dev/vhost-vsock, sudo and GitHub.
 func TestEveryProbeMeasuresATree(t *testing.T) {
 	from := os.Getenv("SPIN_LAB_LANE")
 	if from == "" {
@@ -28,6 +30,12 @@ func TestEveryProbeMeasuresATree(t *testing.T) {
 	if !CanSudo() {
 		t.Fatal("the lane edits overlays through NBD, which needs sudo -n")
 	}
+	net := inSpinNet(t)
+	if net == nil {
+		return
+	}
+	fetched := Sources{Checkout: checkoutRoot(t), Cache: t.TempDir(), Net: net}
+	spin := func(ctx context.Context) (*Spin, error) { return fetched.Spin(ctx, "") }
 	tree, err := MakeTree(filepath.Join(t.TempDir(), "lane"), TreeSpec{Name: "lane", From: from, SpinMachine: "here", Edits: []string{"lane"}},
 		Sources{Checkout: checkoutRoot(t), Cache: t.TempDir(), Log: io.Discard})
 	if err != nil {
@@ -87,7 +95,7 @@ func TestEveryProbeMeasuresATree(t *testing.T) {
 			case ledgerName:
 				trees = []*Tree{traced}
 			}
-			r, err := Experiment{Probe: p, Trees: trees, Reps: 1, Options: Options{}, Scratch: t.TempDir(), Keep: keep, Log: io.Discard}.Run(t.Context())
+			r, err := Experiment{Probe: p, Trees: trees, Reps: 1, Options: Options{}, Scratch: t.TempDir(), Keep: keep, Log: io.Discard, Spin: spin}.Run(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

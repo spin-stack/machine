@@ -418,7 +418,7 @@ func traceDropped(stats string) int {
 // saying when each request left and its answer arrived, in ms from t0.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (k *Key) trips(cid uint32, command string, n int, t0 time.Time) ([]Trip, error) {
-	conn, err := DialVsock(cid)
+	conn, err := dialVsock(k.net, cid)
 	if err != nil {
 		return nil, err
 	}

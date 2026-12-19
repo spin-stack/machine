@@ -126,7 +126,7 @@ func onSpinsMachine() []Option {
 	o := slices.Clone(shape)
 	o[slices.IndexFunc(o, func(o Option) bool { return o.Name == "machine" })] = Option{"machine", machineSpin,
 		"spin: the machine a spin host boots a shirudo workspace on, made by versions.yaml's spin; shirudo: a TPM, shirudo's initrd and lockdown, and a root with shirudo installed, made once a tree from its release; plain: the machine without them"}
-	return append(o, Option{"nic", "false", "true: spin's machine with the NIC a workspace has, on a TAP of the lab's own in a namespace of its own, at the uplink's MTU (needs a spin whose runner takes lab machine --tap)"})
+	return append(o, Option{"nic", "false", "true: spin's machine with the NIC a workspace has, on a TAP of the lab's own in its namespace, at the uplink's MTU (needs a spin whose runner takes lab machine --tap)"})
 }
 
 // shapeBefore is the shape every probe booted before shape was spin's, which a record from then
@@ -303,7 +303,7 @@ func (m *Measurement) BootArgs(overlay string, extra ...string) []string {
 
 // Workspace is what a boot of m's machine is given before its clock starts, as a start has it
 // before its launch: the root's overlay, and on spin's machine a copy of the TPM spin's runner
-// enrolled (spinTPM) and, with a NIC, a TAP of its own (spinNet.tap).
+// enrolled (spinTPM) and, with a NIC, a TAP of its own (SpinNet.tap).
 type Workspace struct{ Overlay, tpm, tap string }
 
 // Workspace makes a fresh one of m's machine at m.Dir/name, its overlay with what a boot needs to be
@@ -319,10 +319,10 @@ func (m *Measurement) Workspace(name string, edits ...Edit) (Workspace, error) {
 		return Workspace{Overlay: overlay}, err
 	}
 	ws := Workspace{Overlay: overlay}
-	if ws.tpm, err = m.spinTPM(); err != nil || m.spin.net == nil {
+	if ws.tpm, err = m.spinTPM(); err != nil || m.spin.tap == "" {
 		return ws, err
 	}
-	ws.tap, err = m.spin.net.tap()
+	ws.tap, err = m.Spin.Net.tap()
 	return ws, err
 }
 
@@ -345,27 +345,33 @@ func (m *Measurement) Boot(ctx context.Context, stdout io.Writer, ws Workspace, 
 	}
 	argv := append([]string{m.Tree.SpinMachine()}, m.spin.bootArgs(m.Tree, m.Options, ws.Overlay, ws.tpm, qmp, cid, extra...)...)
 	if ws.tap != "" {
-		argv = m.spin.net.in(append(argv, "--tap", ws.tap)...)
+		argv = append(argv, "--tap", ws.tap)
 	}
-	if mc, err = m.launch(stdout, argv); err != nil {
+	if mc, err = m.launch(m.Spin.Net, stdout, argv); err != nil {
 		return nil, nil, err
 	}
 	mc.handoff = make(chan struct{})
 	// ctx-lifetime: the caller's; the handoff's runner is killed when it ends
-	go mc.handOff(exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)))
+	go mc.handOff(m.Spin.Net, exec.CommandContext(ctx, m.Spin.Runner(), "lab", "handoff", "--plan", m.spin.plan, "--cid", strconv.FormatUint(uint64(cid), 10)))
 	return mc, func() error {
 		<-mc.handoff
 		return mc.unhanded
 	}, nil
 }
 
-// handOff runs runner, spin's asking mc's guest to hand off. A guest that did not is a machine
-// lost, which is stopped: whatever waits on it - a login a guest accepted and never answered -
-// ends then, and not at its own deadline.
-func (mc *Machine) handOff(runner *exec.Cmd) {
-	said, err := runner.CombinedOutput()
+// handOff runs runner, spin's asking mc's guest to hand off, in net. A guest that did not is a
+// machine lost, which is stopped: whatever waits on it - a login a guest accepted and never
+// answered - ends then, and not at its own deadline.
+func (mc *Machine) handOff(net *SpinNet, runner *exec.Cmd) {
+	var said bytes.Buffer
+	runner.Stdout, runner.Stderr = &said, &said
+	var err error
+	net.do(func() { err = runner.Start() })
+	if err == nil {
+		err = runner.Wait()
+	}
 	if err != nil {
-		mc.unhanded = Miss("spin's runner did not see the guest hand off: %v: %s", err, bytes.TrimSpace(said))
+		mc.unhanded = Miss("spin's runner did not see the guest hand off: %v: %s", err, bytes.TrimSpace(said.Bytes()))
 	}
 	close(mc.handoff)
 	if err != nil {
@@ -512,13 +518,12 @@ type Machine struct {
 // nothing has stopped it.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Launch(stdout io.Writer, args ...string) (*Machine, error) {
-	return m.launch(stdout, append([]string{m.Tree.SpinMachine()}, args...))
+	return m.launch(nil, stdout, append([]string{m.Tree.SpinMachine()}, args...))
 }
 
-// launch is Launch of argv, a spin-machine boot, run in a namespace by a program that execs it in
-// its place (spinNet.in).
+// launch is Launch of argv, a spin-machine boot, in net.
 // mutate-lane: TestEveryProbeMeasuresATree
-func (m *Measurement) launch(stdout io.Writer, argv []string) (*Machine, error) {
+func (m *Measurement) launch(net *SpinNet, stdout io.Writer, argv []string) (*Machine, error) {
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the tree's spin-machine, as Launch runs it
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr := &bytes.Buffer{}
@@ -526,7 +531,9 @@ func (m *Measurement) launch(stdout io.Writer, argv []string) (*Machine, error) 
 	if stdout == nil {
 		cmd.Stdout = io.Discard
 	}
-	if err := cmd.Start(); err != nil {
+	var err error
+	net.do(func() { err = cmd.Start() })
+	if err != nil {
 		return nil, fmt.Errorf("launching %s: %w", strings.Join(argv, " "), err)
 	}
 	mc := &Machine{cmd: cmd, done: make(chan struct{}), Stderr: stderr}
