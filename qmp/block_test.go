@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 // Each node writes its own driver first and then its options, and a child is left out, null, a
@@ -111,5 +113,34 @@ func TestAddFDSendsItsFile(t *testing.T) {
 	}
 	if r := await(t, got); r.err != nil || r.r != (FDInfo{Set: 7, FD: 40}) {
 		t.Errorf("add-fd = %+v, %v", r.r, r.err)
+	}
+}
+
+// A chain of images is read in one pass over QEMU's answer, however deep QEMU says it is: decoding
+// each image's backing image by itself read the bottom one once for every image over it.
+func TestADeepChainOfImagesIsReadOnce(t *testing.T) {
+	const images, name = 9900, 300
+	one := `{"filename": "` + strings.Repeat("x", name) + `", "format-specific": {"data": {"corrupt": true}}, "backing-image": `
+	answer := []byte(`[{"inserted": {"image": ` + strings.Repeat(one, images-1) + `{"filename": "base"}` + strings.Repeat("}", images-1) + `}}]`)
+	read := make(chan error, 1)
+	var got []BlockInfo
+	go func() { read <- json.Unmarshal(answer, &got) }()
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("an answer of %d bytes had not been read after 20 s", len(answer))
+	}
+	n := 0
+	for img := &got[0].Inserted.Image; img != nil; img = img.Backing {
+		n++
+		if base := n == images; base != (img.Filename == "base") || base == img.Corrupt || !base && len(img.Filename) != name {
+			t.Fatalf("image %d of %d is %.20q, corrupt %t", n, images, img.Filename, img.Corrupt)
+		}
+	}
+	if n != images {
+		t.Errorf("read %d images of %d", n, images)
 	}
 }
