@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	xssh "golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
@@ -639,6 +640,48 @@ func TestABootIsSpinsLaunchOfItsSpecOrTheLabsOwn(t *testing.T) {
 	asked = strings.Split(strings.TrimSpace(read(t, tree.SpinMachine()+".args")), "\n")
 	if want := m.BootArgs("/o.qcow2", "--vsock-cid", "13", "--qmp", "/q", "--append", tree.Cmdline("/sbin/init"), "--console", "file:/c"); !slices.Equal(asked, want) {
 		t.Errorf("the lab's machine was booted with %q, want %q", asked, want)
+	}
+}
+
+// A guest spin's runner could not hand off loses its measurement as soon as the runner says so, with
+// what it said, whatever the probe is waiting for: a login that will never come, or the machine,
+// which is stopped. spin v20261219.01's runner refused every guest at once, and the lab said 60 s
+// later that sshd never accepted (lab 50527147282).
+func TestAGuestNotHandedOffIsLostAtOnce(t *testing.T) {
+	tree := spinTree(t, "A", true)
+	write(t, tree.SpinMachine(), []byte("#!/bin/sh\nexec sleep 300\n"))
+	_, sm := spinRelease(t)
+	spin := &Spin{Dir: t.TempDir()}
+	write(t, spin.Runner(), []byte("#!/bin/sh\necho 'no namespace of its own' >&2; exit 1\n"))
+	for name, wait := range map[string]func(*Measurement, *Machine, func() error) error{
+		"a first login": func(m *Measurement, mc *Machine, _ func() error) error {
+			_, err := m.firstLogin(mc, 11, time.Now(), time.Now().Add(time.Minute), "true")
+			return err
+		},
+		"a login": func(m *Measurement, mc *Machine, _ func() error) error {
+			_, err := m.Key.LoggedIn(mc, 11, time.Now())
+			return err
+		},
+		"the handoff": func(_ *Measurement, _ *Machine, handedOff func() error) error { return handedOff() },
+		"the machine": func(_ *Measurement, mc *Machine, _ func() error) error { <-mc.Done(); return mc.Exited() },
+	} {
+		key, err := NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := &Measurement{Tree: tree, Options: spinShape(), Dir: t.TempDir(), Key: key, Spin: spin, spin: sm, log: io.Discard}
+		t0 := time.Now()
+		mc, handedOff, err := m.Boot(t.Context(), nil, Workspace{Overlay: "/o.qcow2", tpm: "/tpm1"}, 11, "/q")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = wait(m, mc, handedOff)
+		if took := time.Since(t0); !isMiss(err) || !strings.Contains(err.Error(), "hand off: exit status 1: no namespace of its own") || took > 30*time.Second {
+			t.Errorf("waiting for %s: %v after %v; want a miss at once saying what spin's runner said", name, err, took)
+		}
+		for _, f := range m.cleanup {
+			f()
+		}
 	}
 }
 
