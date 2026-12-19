@@ -269,7 +269,7 @@ type machineFlags struct {
 	specFile string
 	// tap is the persistent TAP its NIC is on, which boot opens and hands QEMU as the NIC's TapFD.
 	tap        string
-	extensions []machine.DiskPath
+	extensions extensionFlags
 	// given are the flags the command line set, which a Spec booted as it is takes only some of,
 	// filled in by visit once they are parsed.
 	given map[string]bool
@@ -318,14 +318,7 @@ func (o *machineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&o.specFile, "spec", "", "a machine.Spec as JSON, composed by another program (spin's runner): booted as it is, the flags giving only a launch's own - "+
 		"--"+strings.Join(launchFlags, ", --")+" - and --append adding to its command line")
 	fs.StringVar(&o.tap, "tap", "", "with --spec, the TAP its NIC is on: a persistent one this user may open, in this process's network namespace, handed to QEMU at the NIC's descriptor, 3")
-	fs.Func("extension", "SERIAL=PATH: a read-only qcow2 attached to the hotplug controller before the boot, as a host attaches an extension; repeatable", func(v string) error {
-		serial, path, ok := strings.Cut(v, "=")
-		if !ok || serial == "" || path == "" {
-			return fmt.Errorf("%q is not SERIAL=PATH", v)
-		}
-		o.extensions = append(o.extensions, machine.DiskPath{Serial: serial, Readonly: true, Path: path, Format: "qcow2"})
-		return nil
-	})
+	o.extensions.register(fs, "a read-only qcow2 attached to the hotplug controller before the boot, as a host attaches an extension")
 	o.given = map[string]bool{}
 	o.visit = func() { fs.Visit(func(f *flag.Flag) { o.given[f.Name] = true }) }
 }

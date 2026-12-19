@@ -351,10 +351,11 @@ flags). `--opt cpus=2 --opt memory=2048 --opt max-cpus=0 --opt max-memory=0 --op
 --opt plugged=0 --opt login=lane` is the shape the probes booted before they booted spin's. Every
 table and record says the shape it measured. A record that names none booted that older shape.
 
-`ssh-first`, `density`, `usage` and `exits` boot spin's machine unless a run asks for another
-(`--opt machine=shirudo` or `--opt machine=plain`): the one spin's runner makes, booted with
-`spin-machine boot --spec`, which a tree's spin-machine needs (`--spin-machine here` until a
-release has it). Every other probe's About says why it does not (docs/measuring.md, rule 2).
+`ssh-first`, `restore-first`, `density`, `usage` and `exits` boot spin's machine unless a run asks
+for another (`--opt machine=shirudo` or `--opt machine=plain`): the one spin's runner makes, booted
+with `spin-machine boot --spec`, and restored with `spin-machine restore --extension`. A tree's
+spin-machine needs both (`--spin-machine here` until a release has them). Every other probe's About
+says why it does not (docs/measuring.md, rule 2).
 spin's runner reaches and serves a guest only in a network namespace whose vsock is its own, one
 guest in each, so each of spin's machines is booted, served, handed off and logged into in one of
 the lab's (`internal/lab/spinnet.go`). Only root makes them: a `lab run` that boots spin's machine,
@@ -373,6 +374,17 @@ its user in the machine's namespace at the MTU of the host's uplink, asks spin's
 machine with `runner lab machine --tap`, and boots each measurement with `spin-machine boot --spec
 --tap` on a TAP of its own. Sudo makes each TAP. The NIC costs the first login 17.4 ms [11.1, 25.2] (lab
 50545752528, 20 a side), all of it before sshd accepts.
+
+`restore-first` saves spin's machine once its guest has handed off and finished its boot, and resumes
+the checkpoint as spin does (#1152). Before the clock, spin's runner makes the machine its Resume
+launches for that checkpoint (`runner lab resume`) and serves its guest a run of its own. On the
+clock, `spin-machine boot --restore` launches it and `spin-machine restore` loads the state with the
+root and the extensions. Then the runner does what Resume does once the guest runs (`runner lab
+resumed`): it steps the clock, sizes the machine and claims the resume. `resumed` is when it was done. The
+login waits for the supervisor to leave the checkpoint's run and register in this one, whose user CA
+signed the certificate. On shirudo's machine, which the probe restored before, the login reads
+90.3 ms [79.6, 101.6] less from an evicted state and 62.5 ms [47.7, 74.2] less from a cached one (lab
+50549522770, 40 a side).
 
 The machine is otherwise shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
 on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lockdown, and a root
@@ -479,8 +491,9 @@ after its cold login and before its save, so the checkpoint carries them. A stat
 spin-machine opens and hands QEMU. The
 lab refuses an option the probe does not take. A probe that restores (`restore-first`, `prestart`,
 `restore-together`) hands every restore its tree's machine record (`spin-machine restore
---target`). The record is read once per tree, before anything is measured, from a machine of the
-tree held for a checkpoint in the probe's shape, as spin reads its host's once. A tree whose
+--target`), but on spin's machine, where each restore asks the machine it restores into, as spin's
+resume of a machine with a TPM does. The record is read once per tree, before anything is measured,
+from a machine of the tree held for a checkpoint in the probe's shape, as spin reads its host's once. A tree whose
 spin-machine has no `target` command, every release before the record, restores as it always did,
 and its restore asks the machine on its clock. `restore-first`'s cached row reads only the data of
 the saved state into the page cache (`SEEK_DATA`). A mapped-ram state is a file as long as the RAM

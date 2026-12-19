@@ -884,6 +884,31 @@ func kernelIn(t *testing.T, dir string) string {
 	return path
 }
 
+// A restore gives an extension back to the target it was saved at, before the machine's disks are
+// taken for the load, as spin's runner does a workspace's.
+func TestARestoreGivesAnExtensionBackToItsTarget(t *testing.T) {
+	state, target := checkpointOn(t)
+	saved, err := os.ReadFile(state + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := bytes.Replace(saved, []byte(`{"format"`), []byte(`{"added": {"disks": [{"serial": "supervisor", "target": 3}]}, "format"`), 1)
+	if err := os.WriteFile(state+".json", with, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := newMonitor(t, ok, `{"return": {"status": "inmigrate"}}`, `{"return": []}`, `{"return": {"fdset-id": 1}}`, ok, ok, ok,
+		`{"error": {"class": "GenericError", "desc": "no"}}`)
+	if err := restore(restoreFlags{qmp: m.socket, from: state, target: target, disks: diskFlags{path: "-"}, timeout: time.Minute,
+		extensions: extensionFlags{{Serial: "supervisor", Readonly: true, Path: rawFile(t), Format: "raw"}}}); err == nil || !strings.Contains(err.Error(), "taking the machine's disks") {
+		t.Fatalf("restore = %v, want the load's own refusal, after the extension", err)
+	}
+	cmds := m.commands(t)
+	added := cmds[len(cmds)-2]
+	if added.Execute != "device_add" || added.Arguments["serial"] != "supervisor" || added.Arguments["scsi-id"] != float64(3) {
+		t.Errorf("before the load the monitor was asked %v, want the extension at its target, 3", added)
+	}
+}
+
 // A boot attaches its extensions to the hotplug controller before it lets the machine go, over
 // the monitor it boots it through, as spin's runner does a workspace's.
 func TestABootAttachesItsExtensionsBeforeTheMachineRuns(t *testing.T) {

@@ -312,15 +312,16 @@ type Workspace struct {
 	CID     uint32
 	Key     *Key
 
-	// The rest is spin's machine's workspace's: the machine it is launched on, a TPM of its own
-	// (copyTPM), the namespace its guest is served and reached in, with its TAP when the machine
-	// has a NIC, and what serves it its run (carry), until ctx ends, which close has it do.
-	spin  *spinMachine
-	tpm   string
-	net   *SpinNet
-	carry *verb
-	ctx   context.Context
-	close context.CancelFunc
+	// The rest is spin's machine's workspace's: the machine it is launched on, a TPM of its own, the
+	// namespace its guest is served and reached in, with its TAP when the machine has a NIC, what
+	// serves it its run (carry) and what had its guest hand off (Boot), until ctx ends, which close
+	// has it do.
+	spin           *spinMachine
+	tpm            string
+	net            *SpinNet
+	carry, handoff *verb
+	ctx            context.Context
+	close          context.CancelFunc
 }
 
 // Workspace makes a fresh one at m.Dir/name, its overlay with the edits given. On spin's machine
@@ -336,7 +337,11 @@ func (m *Measurement) Workspace(ctx context.Context, name string, edits ...Edit)
 	if ws.Overlay, err = m.Overlay(name, edits...); err != nil || m.spin == nil {
 		return ws, err
 	}
-	return ws, m.onSpin(ctx, ws, m.spin)
+	return ws, m.onSpin(ctx, ws, func() (err error) {
+		ws.spin = m.spin
+		ws.tpm, err = m.copyTPM(m.spin.tpm)
+		return err
+	})
 }
 
 // Boot launches the machine m's options boot for ws, its monitor at qmp: spin's as a start launches
@@ -356,9 +361,9 @@ func (m *Measurement) Boot(stdout io.Writer, ws *Workspace, qmp string, extra ..
 	if mc, err = m.launch(stdout, ws, qmp, append(ws.spin.diskArgs(ws.Overlay), extra...)...); err != nil {
 		return nil, nil, err
 	}
-	handoff := m.runner(ws, nil, "did not see the guest hand off", "handoff", "--plan", ws.spin.plan, "--cid", strconv.FormatUint(uint64(ws.CID), 10))
-	mc.beside(handoff)
-	return mc, func() error { <-handoff.ended; return handoff.lost }, nil
+	ws.handoff = m.runner(ws, nil, "did not see the guest hand off", "handoff", "--plan", ws.spin.plan, "--cid", strconv.FormatUint(uint64(ws.CID), 10))
+	mc.beside(ws.handoff)
+	return mc, func() error { <-ws.handoff.ended; return ws.handoff.lost }, nil
 }
 
 // launch starts ws's machine with its monitor at qmp and the flags extra, its disks' among them

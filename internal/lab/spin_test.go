@@ -603,6 +603,66 @@ func TestABootIsSpinsLaunchOfItsSpecServedByItsRunner(t *testing.T) {
 	<-ws.carry.ended
 }
 
+// A checkpoint of spin's machine is resumed on the machine spin's runner makes for it, from what it
+// launched, the state and the claim of the handoff: held with nothing of its disks, the checkpoint's
+// overlay and extensions given at the load, its TPM the one enrolled for it, its context id and run
+// its own. What spin's Resume does once the guest runs, spin's runner does over the monitor, and one
+// that cannot loses the measurement.
+func TestARestoreIsSpinsResumeOfTheCheckpoint(t *testing.T) {
+	resumes := `[ $2 = resume ] && echo '{"Guest": "shirudo", "Spec": {"Restore": true}, "Root": "root", "Extensions": [{"Serial": "supervisor", "Path": "/s"}], "Record": {}}'
+[ $2 = tpm ] && echo $6/tpm`
+	m, asked := onSpins(t, "", resumes)
+	m.spin.dir = "/made"
+	booted, err := m.Workspace(t.Context(), "o.qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &checkpoint{Workspace: booted, state: filepath.Join(m.Dir, "state"), claim: "/claim"}
+	ws, err := m.resumption(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := filepath.Join(m.Dir, "r") + "/"
+	if ws.Overlay != booted.Overlay || ws.CID == booted.CID || ws.tpm != made+"state/tpm" || ws.Key == booted.Key {
+		t.Errorf("the workspace resumed is %+v, of %+v", ws, booted)
+	}
+	said := strings.Split(strings.TrimSpace(read(t, asked)), "\n")
+	if want := "lab resume --machine " + m.Tree.Dir + " --state " + made + "state --plan /m/plan.json --from " + c.state + " --saved " + c.state +
+		".json --boot-claim /claim --shirudo-bootstrap /made/bootstrap.pb"; !slices.Contains(said, want) {
+		t.Errorf("spin's runner was asked %q, want %q", said, want)
+	}
+	if last := said[len(said)-1]; !strings.HasPrefix(last, "lab carry --cid "+fmt.Sprint(ws.CID)) {
+		t.Errorf("spin's runner was last asked %q, want the resumed guest's run served", last)
+	}
+	mc, err := m.hold(ws, "/q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-mc.Done()
+	held := strings.Split(strings.TrimSpace(read(t, m.Tree.SpinMachine()+".args")), "\n")
+	if want := ws.spin.launchArgs(m.Tree, m.Options, ws.tpm, "/q", ws.CID, "--console", "file:/q.console", "--restore"); ws.spin.spec != made+"spec.json" || !slices.Equal(held, want) {
+		t.Errorf("held with %q, want %q", held, want)
+	}
+	if got, want := m.restoreArgs(ws, c.state, "/q"), []string{"restore", "--release", m.Tree.Dir, "--qmp", "/q", "--from", c.state,
+		"--disk", ws.Overlay, "--disk-serial", "root", "--extension", "supervisor=/s"}; !slices.Equal(got, want) {
+		t.Errorf("restored with %q, want %q", got, want)
+	}
+	m.Socks, m.values = "/socks", map[string]float64{}
+	if err := m.resumed(mc, ws, "/q")(time.Now().Add(-time.Minute)); err != nil || m.values["resumed"] < 60_000 {
+		t.Errorf("the resume's end: %v, recorded at %v ms", err, m.values["resumed"])
+	}
+	if want := "lab resumed --plan " + made + "plan.json --cid " + fmt.Sprint(ws.CID) + " --state /socks --qmp /q\n"; !strings.HasSuffix(read(t, asked), want) {
+		t.Errorf("spin's runner was asked %q, want %q last", read(t, asked), want)
+	}
+	write(t, m.Spin.Runner(), []byte("#!/bin/sh\necho 'no monitor' >&2\nexit 1\n"))
+	if err := m.resumed(mc, ws, "/q")(time.Now()); !isMiss(err) || !strings.Contains(err.Error(), "did not finish the resume: exit status 1: no monitor") {
+		t.Errorf("a resume spin's runner could not finish: %v", err)
+	}
+	if ws, err := m.resumption(t.Context(), c); err == nil || !strings.Contains(err.Error(), "making the machine of its lab resume: exit status 1: no monitor") {
+		t.Errorf("a checkpoint spin's runner does not resume: %+v, %v", ws, err)
+	}
+}
+
 // The lab's machine is booted by the lab's own flags with the login's init, logged into with the
 // experiment's key, and hands off as its init does.
 func TestABootOfTheLabsMachineIsTheLabsOwn(t *testing.T) {

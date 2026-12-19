@@ -157,19 +157,39 @@ func TestATreeRefusedWhenItsRecordIsReadIsRefusedAtOnce(t *testing.T) {
 
 // A restore names the tree's record when the experiment read one, and asks the machine otherwise.
 func TestARestoreNamesTheRecordItIsHanded(t *testing.T) {
-	c := &checkpoint{overlay: "/m/overlay.qcow2", state: "/m/state"}
+	ws := &Workspace{Overlay: "/m/overlay.qcow2"}
 	m := &Measurement{Tree: &Tree{Dir: "/tree"}}
 	base := []string{"restore", "--release", "/tree", "--qmp", "/s/q", "--from", "/m/state", "--disk", "/m/overlay.qcow2"}
-	if got, want := c.restoreArgs(m, "/s/q", "--channels", "8"), append(slices.Clone(base), "--channels", "8"); !slices.Equal(got, want) {
+	if got, want := m.restoreArgs(ws, "/m/state", "/s/q", "--channels", "8"), append(slices.Clone(base), "--channels", "8"); !slices.Equal(got, want) {
 		t.Errorf("with no record: %q, want %q", got, want)
 	}
 	m.Target = "/m/record.json"
-	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--target", "/m/record.json"); !slices.Equal(got, want) {
+	if got, want := m.restoreArgs(ws, "/m/state", "/s/q"), append(slices.Clone(base), "--target", "/m/record.json"); !slices.Equal(got, want) {
 		t.Errorf("with a record: %q, want %q", got, want)
 	}
 	// The shirudo machine's overlay is over its root, which restore opens it with.
 	m.Options = Options{"machine": "shirudo"}
-	if got, want := c.restoreArgs(m, "/s/q"), append(slices.Clone(base), "--disk-under", "/tree/shirudo-machine/rootfs.qcow2", "--target", "/m/record.json"); !slices.Equal(got, want) {
+	if got, want := m.restoreArgs(ws, "/m/state", "/s/q"), append(slices.Clone(base), "--disk-under", "/tree/shirudo-machine/rootfs.qcow2", "--target", "/m/record.json"); !slices.Equal(got, want) {
 		t.Errorf("on the shirudo machine: %q, want %q", got, want)
+	}
+}
+
+// spinRestorer is a restorer on spin's machine.
+type spinRestorer struct{ restorer }
+
+func (*spinRestorer) Options() []Option { return sshFirst{}.Options() }
+
+// No record is read for spin's machine, whose restores each ask the machine they restore into.
+func TestARestoreOfSpinsMachineIsHandedNoRecord(t *testing.T) {
+	spin, tree := spinMakes(t), spinTree(t, "A", true)
+	write(t, tree.SpinMachine(), []byte("#!/bin/sh\necho \"Usage of $1:\"\necho '  -disk string'\n"))
+	p := &spinRestorer{restorer{recorder: &recorder{phases: 1, rows: []string{"x"}}}}
+	var log strings.Builder
+	if _, err := (Experiment{Probe: p, Trees: []*Tree{tree}, Reps: 1, Spin: func(context.Context) (*Spin, error) { return spin, nil },
+		Scratch: t.TempDir(), Log: &log}).Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.handed, []string{"A: none"}) || strings.Contains(log.String(), "before measuring") {
+		t.Errorf("handed %v, the log:\n%s", p.handed, log.String())
 	}
 }

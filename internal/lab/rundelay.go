@@ -35,7 +35,7 @@ type runDelay struct{}
 
 func (runDelay) Name() string { return "run-delay" }
 func (runDelay) About() string {
-	return "ms QEMU's threads waited for a CPU between the moment before its exec and the first login, cold and restored, with the row's crowd running; on the lab's machine, not spin's: QEMU is a traced wrapper (--qemu), a binary spin's Spec fixes, and its restores are restore-first's (#1152)"
+	return "ms QEMU's threads waited for a CPU between the moment before its exec and the first login, cold and restored, with the row's crowd running; on the lab's machine, not spin's: QEMU is a traced wrapper (--qemu), a binary spin's Spec fixes, and its restores are restore-first's"
 }
 
 func (runDelay) Options() []Option {
@@ -83,7 +83,7 @@ func (runDelay) Measure(ctx context.Context, m *Measurement) error {
 		return err
 	}
 	if m.Phase == 0 {
-		return runDelayCold(m)
+		return runDelayCold(ctx, m)
 	}
 	return runDelayRestore(m)
 }
@@ -111,8 +111,8 @@ type delayCheckpoint struct {
 }
 
 // mutate-lane: TestEveryProbeMeasuresATree
-func runDelayCold(m *Measurement) error {
-	overlay, err := m.Overlay("overlay.qcow2", m.Key.Edits()...)
+func runDelayCold(ctx context.Context, m *Measurement) error {
+	ws, err := m.Workspace(ctx, "overlay.qcow2")
 	if err != nil {
 		return err
 	}
@@ -120,30 +120,30 @@ func runDelayCold(m *Measurement) error {
 	if err != nil {
 		return err
 	}
-	c := &delayCheckpoint{checkpoint: checkpoint{overlay: overlay, state: filepath.Join(m.Dir, "state"), cid: NewCID()}}
+	c := &delayCheckpoint{checkpoint: checkpoint{Workspace: ws, state: filepath.Join(m.Dir, "state")}}
 	sock := filepath.Join(m.Socks, "cold.qmp")
 	host := hostSteal()
 	t0 := time.Now()
-	mc, err := m.Launch(nil, append(m.BootArgs(overlay, c.bootFlags(m, sock)...), traced)...)
+	mc, err := m.launch(nil, ws, sock, "--console", "file:"+sock+".console", traced)
 	if err != nil {
 		return err
 	}
 	defer mc.Stop()
 	w := watchSched(mc.cmd.Process.Pid)
 	plugged := m.Plug(sock)
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	login, err := c.Key.LoggedIn(mc, c.CID, t0)
 	s := w.end()
 	if err != nil {
 		return err
 	}
 	stealHost := hostSteal() - host
-	if c.steal, err = guestSteal(m, c.cid); err != nil {
+	if c.steal, err = guestSteal(c.Workspace); err != nil {
 		return err
 	}
 	if err := plugged(); err != nil {
 		return err
 	}
-	if err := bootFinished(m, c.cid); err != nil {
+	if err := bootFinished(ws); err != nil {
 		return err
 	}
 	if err := m.SpinMachine("save", "--qmp", sock, "--to", c.state); err != nil {
@@ -185,7 +185,7 @@ func runDelayRestore(m *Measurement) error {
 	sock := filepath.Join(m.Socks, "restored.qmp")
 	host := hostSteal()
 	t0 := time.Now()
-	mc, err := m.Launch(nil, append(m.BootArgs(c.overlay, c.bootFlags(m, sock, "--restore")...), traced)...)
+	mc, err := m.hold(c.Workspace, sock, traced)
 	if err != nil {
 		return err
 	}
@@ -195,17 +195,17 @@ func runDelayRestore(m *Measurement) error {
 		w.end()
 		return Miss("the restoring QEMU never opened its monitor: %v; spin-machine: %s", err, strings.TrimSpace(mc.Stderr.String()))
 	}
-	if err := m.SpinMachine(c.restoreArgs(m, sock)...); err != nil {
+	if err := m.SpinMachine(m.restoreArgs(c.Workspace, c.state, sock)...); err != nil {
 		w.end()
 		return err
 	}
-	login, err := m.Key.LoggedIn(mc, c.cid, t0)
+	login, err := c.Key.LoggedIn(mc, c.CID, t0)
 	s := w.end()
 	if err != nil {
 		return err
 	}
 	stealHost := hostSteal() - host
-	steal, err := guestSteal(m, c.cid)
+	steal, err := guestSteal(c.Workspace)
 	if err != nil {
 		return err
 	}
@@ -505,10 +505,10 @@ func hostSteal() time.Duration {
 	return d
 }
 
-// guestSteal is the steal time the guest on cid has counted since it booted, summed over its CPUs.
+// guestSteal is the steal time ws's guest has counted since it booted, summed over its CPUs.
 // mutate-lane: TestEveryProbeMeasuresATree
-func guestSteal(m *Measurement, cid uint32) (time.Duration, error) {
-	_, out, err := m.Key.Run(cid, xssh.KeyExchangeMLKEM768X25519, "head -1 /proc/stat")
+func guestSteal(ws *Workspace) (time.Duration, error) {
+	_, out, err := ws.Key.Run(ws.CID, xssh.KeyExchangeMLKEM768X25519, "head -1 /proc/stat")
 	if err != nil {
 		return 0, fmt.Errorf("reading the guest's steal time: %w", err)
 	}

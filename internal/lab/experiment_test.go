@@ -365,16 +365,15 @@ func TestBootArgsAreTheTreesInTheExperimentsShape(t *testing.T) {
 	if got := named.BootArgs("/o.qcow2"); got[len(got)-1] != "--cpu=Skylake-Server-v4" {
 		t.Errorf("BootArgs of a tree with boot flags = %v, want them last", got)
 	}
-	c := &checkpoint{cid: 42}
+	// On spin's path the handoff is PID 1, and a tree's own parameters come after it.
 	m.Tree.Manifest.Append = "quiet"
 	m.Key = &Key{}
-	if got := c.bootFlags(m, "/s/q", "--held"); !slices.Equal(got, []string{"--vsock-cid", "42", "--qmp", "/s/q", "--console", "file:/s/q.console", "--append", "init=/sbin/init quiet", "--held"}) {
-		t.Errorf("bootFlags = %v", got)
+	if got := m.cmdline(m.Key.Init()); got != "init=/sbin/init quiet" {
+		t.Errorf("a boot's command line = %q", got)
 	}
-	// On spin's path the handoff is PID 1, and a tree's own init= still comes after it.
 	m.Key.SpinsPath = true
-	if got := c.bootFlags(m, "/s/q"); got[len(got)-1] != "init="+spinHandoffInit+" quiet" {
-		t.Errorf("bootFlags on spin's path = %v", got)
+	if got := m.cmdline(m.Key.Init()); got != "init="+spinHandoffInit+" quiet" {
+		t.Errorf("a boot's command line on spin's path = %q", got)
 	}
 }
 

@@ -165,9 +165,14 @@ func (e Experiment) Run(ctx context.Context) (*Result, error) {
 		}
 	}
 	// A probe that restores hands every restore its tree's record (Measurement.Target), read once
-	// for each tree before anything is measured, as spin reads its host's when its runner starts.
+	// for each tree before anything is measured, as spin reads its host's when its runner starts. On
+	// spin's machine each restore asks the machine it restores into, as spin's resume of a machine
+	// with a TPM does.
 	if slices.ContainsFunc(e.Probe.Needs(opts), func(n Need) bool { return n.Command == "restore" }) {
 		for _, t := range e.Trees {
+			if treeOpts[t]["machine"] == machineSpin {
+				continue
+			}
 			m, err := measurement(t, "before measuring", 0)
 			if err != nil {
 				return nil, err
