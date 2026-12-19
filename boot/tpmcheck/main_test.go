@@ -186,6 +186,87 @@ func TestTpmcheckSaysWhetherThePlatformHierarchyIsClosed(t *testing.T) {
 	}
 }
 
+// space is one open of a TPM behind a resource manager, as /dev/tpmrm0 gives it: it uses the sessions
+// it started or loaded, and its Close flushes them. One its owner saved is no longer among them,
+// unless flushesSaved. Opens given one map of sessions have no resource manager between them.
+type space struct {
+	transport.TPM
+	sessions     map[uint32]bool
+	flushesSaved bool
+}
+
+func (s space) Send(cmd []byte) ([]byte, error) {
+	cc, handle := tpm2.TPMCC(binary.BigEndian.Uint32(cmd[6:10])), binary.BigEndian.Uint32(cmd[10:14])
+	if cc == tpm2.TPMCCPolicyGetDigest && !s.sessions[handle] {
+		return binary.BigEndian.AppendUint32([]byte{0x80, 0x01, 0, 0, 0, 10}, uint32(tpm2.TPMRCReferenceH0)), nil
+	}
+	rsp, err := s.TPM.Send(cmd)
+	if err != nil || binary.BigEndian.Uint32(rsp[6:10]) != 0 {
+		return rsp, err
+	}
+	switch cc {
+	case tpm2.TPMCCStartAuthSession, tpm2.TPMCCContextLoad:
+		s.sessions[binary.BigEndian.Uint32(rsp[10:14])] = true
+	case tpm2.TPMCCContextSave:
+		if !s.flushesSaved {
+			delete(s.sessions, handle)
+		}
+	}
+	return rsp, nil
+}
+
+func (s space) Close() error {
+	for h := range s.sessions {
+		if _, err := (tpm2.FlushContext{FlushHandle: tpm2.TPMHandle(h)}).Execute(s.TPM); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A session saved in one open loads in the next behind a resource manager that forgets what its
+// owner saved, and is lost behind one that flushes it, as kernel 0035 did. With none between them,
+// an open uses the other's session, and tpmcheck says so.
+func TestTpmcheckSaysWhetherASavedSessionOutlivesItsOpen(t *testing.T) {
+	tpm, err := simulator.OpenSimulator()
+	if err != nil {
+		t.Fatalf("the reference TPM: %v", err)
+	}
+	t.Cleanup(func() { _ = tpm.Close() })
+	managed := func(flushesSaved bool) func() (transport.TPMCloser, error) {
+		return func() (transport.TPMCloser, error) { return space{tpm, map[uint32]bool{}, flushesSaved}, nil }
+	}
+	unmanaged := func(tpm transport.TPM) func() (transport.TPMCloser, error) {
+		sessions := map[uint32]bool{}
+		return func() (transport.TPMCloser, error) { return space{tpm, sessions, false}, nil }
+	}
+	for _, c := range []struct {
+		name, want string
+		open       func() (transport.TPMCloser, error)
+	}{
+		{"a resource manager", "saved=loaded other=refused", managed(false)},
+		{"one that flushes a saved session", "saved=lost other=refused", managed(true)},
+		{"none", "saved=loaded other=allowed", unmanaged(tpm)},
+	} {
+		var out, errs strings.Builder
+		if got := check([]string{"session"}, &out, &errs, c.open); got != 0 || out.String() != "SPIN-TPM-SESSION "+c.want+"\n" {
+			t.Errorf("behind %s: %d, %q, want %s", c.name, got, out.String(), c.want)
+		}
+	}
+	// The TPM gone at each command, and no second open: a failure of what it was doing, never a verdict.
+	for n, doing := range []string{"starting a policy session", "using another open's session", "saving the session", "loading the saved session", "using the loaded session"} {
+		var out, errs strings.Builder
+		got := check([]string{"session"}, &out, &errs, unmanaged(&stopping{tpm: tpm, n: n}))
+		if got != 1 || !strings.HasPrefix(out.String(), "SPIN-TPM-FAILED "+doing+": ") {
+			t.Errorf("after %d commands: %d, %q, want a failure %s", n, got, out.String(), doing)
+		}
+	}
+	none := func() (transport.TPMCloser, error) { return nil, errors.New("busy") }
+	if got, err := session(kept{tpm}, none); got != "" || err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Errorf("with no second open: %q, %v", got, err)
+	}
+}
+
 // kept is a TPM whose Close leaves it open, as a guest's TPM outlives tpmcheck's runs.
 type kept struct{ transport.TPM }
 

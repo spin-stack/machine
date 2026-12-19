@@ -37,7 +37,8 @@ tasks:
       /dev/tpmrm0 and, through the second, makes a P-256 primary, extends PCR 16 and writes an
       NV index (boot/tpmcheck, a static binary put in a copy of the image), and reads the firmware's
       event log, which has the events the machine named and which every PCR bank replays to
-      (qemu/qboot/tpm.patch); a checkpoint resumed onto
+      (qemu/qboot/0005-tpm.patch); a session saved in one open of /dev/tpmrm0 loads in the next
+      (kernel/patches/0035); a checkpoint resumed onto
       an empty TPM state reads all three back, a cold boot on that state keeps the primary and the
       index with PCR 16 reset, and a machine without a TPM has neither node (tpm_test.go). Needs a
       built release with swtpm, /dev/kvm and /dev/vhost-vsock.

@@ -10,6 +10,7 @@
 //	tpmcheck read    print
 //	tpmcheck log     print the firmware's event log, each event and whether the PCRs replay to it
 //	tpmcheck platform  print whether the platform hierarchy is closed to the guest
+//	tpmcheck session  print whether a session saved in one open of /dev/tpmrm0 loads in another
 //
 // Diagnostic input, never part of a release.
 package main
@@ -21,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
@@ -43,8 +45,8 @@ func main() {
 // check is tpmcheck run with args, its exit status: 0 having printed the TPM's line, 1 having
 // printed SPIN-TPM-FAILED and why, 2 for arguments it does not take. open is the guest's TPM.
 func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser, error)) int {
-	if len(args) != 1 || (args[0] != "write" && args[0] != "read" && args[0] != "log" && args[0] != "platform") {
-		_, _ = fmt.Fprintln(errs, "usage: tpmcheck write|read|log|platform")
+	if len(args) != 1 || !slices.Contains([]string{"write", "read", "log", "platform", "session"}, args[0]) {
+		_, _ = fmt.Fprintln(errs, "usage: tpmcheck write|read|log|platform|session")
 		return 2
 	}
 	tpm, err := open()
@@ -59,6 +61,8 @@ func check(args []string, out, errs io.Writer, open func() (transport.TPMCloser,
 		line, err = readLog(tpm)
 	case "platform":
 		line, err = platform(tpm)
+	case "session":
+		line, err = session(tpm, open)
 	default:
 		line, err = run(tpm, args[0] == "write")
 	}
@@ -95,6 +99,53 @@ func platform(tpm transport.TPM) (string, error) {
 		return "SPIN-TPM-PLATFORM closed", nil
 	}
 	return "", fmt.Errorf("asking for platform authority: %w", err)
+}
+
+// session is what the kernel's resource manager makes of a policy session of owner's. other is
+// refused when a second open cannot use it. saved is loaded when owner saves it and closes, and the
+// second open then loads it and uses it, as one process leaves a session to the next; it is lost when
+// the close destroyed it, as kernel/patches/0035 did.
+func session(owner transport.TPMCloser, open func() (transport.TPMCloser, error)) (string, error) {
+	second, err := open()
+	if err != nil {
+		return "", fmt.Errorf("opening /dev/tpmrm0 twice: %w", err)
+	}
+	defer func() { _ = second.Close() }()
+	started, err := tpm2.StartAuthSession{
+		TPMKey: tpm2.TPMRHNull, Bind: tpm2.TPMRHNull, NonceCaller: tpm2.TPM2BNonce{Buffer: make([]byte, sha256.Size)},
+		SessionType: tpm2.TPMSEPolicy, Symmetric: tpm2.TPMTSymDef{Algorithm: tpm2.TPMAlgNull}, AuthHash: tpm2.TPMAlgSHA256,
+	}.Execute(owner)
+	if err != nil {
+		return "", fmt.Errorf("starting a policy session: %w", err)
+	}
+	use := func() error {
+		_, err := tpm2.PolicyGetDigest{PolicySession: started.SessionHandle}.Execute(second)
+		return err
+	}
+	other := "allowed"
+	if err := use(); errors.Is(err, tpm2.TPMRCReferenceH0) {
+		other = "refused"
+	} else if err != nil {
+		return "", fmt.Errorf("using another open's session: %w", err)
+	}
+	// Nothing uses the TPM between the save and the close: another open's command would have the
+	// kernel save owner's contexts, find this one gone and forget it.
+	saved, err := tpm2.ContextSave{SaveHandle: started.SessionHandle}.Execute(owner)
+	if err != nil {
+		return "", fmt.Errorf("saving the session: %w", err)
+	}
+	if err := owner.Close(); err != nil {
+		return "", fmt.Errorf("closing the session's open: %w", err)
+	}
+	if _, err := (tpm2.ContextLoad{Context: saved.Context}).Execute(second); errors.Is(err, tpm2.TPMRCHandle) {
+		return "SPIN-TPM-SESSION saved=lost other=" + other, nil
+	} else if err != nil {
+		return "", fmt.Errorf("loading the saved session: %w", err)
+	}
+	if err := use(); err != nil {
+		return "", fmt.Errorf("using the loaded session: %w", err)
+	}
+	return "SPIN-TPM-SESSION saved=loaded other=" + other, nil
 }
 
 // run is the line tpmcheck prints, after writing first when write is set.
