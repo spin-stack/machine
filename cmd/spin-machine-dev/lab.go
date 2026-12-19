@@ -375,9 +375,6 @@ cannot run a probe is a cell that says why. Writes OUT/ladder.json and OUT/ladde
 the table. Exits 1 when a measurement was lost, 2 when the ladder could not run.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if globals.net == nil { // ssh-first boots spin's machine
-				return inSpinNet(c)
-			}
 			root, err := repo()
 			if err != nil {
 				return couldNot(err)
@@ -389,6 +386,9 @@ the table. Exits 1 when a measurement was lost, 2 when the ladder could not run.
 			tags, err := lab.LadderReleases(lab.Adopted(all, newest), newest, releases)
 			if err != nil {
 				return couldNot(err)
+			}
+			if globals.net == nil { // ssh-first boots spin's machine
+				return inSpinNet(c)
 			}
 			ts, err := releaseTrees(root, tags, c.ErrOrStderr())
 			if err != nil {
