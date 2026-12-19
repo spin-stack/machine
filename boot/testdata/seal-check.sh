@@ -6,7 +6,8 @@
 # leaves is read off eth0 by a packet socket, which the kernel hands each frame after the qdisc,
 # just before the driver (dev_hard_start_xmit): what the host receives. spin's guard, in the same
 # upatch (spin-stack/spin#1876), refuses an agent its kernel escape hatches, and everyone, root
-# included, an attach to spin's supervisor; each refusal is counted by hook, as spin reads it.
+# included, an attach to spin's supervisor, before its exec or after; each refusal is counted by hook,
+# as spin reads it.
 set -eu
 shirudo=/run/shirudo/runtime/usr/bin/shirudo
 dst=192.0.2.1
@@ -426,16 +427,16 @@ done
 
 # The supervisor, to the guard, is a process of root's whose parent is init, run from
 # bin/spin-supervisor at the root of a read-only file system: where spin's supervisor extension
-# has it. The stand-ins are copies of sleep in two ext4 file systems, one mounted read-only.
+# has it. The stand-ins are copies of perl in two ext4 file systems, one mounted read-only.
 echo "Nothing, root included, attaches to a supervisor; to a process that differs from one in one thing, root does."
 tree=$(mktemp -d)
 # mktemp made it its owner's alone, and uid 62000 runs a stand-in from the file system made of it.
 chmod 0755 "$tree"
 for f in bin/spin-supervisor bin/spin-supervisors sbin/spin-supervisor opt/bin/spin-supervisor; do
-	mkdir -p "$tree/${f%/*}" && cp /usr/bin/sleep "$tree/$f"
+	mkdir -p "$tree/${f%/*}" && cp /usr/bin/perl "$tree/$f"
 done
 for fs in ro rw; do
-	mkfs.ext4 -q -d "$tree" "/run/guard-$fs.img" 16M
+	mkfs.ext4 -q -d "$tree" "/run/guard-$fs.img" 64M
 	mkdir "/run/guard-$fs"
 done
 mount -o loop,ro /run/guard-ro.img /run/guard-ro
@@ -449,12 +450,13 @@ exe() {
 	echo "process $1 does not run $2: $(readlink "/proc/$1/exe")" >&2
 	exit 1
 }
-# started UNIT FILE [command prefix...]: FILE run by init as UNIT for ten minutes, by its pid. The
-# prefix execs FILE, so the pid is init's child.
+# started UNIT FILE [command prefix...]: FILE run by init as UNIT, its perl program $runs, by its pid.
+# The prefix execs FILE, so the pid is init's child.
+runs='sleep 600'
 started() {
 	unit=$1 file=$2
 	shift 2
-	systemd-run --quiet --unit="$unit" -p Type=exec "$@" "$file" 600
+	systemd-run --quiet --unit="$unit" -p Type=exec "$@" "$file" -e "$runs"
 	exe "$(systemctl show -P MainPID "$unit")" "$file"
 }
 # attach PID: root opens PID's memory and attaches to it, and says what each did.
@@ -471,7 +473,7 @@ said=$(attach "$(started guard-supervisor /run/guard-ro/bin/spin-supervisor)")
 echo "init's /run/guard-ro/bin/spin-supervisor, root's: $said"
 test "$said" = "mem Permission denied, ptrace Operation not permitted"
 test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "root was refused, but not twice by the guard"; exit 1; }
-/run/guard-ro/bin/spin-supervisor 600 &
+/run/guard-ro/bin/spin-supervisor -e "$runs" &
 child=$!
 for standin in "the check's own child, not init's:$(exe $child /run/guard-ro/bin/spin-supervisor)" \
 	"on a file system mounted read-write:$(started guard-rw /run/guard-rw/bin/spin-supervisor)" \
@@ -487,13 +489,123 @@ test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "the guard 
 kill -9 $child
 systemctl kill --signal=KILL guard-supervisor guard-rw guard-uid guard-name guard-dir guard-depth
 
+# What a process forks has its memory until it execs, the same memory when it is cloned as Go's
+# exec.Cmd clones it, CLONE_VM and CLONE_VFORK, so an attach to such a child of the supervisor's is
+# one to the supervisor. $forks forks a child that execs the same file, whose end of a pipe closes as
+# it does, then clones one that does not exec, and says both pids, that one's first.
+echo "Nothing, root included, attaches to a supervisor's child that has not exec'd; once it has, root does."
+# shellcheck disable=SC2016 # perl's own variables
+forks='pipe(my $r, my $w); my $p = fork;
+	exec("/run/guard-ro/bin/spin-supervisor", "-e", "sleep 600") unless $p;
+	close($w); <$r>;
+	open(my $f, ">", "/run/guard-forked");
+	unless (syscall(56, 0x4111, 0, 0, 0, 0)) { syswrite($f, syscall(39) . " $p"); sleep 600 }'
+forked() {
+	until [ -s /run/guard-forked ]; do sleep 0.1; done
+	cat /run/guard-forked
+	rm /run/guard-forked
+}
+(runs=$forks && started guard-forks /run/guard-ro/bin/spin-supervisor)
+children=$(forked)
+said=$(attach "${children% *}")
+echo "the supervisor's child before its exec: $said"
+test "$said" = "mem Permission denied, ptrace Operation not permitted"
+test "$(refusals ptrace_access_check)" -eq $((before + 4)) || { echo "root was refused, but not twice by the guard"; exit 1; }
+said=$(attach "${children#* }")
+echo "the supervisor's child once it has exec'd the same file: $said"
+test "$said" = "mem open, ptrace attached"
+/run/guard-ro/bin/spin-supervisor -e "$forks" &
+children=$(forked)
+said=$(attach "${children% *}")
+echo "the same child of the check's own child: $said"
+test "$said" = "mem open, ptrace attached"
+test "$(refusals ptrace_access_check)" -eq $((before + 4)) || { echo "the guard refused an attach to a child it does not protect"; exit 1; }
+# shellcheck disable=SC2086 # two pids
+kill -9 $children
+systemctl kill --signal=KILL guard-forks
+
+# The kernel asks no hook about a tracer from before the exec, so the guard refuses the exec, and
+# counts it as the attach it is.
+echo "Nothing, root included, execs a supervisor under a tracer; what is no supervisor runs traced."
+# perl $tracer PID: seizes PID and every process it forks, and lets them run until it is killed:
+# PTRACE_SEIZE with PTRACE_O_TRACEFORK, TRACEVFORK and TRACECLONE, then each stop, which __WALL waits
+# for (wait4, as perl's waitpid keeps no stop's status), continued with PTRACE_CONT, with its signal
+# unless it is an event's.
+tracer=$(mktemp)
+cat >"$tracer" <<'EOF'
+$| = 1;
+print syscall(101, 0x4206, 0 + $ARGV[0], 0, 0xe) == 0 ? "seized\n" : "PTRACE_SEIZE: $!\n";
+my $s = pack("i", 0);
+while ((my $p = syscall(61, -1, $s, 0x40000000, 0)) > 0) {
+	my $how = unpack("i", $s);
+	syscall(101, 7, $p, 0, $how >> 16 ? 0 : $how >> 8) if ($how & 0xff) == 0x7f;
+}
+EOF
+seize() {
+	rm -f "$tracer.said"
+	perl "$tracer" "$1" >"$tracer.said" &
+	tracing=$!
+	until [ -s "$tracer.said" ]; do sleep 0.1; done
+	grep -qx seized "$tracer.said" || { echo "$1: $(cat "$tracer.said")"; exit 1; }
+}
+# perl $execs HOW FILE [argument...]: execs FILE once this process is traced, by its parent if HOW is
+# traceme (PTRACE_TRACEME), and leaves what refused the exec in $execs.said.
+execs=$(mktemp)
+cat >"$execs" <<'EOF'
+my ($how, @file) = @ARGV;
+sub traced { open(my $f, "<", "/proc/$$/status"); grep(/^TracerPid:\s*[1-9]/, <$f>) }
+syscall(101, 0, 0, 0, 0) if $how eq "traceme";
+select(undef, undef, undef, 0.1) until traced();
+exec { $file[0] } @file or do { my $no = "$!\n"; open(my $f, ">", "$0.said"); print $f $no };
+EOF
+# exec_traced HOW FILE: sets $said to what became of FILE's exec by a traced process: init's child
+# that a tracer seized (seized), that was born traced since a tracer follows init's forks (born) or
+# that made init its tracer (traceme), or a child of this check's that a tracer seized (child).
+exec_traced() {
+	tracing=
+	rm -f "$execs.said"
+	[ "$1" != born ] || seize 1
+	if [ "$1" = child ]; then
+		perl "$execs" "$1" "$2" -e "$runs" &
+		pid=$!
+	else
+		systemd-run --quiet --collect --unit=guard-traced perl "$execs" "$1" "$2" -e "$runs"
+		pid=$(systemctl show -P MainPID guard-traced)
+	fi
+	case $1 in seized | child) seize "$pid" ;; esac
+	said="no exec in ten seconds"
+	for _ in $(seq 100); do
+		[ ! -s "$execs.said" ] || { said=$(cat "$execs.said"); break; }
+		[ "$(readlink "/proc/$pid/exe")" != "$2" ] ||
+			{ said=$(awk '$1 == "TracerPid:" { print $2 ? "runs, traced" : "runs, untraced" }' "/proc/$pid/status"); break; }
+		sleep 0.1
+	done
+	echo "$2, its exec traced ($1): $said"
+	# A refused process has ended, and its tracer with it.
+	kill -9 $tracing 2>/dev/null || true
+	if [ "$1" = child ]; then kill -9 "$pid"; else systemctl kill --signal=KILL guard-traced; fi 2>/dev/null || true
+	until ! systemctl is-active --quiet guard-traced; do sleep 0.1; done
+}
+before=$(refusals ptrace_access_check)
+for how in seized born traceme; do
+	exec_traced $how /run/guard-ro/bin/spin-supervisor
+	test "$said" = "Operation not permitted"
+done
+test "$(refusals ptrace_access_check)" -eq $((before + 3)) || { echo "three execs were refused, but not each once by the guard"; exit 1; }
+for standin in "seized /run/guard-rw/bin/spin-supervisor" "child /run/guard-ro/bin/spin-supervisor"; do
+	# shellcheck disable=SC2086 # how it is traced, and the file
+	exec_traced $standin
+	test "$said" = "runs, traced"
+done
+test "$(refusals ptrace_access_check)" -eq $((before + 3)) || { echo "the guard refused an exec of a stand-in it does not protect"; exit 1; }
+
 # What spin reads: each hook's count since the load and the kernel uid it last refused, keyed by
 # enum guard_hook, from `upatch get`, which reads the maps without a decoder.
 echo "The guard's maps, as upatch get prints them:"
 got=$($shirudo upatch get spin-seal --json --show-full)
 echo "$got" | jq -c '.upatch.maps[] | select(.name == "guard_refused" or .name == "guard_last_uid")'
 cells() { echo "$got" | jq -r --arg m "$1" '.upatch.maps[] | select(.name == $m) | [.entries[] | "\(.key)=\(.value)"] | join(" ")'; }
-test "$(cells guard_refused)" = "0=2 1=1 2=1 3=2 4=2" || { echo "guard_refused: $(cells guard_refused)"; exit 1; }
+test "$(cells guard_refused)" = "0=2 1=1 2=1 3=2 4=7" || { echo "guard_refused: $(cells guard_refused)"; exit 1; }
 test "$(cells guard_last_uid)" = "0=61000 1=61000 2=61000 3=61000 4=0" || { echo "guard_last_uid: $(cells guard_last_uid)"; exit 1; }
 
 # What root sends with no socket the uplink cannot tell from an agent's, and it leaves with 21, which
