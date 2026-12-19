@@ -100,8 +100,8 @@ func refreshCmd() *cobra.Command {
            pull request applies every patch in image/openssh to it without fuzz, and fails there
            when one no longer applies
   shirudo  the commit the fork's spinbox branch is at now, with bump's comparison of the kernel
-           patches. The pull request merges itself once its checks pass, compat's upgrade of a
-           shirudo machine among them; where a patch moved it waits for a person, and this fails
+           patches. The pull request waits for a person to read what the fork changed, whatever its
+           checks say; where a patch moved, this fails too
   builders QEMU's and e2fsprogs' builder images (builder/Dockerfile) made again from each apk.list
            on the pinned Alpine, published, and pinned, when a package in them moved; the
            pull request lists the packages that did. Run on a branch other than main, it
@@ -197,13 +197,12 @@ func proposeBuilders(ctx context.Context, c *cobra.Command, w workspace) error {
 		}
 		return nil
 	}
-	_, err = propose(ctx, c, w.root, "refresh/builders-", branch, title, body)
-	return err
+	return propose(ctx, c, w.root, "refresh/builders-", branch, title, body)
 }
 
-// proposeShirudo pins shirudo at the commit its branch is at now and proposes it, to merge itself
-// once its checks pass. A kernel patch the comparison names is a person's to carry or decline, so
-// that proposal is left to one, and the error says which.
+// proposeShirudo pins shirudo at the commit its branch is at now and proposes it, for a person to
+// read and merge: a release signs what is built from it, and no check reads it. A kernel patch the
+// comparison names is to carry or decline first, and the error says which.
 func proposeShirudo(ctx context.Context, c *cobra.Command, w workspace) error {
 	was, err := w.pins.Get("shirudo")
 	if err != nil {
@@ -229,49 +228,45 @@ func proposeShirudo(ctx context.Context, c *cobra.Command, w workspace) error {
 		return command(ctx, c, w.root, "git", "checkout", "-q", "--", versions.File)
 	}
 	patches, moved := build.ShirudoPatches(ctx, w.root, w.pins)
-	body := fmt.Sprintf("What spinbox gained: %s/compare/%s...%s\n\nshirudo's kernel patches against the ones carried here:\n\n```\n%s\n```\n",
+	body := fmt.Sprintf("Read before merging, since no check does: %s/compare/%s...%s\n\nshirudo's kernel patches against the ones carried here:\n\n```\n%s\n```\n",
 		strings.TrimSuffix(now.Source, ".git"), was.Pin, now.Pin, strings.TrimSpace(patches))
 	if moved != nil {
-		body += "\nThis waits for a person:\n\n```\n" + moved.Error() + "\n```\n"
+		body += "\nTo carry or decline first:\n\n```\n" + moved.Error() + "\n```\n"
 	}
-	url, err := propose(ctx, c, w.root, prefix, branch, "versions: shirudo "+now.Pin[:9], body)
-	if err != nil {
+	if err := propose(ctx, c, w.root, prefix, branch, "versions: shirudo "+now.Pin[:9], body); err != nil {
 		return err
 	}
 	if moved != nil {
 		return couldNot(moved)
 	}
-	if _, err := gh(ctx, "pr", "merge", url, "--auto", "--rebase"); err != nil {
-		return couldNot(err)
-	}
 	return nil
 }
 
 // propose commits versions.yaml on branch, opens its pull request and closes the open ones of
-// prefix it supersedes. It answers the pull request's URL.
-func propose(ctx context.Context, c *cobra.Command, root, prefix, branch, title, body string) (string, error) {
+// prefix it supersedes.
+func propose(ctx context.Context, c *cobra.Command, root, prefix, branch, title, body string) error {
 	for _, step := range [][]string{
 		{"git", "switch", "-c", branch},
 		{"git", "commit", "-q", "-m", title, "--", versions.File},
 		{"git", "push", "origin", branch},
 	} {
 		if err := command(ctx, c, root, step[0], step[1:]...); err != nil {
-			return "", err
+			return err
 		}
 	}
 	url, err := openPR(c, branch, title, body)
 	if err != nil {
-		return "", err
+		return err
 	}
 	open, err := gh(ctx, "pr", "list", "--state", "open", "--json", "number,headRefName", "--jq",
 		`.[] | select((.headRefName | startswith("`+prefix+`")) and .headRefName != "`+branch+`") | .number`)
 	if err != nil {
-		return "", couldNot(err)
+		return couldNot(err)
 	}
 	for _, n := range strings.Fields(open) {
 		if _, err := gh(ctx, "pr", "close", n, "--delete-branch", "--comment", "Superseded by "+url+"."); err != nil {
-			return "", couldNot(err)
+			return couldNot(err)
 		}
 	}
-	return url, nil
+	return nil
 }
