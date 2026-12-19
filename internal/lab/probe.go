@@ -272,12 +272,16 @@ func (m *Measurement) Logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(m.log, "%s, %s, repetition %d: %s\n", m.Tree.Name(), m.Row, m.Rep+1, fmt.Sprintf(format, args...))
 }
 
-// Overlay makes a fresh overlay of the machine's base at m.Dir/name with the tree's edits and those
-// given, and returns its path.
+// Overlay makes a fresh overlay of the machine's base at m.Dir/name, a spin root disk's (spinRoot) on
+// spin's machine, with the tree's edits and those given, and returns its path.
 // mutate-lane: TestEveryProbeMeasuresATree
 func (m *Measurement) Overlay(name string, edits ...Edit) (string, error) {
 	path := m.Dir + "/" + name
-	if err := NewOverlay(m.Tree, m.base(), path); err != nil {
+	var as []string
+	if m.spin != nil {
+		as = []string{"-o", spinRoot}
+	}
+	if err := NewOverlay(m.Tree, m.base(), path, as...); err != nil {
 		return "", err
 	}
 	for _, e := range m.Tree.Manifest.Edits {

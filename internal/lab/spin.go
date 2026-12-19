@@ -187,6 +187,12 @@ func (t *Tree) makeSpin(ctx context.Context, spin *Spin, dir string, o Options, 
 	return sm, nil
 }
 
+// spinRoot is an overlay made as spin makes a workspace's root disk: a layer of its volume
+// (internal/storage/qcow's LayerOptions) the size its default workspace's disk is (installconfig's
+// ReleaseDefault, 20 GB), which the guest grows the base's filesystem to as it boots
+// (spin-grow.service).
+const spinRoot = "extended_l2=on,cluster_size=128k,size=20G"
+
 // spinBootstrap is the shirudo bootstrap spin's control plane makes in a spin machine's directory.
 const spinBootstrap = "bootstrap.pb"
 

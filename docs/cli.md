@@ -386,6 +386,21 @@ signed the certificate. On shirudo's machine, which the probe restored before, t
 90.3 ms [79.6, 101.6] less from an evicted state and 62.5 ms [47.7, 74.2] less from a cached one (lab
 50549522770, 40 a side).
 
+What the lab's workspace on spin's machine has that a spin host's has not, and the reverse (#1155):
+
+- **The start is cold.** Every boot launches its own QEMU, as a spin host does for a shirudo
+  workspace. Every restore does too, where a host may hold a machine ahead for one, so a restore here
+  is the slower of a host's two. `prestart` bounds what holding one is worth.
+- **The root disk is spin's layer**, a qcow2 of 128 KiB clusters with subclusters, at the 20 GB of
+  spin's default size, so the guest grows its filesystem as it boots. With a plain qcow2 at the base's
+  own size, as the lab had before, the first login reads 24.5 ms [9.2, 42.2] less (lab 50549309103,
+  40 a side), and a restore's from an evicted state 23.1 ms [9.5, 33.8] less (lab 50549522770, 40 a
+  side); from a cached one the difference is within noise.
+- **The agents' extension is not attached.** spin's control plane builds it for an installation, and
+  `runner lab machine` takes no extension but the supervisor's and shirudo's. An extension of
+  480 MiB attached in its place moves the first login by +5.8 ms [-8.2, +28.1], within noise (lab
+  50549309103, 40 a side). That bounds the disk and its mount, not what its units start.
+
 The machine is otherwise shirudo's unless a run asks for the plain one with `--opt machine=plain` (#809): a TPM
 on the tree's swtpm, a state of its own for each boot, shirudo's initrd and lockdown, and a root
 with shirudo's images, certificate and units installed, at the plain machine's memory. A release
