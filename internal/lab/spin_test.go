@@ -152,7 +152,7 @@ func spinShape() Options {
 // A spin machine is what spin's runner wrote of a shirudo guest: anything the lab's Spec has no
 // field for, or another guest, is refused.
 func TestSpinsMachineIsReadOnlyWhenTheLabKnowsAllOfIt(t *testing.T) {
-	sm, err := readSpinMachine([]byte(`{"Guest":"shirudo","Spec":{"Initrd":"/i","BootCPUs":1},"Root":"root","Extensions":[{"Serial":"supervisor","Path":"/s"}]}`))
+	sm, err := readSpinMachine([]byte(`{"Guest":"shirudo","Spec":{"Initrd":"/i","BootCPUs":1},"Root":"root","Extensions":[{"Serial":"supervisor","Path":"/s"}],"Checkpoint":{"any":1}}`))
 	if err != nil || sm.Spec.Initrd != "/i" || sm.Spec.BootCPUs != 1 || sm.Root != "root" || len(sm.Extensions) != 1 || sm.Extensions[0].Path != "/s" {
 		t.Fatalf("readSpinMachine = %+v, %v", sm, err)
 	}

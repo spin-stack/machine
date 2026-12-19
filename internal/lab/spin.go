@@ -69,6 +69,9 @@ type spinMachine struct {
 	Root  string
 	// Extensions are attached before the boot, in order, as a start attaches them.
 	Extensions []struct{ Serial, Path string }
+	// Checkpoint is what spin records of the machine beside a checkpoint's state, from spin
+	// v20261219.01 on. A boot takes nothing from it, and a resume as spin's would (#1152).
+	Checkpoint json.RawMessage
 
 	plan string
 	// dir is where it was made, its sealed extensions mounted there until the experiment ends.
