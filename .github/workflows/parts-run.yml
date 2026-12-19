@@ -1,0 +1,73 @@
+name: Parts
+
+# parts.yml on every change, with a token that can write packages on main and nowhere else, and one
+# check that says whether it passed.
+#
+# main writes the BuildKit cache every other build reads (internal/build.CacheRegistry), release.yml's
+# among them, and QEMU's runtime image. What a pull request builds is what nobody has read, so none of
+# its jobs may write either. `permissions` takes no expression, which is why the parts are called from
+# two jobs, of which each run takes one.
+
+on:
+  # No paths: `parts` has to report on every change, and parts.yml's `changed` is the filter. A path
+  # filter cannot tell a QEMU bump from an e2fsprogs one in versions.yaml; `changed` compares
+  # what each build is handed at the base and here.
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parts-${{ github.head_ref || github.ref_name }}
+  # Never on main: a cancelled run there is a commit nobody proved.
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
+jobs:
+  change:
+    if: github.ref != 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/parts.yml
+
+  main:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/parts.yml
+
+  # Every part the change reaches built and verified: the one check of the parts a ruleset can
+  # require, and it does, by this name. A part the change does not reach is skipped, which is a pass,
+  # as is the call above this run is not of; one that failed or was cancelled, or a `changed` that
+  # could not say, fails its call.
+  parts:
+    needs: [change, main]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Task
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+
+      - name: spin-machine-dev
+        run: task bin
+
+      - name: Every part the change reaches passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: spin-machine-dev needs

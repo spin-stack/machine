@@ -1,11 +1,10 @@
-name: Parts
+name: Build the parts
 
 # The machine's parts built from source: QEMU, the guest kernel, shirudo, and e2fsprogs with the
 # base image.
 # Each takes from a minute (cached) to tens of minutes (cold), far too slow for ci.yml's gate, so
-# each is a job here that runs only when the change reaches it, and `parts` at the end says
-# whether every one that ran passed: one check, which a ruleset can require, where three
-# path-filtered workflows each reported only when its paths matched and could not be.
+# each is a job here that runs only when the change reaches it. parts-run.yml calls this on every
+# change, with the token its jobs run with, and says at the end whether every one that ran passed.
 #
 # Each job ends in the verification that belongs to it, so a configuration that lost a device,
 # a kernel at a fixed address or an image with an identity baked in fails here rather than in a
@@ -16,28 +15,12 @@ name: Parts
 # the traceable kernel 9-12 after it, and QEMU 6-9 (parts runs 45254983345, 45267869531,
 # 45272669299). A compile takes nproc inside its RUN and no build argument names the runner's
 # size, so the fleet, a laptop and any other runner share one cache. image-shirudo boots the
-# image, so it runs on the KVM fleet. `changed` and `parts` compile nothing and stay on GitHub's
-# runners.
+# image, so it runs on the KVM fleet. `changed` compiles nothing and stays on GitHub's runners.
 
+# No permissions here: a called workflow's jobs have their caller's, which writes packages on main
+# and nowhere else.
 on:
-  # No paths: `parts` has to report on every change, and `changed` below is the filter. A path
-  # filter cannot tell a QEMU bump from an e2fsprogs one in versions.yaml; `changed` compares
-  # what each build is handed at the base and here.
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  # The BuildKit cache: main writes it, everything else reads it (internal/build.CacheRegistry);
-  # and QEMU's runtime image, published from main.
-  packages: write
-
-concurrency:
-  group: parts-${{ github.head_ref || github.ref_name }}
-  # Never on main: a cancelled run there is a commit nobody proved.
-  cancel-in-progress: ${{ github.ref_name != 'main' }}
+  workflow_call:
 
 # As ci.yml: go-tools' downloads, and the image's own from GitHub releases, ask with it: GitHub
 # sheds anonymous ones first.
@@ -554,34 +537,3 @@ jobs:
         env:
           CACHE_EXPORT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: spin-machine-dev build shirudo --cache-registry --cache-export="$CACHE_EXPORT"
-
-  # Every part the change reaches built and verified: the one check of this workflow a ruleset
-  # can require. A part the change does not reach is skipped, which is a pass; one that failed or
-  # was cancelled, or a `changed` that could not say, is not.
-  parts:
-    needs: [changed, qemu, kernel, traceable, image, image-shirudo, shirudo]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Set up Task
-        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
-
-      - name: spin-machine-dev
-        run: task bin
-
-      - name: Every part the change reaches passed
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: spin-machine-dev needs

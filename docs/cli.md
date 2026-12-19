@@ -146,6 +146,7 @@ parts.yml    changed: spin-machine-dev changed --base $BASE --part <part> <paths
                       release traceable-kernel --cache-registry
              image:   (after kernel, with its modules) spin-machine-dev build e2fsprogs ;
                       spin-machine-dev build image
+parts-run.yml  parts.yml, whose token writes packages on main and reads them elsewhere ;
              parts:   spin-machine-dev needs
 compat.yml   changed: spin-machine-dev changed --base $BASE --part <part> <paths>, for the machine,
                       QEMU and the kernel
@@ -178,9 +179,9 @@ pages.yml    task bin ; spin-machine-dev releases site --out _site ; spin-machin
 ```
 
 A build in CI reads BuildKit's cache from GitHub's registry (`--cache-registry`,
-`internal/build.CacheRegistry`) and writes it back only on main (`--cache-export`). A pull
-request's, a release's and compat's builds read main's cache, and nobody reads what they compiled
-after. The cache lives in the registry and not in the Actions cache, because the fleet's runners
+`internal/build.CacheRegistry`) and writes it back only on main (`--cache-export`), the one place
+its token can (parts-run.yml). A pull request's, a release's and compat's builds read main's cache,
+and nobody reads what they compiled after. The cache lives in the registry and not in the Actions cache, because the fleet's runners
 cannot read the Actions cache, and the Actions cache evicted a lane's layers between a merge and
 the release that needed them.
 

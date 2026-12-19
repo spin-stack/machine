@@ -28,7 +28,7 @@ name: Compat
 # checkpoint the machine moved on purpose, and the run's summary says so with every difference.
 #
 # `compat` at the end says whether the run passed or was not needed: one check, which a ruleset can
-# require, as parts.yml's `parts` is. A path filter would leave it unreported on a change that does
+# require, as parts-run.yml's `parts` is. A path filter would leave it unreported on a change that does
 # not reach the machine, and a required check that never reports blocks the merge.
 
 on:
