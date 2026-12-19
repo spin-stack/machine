@@ -949,8 +949,13 @@ func (m *QEMU) runLoaded(ctx context.Context) error {
 // ReadAhead starts reading state into the page cache, when Resume would read it in full, and
 // returns at once. Resume calls it too, once it holds the machine's monitor. A restore that starts
 // QEMU itself holds the state ~20 ms before QEMU answers its monitor, and calling ReadAhead then
-// runs the read beside QEMU's start instead of after it. Called twice, the second call asks for
-// pages already read or on their way, which the kernel skips.
+// runs the read beside QEMU's start instead of after it.
+//
+// Call it there for a state on a local disk, and not for one on a volume that limits its requests:
+// Resume's own call comes while the first is still reading. A resume out of the page cache took
+// 3.2 ms less [2.0, 4.9] on local NVMe, in as many requests. On EBS it made 14% more: 7.0 ms less
+// [4.4, 9.1] on a rested volume, and 109 ms more [97, 122] on one with its burst spent (spin's
+// resume, 100 a side each, #1227). A state already in the page cache gains nothing.
 //
 // It reads ahead a state that would load in full wherever it is resumed, and leaves to Resume a
 // state that loads fast where the host grants QEMU a userfaultfd: Resume reads it ahead where the
