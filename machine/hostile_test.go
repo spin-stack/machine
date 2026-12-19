@@ -3,12 +3,17 @@
 package machine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -217,5 +222,122 @@ func TestAPartIsUnderTheOneItsNameStartsWith(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// startHolding starts a fake that leaves its streams to a process of its own, and has that process
+// ended with the test: before startFake's Kill, which would wait for it as the code under test does.
+// A test that ends with none has not shown what it says.
+func startHolding(t *testing.T, mode string, s Spec, o StartOptions) *Process {
+	t.Helper()
+	named := filepath.Join(t.TempDir(), "holder")
+	t.Setenv("FAKE_HOLDER", named)
+	p, err := startFake(t, ctx(t), mode, s, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(named)
+		if pid, _ := strconv.Atoi(string(b)); pid <= 1 || syscall.Kill(pid, syscall.SIGKILL) != nil {
+			t.Errorf("no process was left holding the streams (pid %q)", b)
+		}
+	})
+	return p
+}
+
+// A machine has ended once its processes have, whoever still holds the pipes they wrote on, as a
+// process a hostile QEMU handed them to does: Stop and Exited do not wait for it, and what QEMU,
+// its guest and swtpm said last is still in the Exit and in the caller's writers.
+func TestAnEndDoesNotWaitForWhoeverHoldsTheStreams(t *testing.T) {
+	for _, tc := range []struct{ name, qemu, swtpm string }{
+		{"QEMU's", "hands-over", ""},
+		{"swtpm's", "obeys", "swtpm-hands-over"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAKE_STATUS", "prelaunch") // no guest to wait for: Stop asks QEMU to quit at once
+			var s Spec
+			var o StartOptions
+			if tc.swtpm != "" {
+				s, o, _ = tpmSpec(t, tc.swtpm)
+			}
+			var stdout, stderr, console bytes.Buffer
+			// More than a pipe holds, which a QEMU that reads none of it leaves half written.
+			o.Stdin, o.Stdout, o.Stderr, o.Console = strings.NewReader(strings.Repeat("x", 1<<20)), &stdout, &stderr, &console
+			p := startHolding(t, tc.qemu, s, o)
+			var e Exit
+			inTime(t, p.StopBound(), "Stop", func() { e = p.Stop(t.Context()) })
+			if tc.swtpm != "" {
+				if want := "swtpm: Could not open lockfile"; !strings.Contains(e.Stderr, want) {
+					t.Errorf("Exit.Stderr is %q, want swtpm's last line, %q", e.Stderr, want)
+				}
+				return
+			}
+			last := fmt.Sprintf("line %d\n", spokenLines-1)
+			if !strings.Contains(e.Stderr, last) || !strings.Contains(stderr.String(), last) || !strings.Contains(stderr.String(), "line 0\n") {
+				t.Errorf("Exit.Stderr is %q and the caller's stderr %d bytes, want QEMU's lines to the last", e.Stderr, stderr.Len())
+			}
+			if stdout.String() != "the last of stdout" {
+				t.Errorf("the caller's stdout got %q", stdout.String())
+			}
+			if want := "Kernel panic - the console's last"; e.Panic != want || !strings.Contains(console.String(), want) {
+				t.Errorf("Exit.Panic is %q and the caller's console got %q, want %q", e.Panic, console.String(), want)
+			}
+		})
+	}
+}
+
+// gated is a writer that takes nothing until open is closed. Its buffer is not embedded: io.Copy
+// would fill it by its ReadFrom, past Write.
+type gated struct {
+	open chan struct{}
+	got  bytes.Buffer
+}
+
+func (g *gated) Write(p []byte) (int, error) {
+	<-g.open
+	return g.got.Write(p)
+}
+
+// A caller's writer slower than QEMU's end holds the Exit and loses nothing: what QEMU wrote is in
+// its pipe when it exits, and is read whole.
+func TestASlowWriterGetsAllQEMUSaid(t *testing.T) {
+	t.Setenv("FAKE_STATUS", "prelaunch")
+	var lines strings.Builder
+	for i := range spokenLines {
+		fmt.Fprintf(&lines, "qemu-system-x86_64: line %d\n", i)
+	}
+	for _, tc := range []struct {
+		stream, said string
+		is           func(*StartOptions, *gated)
+	}{
+		{"stderr", lines.String(), func(o *StartOptions, w *gated) { o.Stderr = w }},
+		{"stdout", "the last of stdout", func(o *StartOptions, w *gated) { o.Stdout = w }},
+		{"the console", "Kernel panic - the console's last\n", func(o *StartOptions, w *gated) { o.Console = w }},
+	} {
+		t.Run(tc.stream, func(t *testing.T) {
+			slow := &gated{open: make(chan struct{})}
+			o := StartOptions{Console: &bytes.Buffer{}}
+			tc.is(&o, slow)
+			p := startHolding(t, "hands-over", Spec{}, o)
+			if err := p.Quit(ctx(t)); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(hostileBound); syscall.Kill(p.Pid(), 0) == nil; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("QEMU had not been reaped once it had quit")
+				}
+			}
+			time.Sleep(answerWait / 10) // for the end to be looked at, while the writer still takes nothing
+			select {
+			case <-p.Exited():
+				t.Error("Exited closed before the caller's writer had taken what QEMU said")
+			default:
+			}
+			close(slow.open)
+			inTime(t, p.StopBound(), "Wait", func() { p.Wait() })
+			if !strings.Contains(slow.got.String(), tc.said) {
+				t.Errorf("the caller's writer got %d bytes, without all of the %d QEMU wrote", slow.got.Len(), len(tc.said))
+			}
+		})
 	}
 }

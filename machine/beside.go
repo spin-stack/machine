@@ -21,6 +21,7 @@ type beside struct {
 	name   string
 	cmd    *exec.Cmd
 	stderr *tail
+	output *output
 	exited chan struct{}
 }
 
@@ -38,8 +39,15 @@ func startBeside(name, channel string, cmd *exec.Cmd, shape func(*exec.Cmd)) (*b
 	qemu, own := os.NewFile(uintptr(fds[0]), name+"-qemu"), os.NewFile(uintptr(fds[1]), name)
 	defer func() { _ = own.Close() }()
 	b := &beside{name: name, cmd: cmd, stderr: &tail{}, exited: make(chan struct{})}
+	out, stderr, err := newOutput(b.stderr)
+	if err != nil {
+		_ = qemu.Close()
+		return nil, nil, fmt.Errorf("starting %s: %w", cmd.Path, err)
+	}
+	defer func() { _ = stderr.Close() }()
+	b.output = out
 	cmd.ExtraFiles = []*os.File{own}
-	cmd.Stderr = b.stderr
+	cmd.Stderr = stderr
 	if shape != nil {
 		shape(cmd)
 	}
@@ -49,6 +57,7 @@ func startBeside(name, channel string, cmd *exec.Cmd, shape func(*exec.Cmd)) (*b
 	}
 	go func() {
 		_ = cmd.Wait()
+		b.output.end()
 		close(b.exited)
 	}()
 	return b, qemu, nil

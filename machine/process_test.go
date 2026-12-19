@@ -47,6 +47,7 @@ func TestMain(m *testing.M) {
 //   - silent: no monitor is ever accepted.
 //   - refuses: it says why on stderr and exits 1, as QEMU refusing its command line does.
 //   - panics: the console says the kernel panicked, and QEMU exits as panic=1 has it.
+//   - hands-over: quit ends QEMU, which leaves its streams to a process of its own (handOver).
 func fakeQEMUMain(mode string, args []string) int {
 	if strings.HasPrefix(mode, "swtpm") {
 		return fakeSWTPMMain(mode, args)
@@ -101,16 +102,35 @@ func fakeQEMUMain(mode string, args []string) int {
 				_, _ = os.NewFile(uintptr(n), "passt").WriteString("a frame\n")
 			}
 		case "-add-fd":
-			if m := regexp.MustCompile(`^fd=(\d+),set=\d+,opaque=console$`).FindStringSubmatch(a); m != nil && mode == "panics" {
+			if m := regexp.MustCompile(`^fd=(\d+),set=\d+,opaque=console$`).FindStringSubmatch(a); m != nil {
 				n, _ := strconv.Atoi(m[1])
 				c := os.NewFile(uintptr(n), "console")
-				_, _ = c.WriteString("[    0.9] Run /sbin/init as init process\n[    1.0] Kernel pa")
-				_, _ = c.WriteString("nic - not syncing: Attempted to kill init! exitcode=0x00000100\n")
-				return 0
+				f.mu.Lock()
+				f.console = c
+				f.mu.Unlock()
+				if mode == "panics" {
+					_, _ = c.WriteString("[    0.9] Run /sbin/init as init process\n[    1.0] Kernel pa")
+					_, _ = c.WriteString("nic - not syncing: Attempted to kill init! exitcode=0x00000100\n")
+					return 0
+				}
 			}
 		}
 	}
 	return <-f.exit
+}
+
+// handOver leaves this process's streams, and every descriptor it was started with, to one of its
+// own, which holds them open for a minute and writes nothing, as a QEMU taken over can. Its pid is
+// written where FAKE_HOLDER says, for the test to end it (startHolding).
+func handOver() {
+	self, _ := os.Executable()
+	c := exec.Command(self)
+	c.Env = append(os.Environ(), fakeMode+"=silent")
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := c.Start(); err != nil {
+		return
+	}
+	_ = os.WriteFile(os.Getenv("FAKE_HOLDER"), []byte(strconv.Itoa(c.Process.Pid)), 0o600)
 }
 
 // fakeSWTPMMain is swtpm as Start runs it: its state directory and its control channel, descriptor 3,
@@ -118,8 +138,9 @@ func fakeQEMUMain(mode string, args []string) int {
 // channel. At CMD_SHUTDOWN, QEMU's clean exit, it also writes the TPM2_Shutdown(STATE) that swtpm
 // sends its TPM when the TPM's last command was not a TPM2_Shutdown, unless its --flags have
 // disable-auto-shutdown (swtpm 0.10.2, #982). It exits once QEMU's end is closed: 0, or, as
-// swtpm-fails, 1 having said why. swtpm waits for CMD_SHUTDOWN instead, and after a QEMU killed it
-// runs until beside.end kills it, besideWait later, which no test here waits for.
+// swtpm-fails, 1 having said why, and as swtpm-hands-over, having left its streams to another process
+// as well. swtpm waits for CMD_SHUTDOWN instead, and after a QEMU killed it runs until beside.end
+// kills it, besideWait later, which no test here waits for.
 func fakeSWTPMMain(mode string, args []string) int {
 	want := []string{"socket", "--tpm2", "--tpmstate", "", "--ctrl", "type=unixio,clientfd=3"}
 	if len(args) < len(want) || !strings.HasPrefix(args[3], "dir=") || !strings.HasSuffix(args[3], ",mode=0600") {
@@ -161,7 +182,10 @@ func fakeSWTPMMain(mode string, args []string) int {
 	if err := os.WriteFile(filepath.Join(dir, "said"), said, 0o600); err != nil {
 		return 2
 	}
-	if mode == "swtpm-fails" {
+	if mode == "swtpm-hands-over" {
+		handOver()
+	}
+	if mode != "swtpm" {
 		fmt.Fprintln(os.Stderr, "swtpm: Could not open lockfile: Resource temporarily unavailable")
 		return 1
 	}
@@ -196,13 +220,17 @@ func fakePasstMain(mode string, args []string) int {
 	return 0
 }
 
+// spokenLines is how many lines a hands-over QEMU says on stderr as it ends: more than one read of
+// its pipe, and less than the pipe holds.
+const spokenLines = 1500
+
 type fake struct {
 	mode, status string
 	exit         chan int
 	mu           sync.Mutex
 	clients      []*bufio.Writer
-	// tpm is swtpm's channel, when the machine has a TPM.
-	tpm *os.File
+	// tpm is swtpm's channel, when the machine has a TPM, and console the pipe Start reads.
+	tpm, console *os.File
 }
 
 // tpmSays sends swtpm a line, as QEMU does on the TPM's channels: a TPM command of the guest's or a
@@ -273,6 +301,18 @@ func (f *fake) serve(c net.Conn) {
 			f.tpmSays("TPM2_Shutdown(CLEAR)") // the guest's kernel, powering off
 			f.mu.Unlock()
 			f.end(`{"event": "SHUTDOWN", "data": {"guest": true, "reason": "guest-shutdown"}}`, 0)
+		case req.Execute == "quit" && f.mode == "hands-over":
+			for i := range spokenLines {
+				fmt.Fprintf(os.Stderr, "qemu-system-x86_64: line %d\n", i)
+			}
+			handOver()
+			_, _ = os.Stdout.WriteString("the last of stdout")
+			f.mu.Lock()
+			if f.console != nil {
+				_, _ = f.console.WriteString("[    9.9] Kernel panic - the console's last\n")
+			}
+			f.mu.Unlock()
+			f.end(`{"event": "SHUTDOWN", "data": {"guest": false, "reason": "host-qmp-quit"}}`, 0)
 		case req.Execute == "quit" && (f.mode == "obeys" || f.mode == "ignores-button"):
 			fmt.Fprintln(os.Stderr, "qemu-system-x86_64: terminating on signal from QMP")
 			f.end(`{"event": "SHUTDOWN", "data": {"guest": false, "reason": "host-qmp-quit"}}`, 0)

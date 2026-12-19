@@ -99,7 +99,8 @@ q, err := machine.Dial(ctx, socket, qmp.Observer{}) // a second monitor, or one 
 - **`Exit` says how it ended.** The exit status or the signal, the last `SHUTDOWN` QEMU sent
   on Start's monitor, the guest's panic line when Start read the console, and QEMU's stderr's
   last 4 KiB. `Done` closes when the monitor ends, by QEMU's exit or by `Close`, and `Exited` only when
-  the process has gone.
+  the process has gone. What QEMU, swtpm and passt wrote is read from their pipes as each exits,
+  and a process that one of them handed a pipe to holds back neither `Exited` nor `Stop`.
 - **A file as `Stderr` is QEMU's descriptor 2.** QEMU writes to it directly, so it goes on
   writing there when its caller has gone, as an adopted QEMU does after spin's runner restarts,
   and `Exit.Stderr` is empty: the file holds it all. Any other writer is fed through a pipe the
