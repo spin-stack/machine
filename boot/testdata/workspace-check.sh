@@ -64,6 +64,26 @@ for _ in $(seq 100); do
 done
 must "a hotplugged disk formats, mounts and checks" sh -c "test -n '$disk' && mkfs.ext4 -q -F /dev/$disk && mkdir -p /mnt/ws && mount /dev/$disk /mnt/ws && touch /mnt/ws/x && umount /mnt/ws && fsck.ext4 -n /dev/$disk"
 
+# The host grows the machine by 1 GiB when it reads the line below. The kernel onlines the memory
+# itself, so a udev rule that writes to a block comes late, and udevd logs a failure for it (#230).
+total() { awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo; }
+before=$(total)
+grew() {
+    for _ in $(seq 100); do
+        [ "$(total)" -ge $((before + 900 * 1024)) ] && return
+        sleep 0.2
+    done
+    echo "$before kB before, $(total) kB after 20 s"
+    return 1
+}
+unwritten() {
+    udevadm settle && journalctl --sync || return
+    ! journalctl -b -o cat -u systemd-udevd.service | grep -E '^memory[0-9]+:'
+}
+echo "WS waiting for memory"
+must "memory plugged into a running workspace is online" grew
+must "udev writes to no memory block" unwritten
+
 for tool in python3 lsb_release man xxd; do
     if command -v "$tool" >/dev/null; then echo "WS has $tool"; else echo "WS absent $tool"; fi
 done
