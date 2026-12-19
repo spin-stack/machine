@@ -159,8 +159,8 @@ tasks:
       directory laid out as _output's QEMU is (sanitize.yml's sanitized one).
     # The base image is the release's: a checkpoint resumes with the disks it was saved with. So
     # are the e2fsprogs tools that edit a copy of it (boot:lockdown's debugfs) and qemu-img, which
-    # makes the overlays. Without a built kernel, the release's: compat builds one only for a
-    # change that reaches it.
+    # makes the overlays. Without a built kernel, the release's, which has none of the patches carried
+    # since it: compat builds one always.
     cmds:
       - |
         set -euo pipefail
