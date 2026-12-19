@@ -3,6 +3,7 @@
 package gates_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,11 +15,14 @@ import (
 	"github.com/spin-stack/machine/internal/release"
 )
 
-// workflow is what these gates read of a workflow: its jobs, each with its condition, what it
-// needs, its permissions and its steps.
+// workflow is what these gates read of a workflow: what starts it, its permissions, and its jobs,
+// each with its condition, the workflow it calls, what it needs, its permissions and its steps.
 type workflow struct {
-	Jobs map[string]struct {
+	On          yaml.Node         `yaml:"on"`
+	Permissions map[string]string `yaml:"permissions"`
+	Jobs        map[string]struct {
 		If          string            `yaml:"if"`
+		Uses        string            `yaml:"uses"`
 		Needs       yaml.Node         `yaml:"needs"`
 		Permissions map[string]string `yaml:"permissions"`
 		Steps       []step            `yaml:"steps"`
@@ -169,5 +173,47 @@ func TestEachBuildersLicencesAreFoundInParts(t *testing.T) {
 		if !found {
 			t.Errorf("parts.yml finds no licence text for %s", db)
 		}
+	}
+}
+
+// A run a pull request starts can write no package: release.yml builds from the cache parts.yml
+// writes, and what a pull request builds is what nobody has read. A job's permissions take no
+// expression, so the job that may write is another one, and main's alone.
+func TestAPullRequestsTokenWritesNoPackage(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflows: %v", err)
+	}
+	const onMain = "github.ref == 'refs/heads/main'"
+	for _, f := range files {
+		w := readWorkflow(t, filepath.Base(f))
+		if !slices.ContainsFunc(append(w.On.Content, &w.On), func(n *yaml.Node) bool { return strings.HasPrefix(n.Value, "pull_request") }) {
+			continue
+		}
+		if w.Permissions == nil {
+			t.Errorf("%s names no permissions, so its token's are whatever the repository's setting says", filepath.Base(f))
+		}
+		for name, j := range w.Jobs {
+			p := j.Permissions
+			if p == nil {
+				p = w.Permissions
+			}
+			if p["packages"] == "write" && j.If != onMain {
+				t.Errorf("%s's %s can write packages when %q, want only when %q", filepath.Base(f), name, j.If, onMain)
+			}
+		}
+	}
+
+	// And every run builds the parts once, with one token or the other: a `parts` whose builds were
+	// both skipped would pass.
+	w := readWorkflow(t, "parts-run.yml")
+	calls := map[string]string{}
+	for _, name := range w.needs("parts") {
+		if j := w.Jobs[name]; j.Uses == "./.github/workflows/parts.yml" {
+			calls[j.If] = j.Permissions["packages"]
+		}
+	}
+	if want := map[string]string{onMain: "write", "github.ref != 'refs/heads/main'": "read"}; !maps.Equal(calls, want) {
+		t.Errorf("parts-run.yml builds the parts with packages: %v, want %v", calls, want)
 	}
 }
