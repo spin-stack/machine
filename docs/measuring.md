@@ -51,7 +51,7 @@ stand, where their time goes, and what was kept, rejected and is open are in
    not reach a workspace. Every other probe's About says why it boots the lab's machine: a flag
    that changes what spin's Spec fixes (`--profile`, `--qemu`, a traceable tree's lockdown, the
    bootchart's initrd), or a QEMU started ahead (`--held`, `--restore`). What the lab still does not
-   boot as spin does is an issue (#1155).
+   boot as spin does is named, with its bound, in docs/cli.md, "The shape".
 3. **Compare only inside one interleaved run.** The arms of a comparison boot in turn on one
    host, 20 boots or more each, in one lab run. Two runs are two machines: never subtract a
    number in one run from a number in another. Runs may go at once, each on its own bench

@@ -30,10 +30,11 @@ type Edit struct {
 }
 
 // NewOverlay makes path a fresh qcow2 overlay over base, a base image of the tree: its own, or its
-// shirudo machine's. The base is its backing file and is only ever read.
+// shirudo machine's, with the qemu-img create flags given. The base is its backing file and is only
+// ever read.
 // mutate-lane: TestEveryProbeMeasuresATree
-func NewOverlay(t *Tree, base, path string) error {
-	return run(t.QEMUImg(), "create", "-f", "qcow2", "-F", "qcow2", "-b", base, path)
+func NewOverlay(t *Tree, base, path string, flags ...string) error {
+	return run(t.QEMUImg(), append(append([]string{"create", "-f", "qcow2", "-F", "qcow2", "-b", base}, flags...), path)...)
 }
 
 // EditOverlay makes the edits in the overlay at path, in order, through an NBD device and a mount.
