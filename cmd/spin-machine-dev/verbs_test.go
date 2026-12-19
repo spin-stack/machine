@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1014,18 +1015,30 @@ func TestResignSignsWhatTheReleasePublishedAgain(t *testing.T) {
 	pub := t.TempDir()
 	tarball := release.Name("v1") + ".tar.gz"
 	files := []string{tarball, tarball + ".sha256", "machine.env", release.Name("v1") + ".cdx.json"}
-	for _, f := range files {
-		put(t, filepath.Join(pub, f), f, 0o644)
-	}
 	statement := base64.StdEncoding.EncodeToString([]byte(`{"_type":"https://in-toto.io/Statement/v1","predicate":{"buildDefinition":{"run":1}}}`))
-	put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), `{"dsseEnvelope":{"payload":"`+statement+`"}}`, 0o644)
-	put(t, filepath.Join(pub, "machine.env.sigstore.json"), "a P-256 signature", 0o644)
-	gh := `case "$1 $2" in
+	publish := func() {
+		for _, f := range files {
+			put(t, filepath.Join(pub, f), f, 0o644)
+			put(t, filepath.Join(pub, f+".sigstore.json"), "a P-256 signature by release.yml", 0o644)
+		}
+		put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), `{"by":"release.yml","dsseEnvelope":{"payload":"`+statement+`"}}`, 0o644)
+	}
+	publish()
+	programs := map[string]string{
+		"gh": `case "$1 $2" in
 "release view") ls ` + pub + `;;
-"release download") d=""; while [ $# -gt 0 ]; do case "$1" in -D) d=$2;; -p) cp "` + pub + `/$2" "$d/";; esac; shift; done;;
-"release upload") UPLOAD;;
-esac`
-	calls := fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", ":", 1)})
+"release download") d=""; while [ $# -gt 0 ]; do case "$1" in -D) d=$2;; -p) [ ! -f "` + pub + `/$2" ] || cp "` + pub + `/$2" "$d/";; esac; shift; done;;
+"release upload") ;;
+esac`,
+		// cosign, which takes a bundle only of release.yml's.
+		"go": `while [ "$1" != --bundle ]; do shift; done; grep -q release.yml "$2"`,
+	}
+	with := func(name, body string) map[string]string {
+		p := maps.Clone(programs)
+		p[name] = body + "\n" + p[name]
+		return p
+	}
+	calls := fakes(t, programs)
 	s := &fakeSigstore{}
 	signing(t, s, &fakeChecker{})
 	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 0 {
@@ -1033,16 +1046,13 @@ esac`
 	}
 	got := read(t, calls)
 	rel := filepath.Join(dir, "_output/release")
-	if !strings.Contains(got, "gh release download v1 -R spin-stack/machine -D "+rel+" -p "+tarball+".provenance.sigstore.json ") || strings.Contains(got, "-p machine.env.sigstore.json") {
-		t.Errorf("downloaded\n%s", got)
-	}
-	for _, f := range files {
-		if !strings.Contains(got, " -p "+f+" ") && !strings.Contains(got, " -p "+f+"\n") {
-			t.Errorf("%s was not downloaded:\n%s", f, got)
-		}
-	}
 	if len(s.asked) != 2*len(files)+1 {
 		t.Errorf("not every file was signed again: %q", s.asked)
+	}
+	for _, f := range files {
+		if read(t, filepath.Join(rel, f)) != f {
+			t.Errorf("%s is not the one published", f)
+		}
 	}
 	if b := read(t, filepath.Join(rel, "machine.env.provenance.sigstore.json")); !strings.HasSuffix(b, ` slsaprovenance1 {"buildDefinition":{"run":1}}`) {
 		t.Errorf("attested with another provenance than the release's: %q", b)
@@ -1052,41 +1062,41 @@ esac`
 		t.Errorf("uploaded %q of\n%s", bundles, got)
 	}
 
-	fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", "exit 1", 1)})
+	// What GitHub serves today is not what was published: one file or one bundle that release.yml did
+	// not sign, and nothing is signed or replaced.
+	for what, c := range map[string]struct{ file, body, says string }{
+		"a bundle somebody else signed":     {"machine.env.sigstore.json", "a signature of mine", "machine.env's signature is not"},
+		"a provenance somebody else signed": {tarball + ".provenance.sigstore.json", `{"dsseEnvelope":{"payload":"` + statement + `"}}`, tarball + "'s provenance is not"},
+		"a file added with no bundle":       {"mine.tar.gz", "mine", "mine.tar.gz's signature is not"},
+	} {
+		publish()
+		put(t, filepath.Join(pub, c.file), c.body, 0o644)
+		calls := fakes(t, programs)
+		s := &fakeSigstore{}
+		signing(t, s, &fakeChecker{})
+		if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, c.says) {
+			t.Errorf("%s: exit %d, %q", what, status, stderr)
+		}
+		if got := read(t, calls); len(s.asked) != 0 || strings.Contains(got, "release upload") {
+			t.Errorf("%s: signed %q, ran\n%s", what, s.asked, got)
+		}
+		_ = os.Remove(filepath.Join(pub, c.file))
+	}
+	publish()
+
+	signing(t, &fakeSigstore{}, &fakeChecker{})
+	fakes(t, with("gh", `[ "$2" != upload ] || exit 1`))
 	if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 {
 		t.Errorf("an upload that failed exited %d", status)
 	}
-	for name, download := range map[string]string{"a download that failed": "exit 1", "a download that wrote nothing": "exit 0"} {
-		fakes(t, map[string]string{"gh": strings.Replace(strings.Replace(gh, "UPLOAD", ":", 1), `"release download") d=""`, `"release download") `+download+`; d=""`, 1)})
-		if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 {
-			t.Errorf("%s exited %d", name, status)
-		}
-	}
-	fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", ":", 1)})
+	fakes(t, programs)
 	put(t, filepath.Join(dir, "a-file"), "", 0o644)
 	if _, _, status := verb(t, "--out", filepath.Join(dir, "a-file"), "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 {
 		t.Errorf("an output with no room for the release exited %d", status)
 	}
 	signing(t, &fakeSigstore{fail: "blob"}, &fakeChecker{})
-	fakes(t, map[string]string{"gh": strings.Replace(gh, "UPLOAD", ":", 1)})
 	if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 {
 		t.Errorf("a signature that failed exited %d", status)
-	}
-	signing(t, &fakeSigstore{}, &fakeChecker{})
-	noPredicate := base64.StdEncoding.EncodeToString([]byte(`{"_type":"https://in-toto.io/Statement/v1"}`))
-	for name, bundle := range map[string]string{
-		"no statement":              `{"messageSignature":{}}`,
-		"a statement, no predicate": `{"dsseEnvelope":{"payload":"` + noPredicate + `"}}`,
-		"not JSON":                  "{",
-	} {
-		put(t, filepath.Join(pub, tarball+".provenance.sigstore.json"), bundle, 0o644)
-		if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 || !strings.Contains(stderr, "no attestation with a predicate") {
-			t.Errorf("a provenance bundle with %s: exit %d, %q", name, status, stderr)
-		}
-	}
-	_ = os.Remove(filepath.Join(pub, tarball+".provenance.sigstore.json"))
-	if _, stderr, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 1 || !strings.Contains(stderr, "publishes no "+tarball+".provenance.sigstore.json") {
-		t.Errorf("a release with no provenance: exit %d, %q", status, stderr)
 	}
 	fakes(t, map[string]string{"gh": "exit 1"})
 	if _, _, status := verb(t, "release", "resign", "--version", "v1", "--identity", releaseIdentity); status != 2 {

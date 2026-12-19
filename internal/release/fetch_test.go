@@ -4,6 +4,7 @@ package release
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -217,6 +218,45 @@ func TestASignedFileIsTheOneAskedForOnceItsSignatureIsTheReleases(t *testing.T) 
 	github(t, pub, "", "exit 1")
 	if _, err := Signed(context.Background(), pins(t), "v1", dir, "r.cdx.json"); err == nil || !strings.Contains(err.Error(), "r.cdx.json's signature is not") {
 		t.Errorf("Signed with a signature not the release's: %v", err)
+	}
+}
+
+// A release's provenance is read only once its attestation is the release's and over the file asked
+// about, however large that file is.
+func TestAReleasesProvenanceIsTheOneAttestedOfTheFile(t *testing.T) {
+	envelope := func(statement string) string {
+		return `{"dsseEnvelope":{"payload":"` + base64.StdEncoding.EncodeToString([]byte(statement)) + `"}}`
+	}
+	good := envelope(`{"_type":"https://in-toto.io/Statement/v1","predicate":{"run":1}}`)
+	for _, tc := range []struct{ name, bundle, gh, cosign, says string }{
+		{"the release's", good, "", `echo "limit $COSIGN_MAX_ATTACHMENT_SIZE" >> "${0%/*}/calls"`, ""},
+		{"not downloaded", good, "exit 1", "", "downloading r.tar.gz.provenance.sigstore.json of release v1"},
+		{"somebody else's", good, "", "echo no matching signatures; exit 1", "r.tar.gz's provenance is not " + Identity + "'s: exit status 1: no matching signatures"},
+		{"not there", good, "exit 0", "", "reading release v1's provenance"},
+		{"no statement", `{"messageSignature":{}}`, "", "", "no attestation with a predicate"},
+		{"a statement, no predicate", envelope(`{"_type":"https://in-toto.io/Statement/v1"}`), "", "", "no attestation with a predicate"},
+		{"not JSON", "{", "", "", "no attestation with a predicate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pub, dir := t.TempDir(), t.TempDir()
+			put(t, filepath.Join(pub, "r.tar.gz.provenance.sigstore.json"), tc.bundle, 0o644)
+			calls := github(t, pub, tc.gh, tc.cosign)
+			got, err := Provenance(context.Background(), pins(t), "v1", dir, "r.tar.gz")
+			if tc.says != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.says) || got != nil {
+					t.Errorf("Provenance = %q, %v, want an error saying %q", got, err, tc.says)
+				}
+				return
+			}
+			if err != nil || string(got) != `{"run":1}` {
+				t.Fatalf("Provenance = %q, %v", got, err)
+			}
+			file := filepath.Join(dir, "r.tar.gz")
+			if asked := read(t, calls); !strings.Contains(asked, " verify-blob-attestation --type slsaprovenance1 --bundle "+file+".provenance.sigstore.json --certificate-identity-regexp "+Identity+
+				" --certificate-oidc-issuer "+OIDCIssuer+" "+file+"\nlimit 2GiB\n") {
+				t.Errorf("asked\n%s", asked)
+			}
+		})
 	}
 }
 
