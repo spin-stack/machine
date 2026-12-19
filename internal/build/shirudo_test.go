@@ -293,13 +293,17 @@ func TestTheShippedClangIsFromNoStageThatRunsShirudosMakefile(t *testing.T) {
 func TestShirudoVerifiesAsAStaticBinaryOfThePin(t *testing.T) {
 	v := pins(t)
 	e, _ := v.Get("shirudo")
-	fakeDocker(t, objectsDocker)
+	log := fakeDocker(t, objectsDocker)
 	load := []elf.Prog64{{Type: uint32(elf.PT_LOAD)}}
 	out := t.TempDir()
 	shirudoTree(t, out, namedELF(t, load, e.Pin[:7]), v)
-	o := Options{Root: repo, Out: out, Pins: v}
+	o := Options{Root: repo, Out: out, Pins: v, Registry: true, Export: true}
 	if err := VerifyShirudo(o); err != nil {
 		t.Errorf("a static shirudo of the pin: %v", err)
+	}
+	// Its docker builds one target, whose cache would take the place of the part's.
+	if asked := string(mustReadFile(t, log)); !strings.Contains(asked, "--target objects ") || strings.Contains(asked, "--cache-to") {
+		t.Errorf("verifying asked docker\n%s", asked)
 	}
 	for name, want := range map[string]string{
 		ShirudoLicenses: "missing " + ShirudoLicenses, ShirudoPackages: "missing " + ShirudoPackages,
