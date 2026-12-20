@@ -443,9 +443,13 @@ func TestAKernelOrQEMUFromARunIsTheRunsBuild(t *testing.T) {
 	write(t, filepath.Join(qemu, "bin/qemu-system-x86_64"), []byte("run qemu"))
 	write(t, filepath.Join(qemu, "qemu/qboot.bin"), []byte("run qboot"))
 	write(t, filepath.Join(qemu, "qemu/linuxboot_dma.bin"), []byte("run rom"))
-	tr, err := MakeTree(filepath.Join(t.TempDir(), "r"), TreeSpec{Name: "r", From: base, Kernel: "run:11", QEMU: "run:22"}, s)
+	write(t, filepath.Join(cache, "runs/55/rootfs/rootfs-abc/rootfs.qcow2"), []byte("run image"))
+	tr, err := MakeTree(filepath.Join(t.TempDir(), "r"), TreeSpec{Name: "r", From: base, Kernel: "run:11", QEMU: "run:22", Image: "run:55"}, s)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if tr.Manifest.Parts["image"].Source != "run 55" || read(t, tr.Rootfs()) != "run image" || read(t, filepath.Join(base, "image/rootfs.qcow2")) != "base" {
+		t.Errorf("the run's image: %+v", tr.Manifest.Parts["image"])
 	}
 	if tr.Manifest.Parts["kernel"].Source != "run 11, a bzImage entered through its decompressor" || tr.Manifest.Parts["qemu"].Source != "run 22" ||
 		!strings.HasSuffix(read(t, filepath.Join(tr.Dir, "kernel/bzImage")), "run kernel") ||
@@ -453,8 +457,10 @@ func TestAKernelOrQEMUFromARunIsTheRunsBuild(t *testing.T) {
 		t.Errorf("the run's parts: %+v", tr.Manifest.Parts)
 	}
 	write(t, filepath.Join(cache, "runs/33/vmlinux/vmlinux-old/vmlinux"), []byte("elf"))
-	if err := os.MkdirAll(filepath.Join(cache, "runs/44/qemu-*-linux-amd64/empty"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{"runs/44/qemu-*-linux-amd64/empty", "runs/44/rootfs/empty"} {
+		if err := os.MkdirAll(filepath.Join(cache, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	noFirmware := t.TempDir()
 	write(t, filepath.Join(noFirmware, "bin/qemu-system-x86_64"), []byte("q"))
@@ -464,6 +470,7 @@ func TestAKernelOrQEMUFromARunIsTheRunsBuild(t *testing.T) {
 	}{
 		{TreeSpec{Kernel: "run:33"}, "kernel run 33: want one bzImage"},
 		{TreeSpec{QEMU: "run:44"}, "QEMU run 44: want one"},
+		{TreeSpec{Image: "run:44"}, "image run 44: want one"},
 		{TreeSpec{QEMU: noFirmware}, "copying " + noFirmware + "'s firmware"},
 		{TreeSpec{QEMU: t.TempDir()}, "opening"},
 	} {
