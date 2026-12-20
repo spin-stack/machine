@@ -1,0 +1,116 @@
+{
+  "release": "v20261219.01",
+  "measured": "2026-12-20T00:03:26Z",
+  "host": "c8id.4xlarge, nested",
+  "shape": "1 of 16 vCPUs, 2048 of 8192 MiB, 16 hotplug disks, spin's login, spin's machine, a NIC on a TAP",
+  "reps": 20,
+  "run": "https://github.com/spin-stack/machine/actions/runs/50554718030",
+  "numbers": {
+    "cold": {
+      "p50": 685.1,
+      "p95": 696.1
+    },
+    "cold-ahead": {
+      "p50": 716.2,
+      "p95": 729.4
+    },
+    "floor": {
+      "p50": 623.6,
+      "p95": 634.7
+    },
+    "floor-lane": {
+      "p50": 789.3,
+      "p95": 801.9
+    },
+    "kernel-ms": {
+      "p50": 164.7,
+      "p95": 167.4
+    },
+    "qemu-rss-mib": {
+      "p50": 322.8,
+      "p95": 324.9
+    },
+    "restore": {
+      "p50": 147,
+      "p95": 155.2
+    },
+    "restore-ahead": {
+      "p50": 91.1,
+      "p95": 113.6
+    },
+    "save-ms": {
+      "p50": 150.3,
+      "p95": 158.2
+    },
+    "state-mib": {
+      "p50": 233.7,
+      "p95": 237
+    }
+  },
+  "against": {
+    "release": "v20261218.06",
+    "numbers": {
+      "cold": {
+        "p50": 845.2,
+        "p95": 891.7
+      },
+      "cold-ahead": {
+        "p50": 721.1,
+        "p95": 739.4
+      },
+      "kernel-ms": {
+        "p50": 164,
+        "p95": 166.2
+      },
+      "qemu-rss-mib": {
+        "p50": 354.1,
+        "p95": 358.3
+      },
+      "restore-ahead": {
+        "p50": 90.5,
+        "p95": 95.7
+      }
+    },
+    "delta": {
+      "cold": {
+        "p50": -160.1,
+        "lo": -180.1,
+        "hi": -135.5
+      },
+      "cold-ahead": {
+        "p50": -4.8,
+        "lo": -16.7,
+        "hi": 3
+      },
+      "kernel-ms": {
+        "p50": 0.7,
+        "lo": -0.4,
+        "hi": 1.8
+      },
+      "qemu-rss-mib": {
+        "p50": -31.3,
+        "lo": -32.9,
+        "hi": -29.5
+      },
+      "restore-ahead": {
+        "p50": 0.5,
+        "lo": -2.5,
+        "hi": 6.2
+      }
+    }
+  },
+  "bounds": {
+    "floor": {
+      "p50": -165.7,
+      "lo": -174.6,
+      "hi": -158.7
+    }
+  },
+  "bootchart": "v20261219.01-bootchart.svg",
+  "plot": "v20261219.01-plot.svg",
+  "kernel_bootchart": "v20261219.01-kernel-bootchart.svg",
+  "ledger": "v20261219.01-ledger.txt",
+  "chain": "v20261219.01-chain.txt",
+  "order": "v20261219.01-order.dot",
+  "graph": "v20261219.01-order.svg"
+}
