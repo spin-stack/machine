@@ -447,6 +447,17 @@
     image/Dockerfile hands it to install-dev-tools.sh, as task. The pin can be checked against
     sha256sums.asc beside the tarball. After the bump: `spin-machine-dev build image`.
 
+- name: gh
+  kind: download
+  source: https://github.com/cli/cli/releases/download/v{version}/gh_{version}_linux_amd64.tar.gz
+  version: 2.108.0
+  pin: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+  track: github-release https://github.com/cli/cli
+  note: >-
+    image/Dockerfile hands it to install-dev-tools.sh, as task. Not Ubuntu's gh: universe holds
+    2.46.0, from 2024. The pin can be checked against the gh_*_checksums.txt beside the
+    tarball. After the bump: `spin-machine-dev build image`.
+
 - name: buildkit
   kind: download
   source: https://github.com/moby/buildkit/releases/download/v{version}/buildkit-v{version}.linux-amd64.tar.gz

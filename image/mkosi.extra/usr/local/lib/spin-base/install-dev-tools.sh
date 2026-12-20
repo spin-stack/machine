@@ -6,6 +6,7 @@ echo "Installing development tools..."
 # docs/image.md, "The toolchain"
 : "${TASK_VERSION:?}" "${TASK_SHA256:?}"
 : "${GIT_LFS_VERSION:?}" "${GIT_LFS_SHA256:?}"
+: "${GH_VERSION:?}" "${GH_SHA256:?}"
 : "${BUILDKIT_VERSION:?}" "${BUILDKIT_SHA256:?}"
 : "${DOCKER_CE_VERSION:?}" "${DOCKER_CE_SHA256:?}"
 : "${DOCKER_CE_CLI_VERSION:?}" "${DOCKER_CE_CLI_SHA256:?}"
@@ -40,6 +41,16 @@ download \
 tar -xzf /tmp/git-lfs.tar.gz -C /tmp
 install -m 755 "/tmp/git-lfs-${GIT_LFS_VERSION}/git-lfs" /usr/local/bin/git-lfs
 git-lfs version
+
+echo "Installing GitHub CLI v${GH_VERSION}..."
+download \
+    "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+    "/tmp/gh.tar.gz" \
+    "${GH_SHA256}"
+
+tar -xzf /tmp/gh.tar.gz -C /tmp
+install -m 755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh
+gh --version
 
 echo "Installing BuildKit v${BUILDKIT_VERSION}..."
 download \

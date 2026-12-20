@@ -113,6 +113,7 @@ added /usr/local/bin/buildkit-cni-host-local
 added /usr/local/bin/buildkit-cni-loopback
 added /usr/local/bin/buildkit-runc
 added /usr/local/bin/buildkitd
+added /usr/local/bin/gh
 added /usr/local/bin/git-lfs
 added /usr/local/bin/task
 deleted /usr/share/doc/

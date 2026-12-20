@@ -611,7 +611,7 @@ func BOM(o Options, share string) (*cdx.BOM, error) {
 	// Each part the machine patches (patched.Parts) is built with this repository's patches, when
 	// its directory holds any: they are in its source's pedigree, so the SBOM does not say
 	// upstream's source is what was compiled.
-	pins, err := sbom.Pins(o.Pins, strings.Fields("qemu qboot swtpm libtpms json-glib passt e2fsprogs kernel shirudo openssl curl tpm2-tss ubuntu systemd-source openssh-source task git-lfs buildkit")...)
+	pins, err := sbom.Pins(o.Pins, strings.Fields("qemu qboot swtpm libtpms json-glib passt e2fsprogs kernel shirudo openssl curl tpm2-tss ubuntu systemd-source openssh-source task git-lfs gh buildkit")...)
 	if err != nil {
 		return nil, err
 	}

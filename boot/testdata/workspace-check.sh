@@ -84,7 +84,11 @@ echo "WS waiting for memory"
 must "memory plugged into a running workspace is online" grew
 must "udev writes to no memory block" unwritten
 
-for tool in python3 lsb_release man xxd; do
+must "python3 makes a venv whose pip runs" su -l spin -c 'd=$(mktemp -d) && python3 -m venv "$d/v" && "$d/v/bin/pip" --version; r=$?; rm -rf "$d"; exit $r'
+must "gcc and make build a C program" su -l spin -c 'd=$(mktemp -d) && printf "#include <stdio.h>\nint main(void) { puts(\"hello\"); return 0; }\n" > "$d/hello.c" && make -s -C "$d" hello && test "$("$d/hello")" = hello; r=$?; rm -rf "$d"; exit $r'
+must "gh runs" gh --version
+
+for tool in lsb_release man xxd; do
     if command -v "$tool" >/dev/null; then echo "WS has $tool"; else echo "WS absent $tool"; fi
 done
 
