@@ -246,6 +246,8 @@ laid out as one (`--from _output`). It replaces what its flags ask for:
   keyrings sealed, and the tree is refused if its spin-machine's command line would carry a
   `lockdown=` anyway.
 - `--qemu run:N`, or a directory with `bin/` and `qemu/`.
+- `--image run:N`: the base image a parts.yml run built (its `rootfs-*` artifact, kept a day), or
+  the path of a qcow2: a change to the image booted before it is released.
 - `--spin-machine here`: built from this checkout.
 - `--spin-machine release`: built from the commit the release's `machine.env` names, fetched by
   that commit from the checkout's `origin`, so neither the module path nor the repository's name

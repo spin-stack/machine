@@ -400,6 +400,22 @@ func (s Sources) placeQEMU(what, dir string) (string, error) {
 	return source, nil
 }
 
+// placeImage puts the base image what names - a parts.yml run's, or a qcow2 - into the tree at dir.
+func (s Sources) placeImage(what, dir string) (string, error) {
+	image, source := what, what
+	if id, ok := strings.CutPrefix(what, "run:"); ok {
+		d, err := s.run(id, "rootfs-*")
+		if err != nil {
+			return "", err
+		}
+		if image, err = one(d, "rootfs.qcow2"); err != nil {
+			return "", fmt.Errorf("image run %s: %w", id, err)
+		}
+		source = "run " + id
+	}
+	return source, replace(image, filepath.Join(dir, partFiles["image"]), 0o444)
+}
+
 // buildSpinMachine builds this checkout's spin-machine at to, static as a release's is.
 func (s Sources) buildSpinMachine(to string) (string, error) {
 	if err := os.Remove(to); err != nil && !errors.Is(err, fs.ErrNotExist) {

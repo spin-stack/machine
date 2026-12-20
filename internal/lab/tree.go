@@ -209,6 +209,9 @@ type TreeSpec struct {
 	// qemu/). Kernel is also "traceable:vYYYYMMDD.NN", the kernel published beside that release with
 	// lockdown forced to none, which the ledger reads a trace from (Sources.traceable).
 	Kernel, QEMU string
+	// Image replaces the base image: "run:N" for the image a parts.yml run built, or a path to a
+	// qcow2.
+	Image string
 	// SpinMachine is "here" for this checkout's, built; "release" for the one built from the
 	// commit the From tree's machine.env names, which is the machine that release defined: spin
 	// builds the machine package of the release it pins, and a release before #752 ships no
@@ -291,6 +294,13 @@ func MakeTree(dir string, spec TreeSpec, src Sources) (*Tree, error) {
 			return nil, err
 		}
 		m.Parts["qemu"], m.Parts["firmware"] = Part{Source: source}, Part{Source: source}
+	}
+	if spec.Image != "" {
+		source, err := src.placeImage(spec.Image, dir)
+		if err != nil {
+			return nil, err
+		}
+		m.Parts["image"] = Part{Source: source}
 	}
 	if spec.Shirudo != "" {
 		source, err := src.placeShirudo(spec.Shirudo, dir)
