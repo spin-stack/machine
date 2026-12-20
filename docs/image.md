@@ -19,7 +19,7 @@ one-line pointer to a section of this document.
 
 | Stage | Where | What it does |
 |---|---|---|
-| The toolchain | `image/Dockerfile` | Ubuntu 26.04 by digest, mkosi from its release tarball by SHA-256, both from `versions.yaml`. The digests of Task, git-lfs, BuildKit and Docker's packages are passed in as environment for the tree. mkosi cannot run under BuildKit (it unshares namespaces), so `spin-machine-dev build image` runs this container with `--cap-add SYS_ADMIN`. |
+| The toolchain | `image/Dockerfile` | Ubuntu 26.04 by digest, mkosi from its release tarball by SHA-256, both from `versions.yaml`. The digests of Task, git-lfs, gh, BuildKit and Docker's packages are passed in as environment for the tree. mkosi cannot run under BuildKit (it unshares namespaces), so `spin-machine-dev build image` runs this container with `--cap-add SYS_ADMIN`. |
 | Two rebuilt packages | `image/systemd`, `image/openssh` | Ubuntu's own systemd and OpenSSH source packages, rebuilt and versioned `+spin1`. systemd is built with Debian's `stage1` profile (no BPF framework in PID 1, no SELinux, audit, homed) with TPM2 back on, from systemd 262, which a TPM machine's measured boot needs (#791). OpenSSH carries `userauth-delay-failures.patch`. Their rows are under "Packages". |
 | The tree | `image/mkosi.conf` | mkosi installs the `Packages=` list from the archive, with the two rebuilt packages offered from a local repository. `WithDocs=no` keeps documentation out (the per-package copyright files stay). `RemoveFiles=` removes identity and caches. `mkosi.extra` is staged under `/usr/local/lib/spin-base`, not at its final paths. |
 | The scripts | `image/mkosi.postinst.chroot` | In the tree, in this order: `install-dev-tools.sh`, `configure-system.sh`, the licence texts collected, the rebuilt packages held, `optimize-systemd.sh`, then `rootfs/` copied over `/`, then the staging directory deleted. |
@@ -463,7 +463,7 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 The `Packages=` list in `image/mkosi.conf` is what a workspace finds. mkosi installs what is
 listed and its dependencies, with no recommends and no Ubuntu metapackage. Against Ubuntu 26.04's
 minimal cloud image (`ubuntu-26.04-minimal-cloudimg-amd64-root.manifest`, 2026-11-22), the image
-has 233 packages against 293 (217 before #512, 224 before #767).
+has 294 packages against 293 (217 before #512, 224 before #767, 235 before #1240).
 
 | Deviation | Category | Why | Evidence | A workspace gives up |
 |---|---|---|---|---|
@@ -475,7 +475,8 @@ has 233 packages against 293 (217 before #512, 224 before #767).
 | `bubblewrap`, `socat`, `ripgrep` | added | What Codex's and Claude Code's sandboxes need to run a command: bwrap, socat as the proxy, rg to find the files to protect (#221). | function | Nothing. |
 | The docker-ce packages (`docker-ce`, `docker-ce-cli`, `docker-ce-rootless-extras`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`), from Docker's pool for resolute | added | Docker and containerd in a workspace. Each `.deb` is pinned by version and SHA-256 in `versions.yaml` and checked before it is installed, so a build installs those bytes or fails. | function | Nothing; `apt upgrade` in a workspace moves them to what Docker's repository serves then. |
 | `tzdata`, `e2fsprogs`, `fuse3` | added | Zones by name, formatting a hotplugged disk, FUSE for a user ("The package list"). | function | Nothing. |
-| Task, git-lfs, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
+| `python3`, `python3-pip`, `python3-venv`, and build-essential's packages without it (`gcc`, `g++`, `libc6-dev`, `libcrypt-dev`, `dpkg-dev`) | added | Python with a working pip, and a C and C++ toolchain: what a workspace reached for first and had to install ("The package list"). | ssh-first: first login +1.7 [−9.2, +10.9], within noise (lab 50692538892); no unit enabled | Nothing. |
+| Task, git-lfs, gh, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/gh`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. gh is GitHub's release and not the archive's, which is 2.46.0, from 2024. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
 | Not installed, compared with the minimal cloud image | removed | A workspace boots in a VM spin provides: no cloud-init, netplan, snapd, apport, unattended-upgrades, ubuntu-pro-client, kbd and console-setup, microcode (the host's), lxd agents, or time daemon (chrony; time is the host's). | function | See the next table. |
 
@@ -484,7 +485,6 @@ checked in a booted release by `task boot:workspace`:
 
 | Not installed | What a workspace notices |
 |---|---|
-| `python3` | No Python. Ubuntu's minimal image has it for cloud-init. |
 | `lsb-release` | No `lsb_release`, which some install scripts call; `/etc/os-release` is there. |
 | `xxd`, `screen`, `fdisk`, `parted`, `usbutils` | The tools are absent. |
 | `systemd-resolved` | Name resolution is `files dns` from a `resolv.conf` the guest is handed; no `resolvectl`, and it cannot be installed (see systemd above). |
@@ -678,10 +678,25 @@ explains it.
   workspace formatted and checked (`mkfs.ext4`, `fsck.ext4`), and FUSE, which the kernel has and
   `fusermount3` mounts for a user. `/etc/localtime` is tzdata's link to `Etc/UTC`, so the clock
   still reads UTC. e2fsprogs enables `e2scrub_reap.service` in `multi-user.target` and
-  `e2scrub_all.timer`, as on Ubuntu; both find no LVM and do nothing. python3, lsb-release and the
+  `e2scrub_all.timer`, as on Ubuntu; both find no LVM and do nothing. lsb-release and the
   smaller tools stay out: each is one `apt install` away. The three and their dependencies are 7
   packages and +5.1 MiB of tree, the qcow2 1013587968 → 1019158528 bytes (+5.3 MiB; image jobs on
   #616 and #625, 2026-11-23).
+- **python3, python3-pip, python3-venv, and what build-essential depends on** (#1240): a development
+  workspace is expected to have Python and a compiler, and #512's "one `apt install` away" was an
+  install every workspace that needed them ran before its work. python3-venv comes with pip: Ubuntu
+  26.04 marks its Python externally managed (PEP 668), so `pip install` outside a venv is refused
+  and pip without venv does nothing. build-essential itself is not installed: in resolute it depends
+  on `coreutils-from-uutils`, which would undo GNU coreutils above, so the list names what it
+  depends on, `gcc`, `g++`, `libc6-dev`, `libcrypt-dev`, `dpkg-dev` and `make`, and nothing else
+  changes. A workspace that asks apt for build-essential gets uutils with it. The toolchain is most
+  of the cost. None of them ships a unit, a udev rule or a tmpfiles or sysusers file (resolute's
+  Contents index), and the inventory gained only gh's line, so the boot does not read them:
+  ssh-first, the release against the release with this image, 20 each interleaved, read the first
+  login +1.7 [−9.2, +10.9] ms, within noise (lab 50692538892). With gh (one 40 MiB binary in
+  `/usr/local/bin`) they are 59 packages and +364.2 MiB of tree, 900492 → 1273432 KiB, the qcow2
+  924459008 → 1307385856 bytes (+365.2 MiB; image jobs of parts runs 50554320377 and 50691761468,
+  2026-12-20).
 - **RemoveFiles** removes the identity files and the caches. `/etc/resolv.conf` is the sharpest: the
   guest bind-mounts one in and refuses to mount over a file that is not there, so a stale one baked
   in would be the one every container reads. `/etc/machine-id` is handled in `build.sh` instead,
@@ -1131,7 +1146,9 @@ resolves; spin has sudo; `/tmp` is a tmpfs; debugfs mounts by hand; docker answe
 runs a container. Since #509 it also checks that the socket is 0660, group docker, that `spin` runs
 a container through that group, and that a uid outside it is refused. Since #512 it loads a zone
 by name, formats, mounts and checks a disk the host attaches while the guest runs, and finds
-`fusermount3` and `/dev/fuse`. `boot:logind` checks sessions, user services and logout. The release workflow runs
+`fusermount3` and `/dev/fuse`. Since #1240 `spin` makes a venv whose pip runs, builds a C program
+with gcc and make, and `gh --version` answers (lab 50692890253, on the image of parts run
+50691761468). `boot:logind` checks sessions, user services and logout. The release workflow runs
 both on the release's own image (`release.yml`, the bench job), so a release that loses one fails
 there.
 
@@ -1148,7 +1165,7 @@ it rather than going stale. On v20261122.03 (lab 45036254377):
 | `timedatectl` | It fails: timedated is masked. | `systemd-timedated.service` |
 | tracefs | `/sys/kernel/tracing` is empty: `lockdown=confidentiality` keeps tracefs's files out, mounted or not. | `sys-kernel-tracing.mount` |
 | debugfs and `/dev/hugepages` at boot | Neither is mounted. debugfs mounts by hand; hugetlbfs is mounted by whoever wants it. | `sys-kernel-debug.mount`, `dev-hugepages.mount` |
-| Some tools | No `python3`, `lsb_release`, `man` or `xxd`. | the packages table (#512) |
+| Some tools | No `lsb_release`, `man` or `xxd`. | the packages table (#512) |
 | A daemon ready at login | The first `docker` command waits 0.47 s for dockerd and containerd (two vCPUs). | `docker.socket` (deferred) |
 
 Issues this review opened, each a decision still to make: the packages a workspace gets
