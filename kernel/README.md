@@ -374,9 +374,11 @@ every kernel bump.
 | 0037 | the compiled `kernel/trace/ftrace.c` lists the records of an ops' hashes (`ftrace_update_recs_collect`) for the update that follows |
 | 0038 | the compiled `kernel/trace/ftrace.c` accounts a filtered ops on the records its hash entries name (`ftrace_rec_account`) |
 | 0039 | `arch/x86/mm/dump_pagetables.c` gives the W+X check `skip_table`, and `mm/ptdump.c` notes a table it skips instead of walking it |
+| 0040 | the compiled `fs/ext4/super.c` checks the group descriptors after the journal's replay (`replay_due`), and loads them again |
 
-None of them is a guest check. What the patches save is CPU and VM exits, which a guest cannot
-count, and the format files 0003 defers are behind lockdown. What 0012 and 0013 save is a parse of
+None of them is a guest check. What 0040 fixes a guest can see: `boot:torn-grow` tears a disk in
+the middle of an online grow and mounts and grows it again. What the others save is CPU and VM
+exits, which a guest cannot count, and the format files 0003 defers are behind lockdown. What 0012 and 0013 save is a parse of
 vmlinux BTF that, once made, gives an object id a guest's `bpftool btf list` shows; the image
 carries no bpftool, so that check is a person's. The host can count exits: 0004 and
 0010 also depend on the running machine (0004 on `raw_pci_ext_ops`, set from the ACPI MCFG

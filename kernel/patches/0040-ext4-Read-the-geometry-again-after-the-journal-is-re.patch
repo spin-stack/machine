@@ -1,0 +1,146 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Sun, 20 Dec 2026 08:10:51 -0300
+Subject: [PATCH] ext4: Read the geometry again after the journal is replayed
+
+ext4_fill_super() counts the block groups and loads and checks their
+descriptors from the disk, and then replays the journal. The replay
+writes into the same superblock and descriptor buffers, and nothing
+counts the groups again.
+
+An online resize commits the grown superblock and the new descriptors
+together, and they go home later, each on its own. A machine that stops,
+or a block device snapshot taken, inside the ioctl leaves a consistent
+filesystem once the journal is replayed, which this mounts wrong in one
+of three ways.
+
+With the superblock in the journal alone, the mount has the new block
+count and the old s_groups_count. The next resize takes its first new
+group from the superblock and hits the BUG_ON() on it in
+setup_new_flex_group_blocks():
+
+  EXT4-fs (vda): resizing filesystem from 524288 to 2883584 blocks
+  kernel BUG at fs/ext4/resize.c:543!
+  RIP: 0010:ext4_flex_group_add+0x6d9/0x1b90
+   ext4_resize_fs+0xd01/0x1360
+   __ext4_ioctl+0x28c/0x19c0
+
+The task dies inside mnt_want_write_file(), so the filesystem can no
+longer be frozen, remounted read-only or unmounted. When the commit was
+the resize's last one nothing crashes: statfs() reports the new size and
+the allocator never sees the new groups until the next mount.
+
+With the superblock home and the descriptors in the journal alone, the
+check reads descriptors that are still zero and refuses the mount, at
+every mount, though the journal has them:
+
+  ext4_check_descriptors: Block bitmap for group 9 overlaps superblock
+  group descriptors corrupted!
+
+When a replay is due, leave the check of the descriptors until after it,
+and then check the geometry and load and check the descriptors again.
+Only the journal's inode is read before, and __ext4_get_inode_loc()
+checks the inode table's block itself. Descriptors that the journal makes
+wrong are now refused, where they were not looked at.
+
+ext4_group_desc_free() clears what it freed, as a failure to load the
+descriptors again frees them a second time on the way out.
+
+A fast commit replay still runs inside the journal's, with the group
+count from before it.
+
+Local patch for this machine. Not upstream. Upstream relevance: every
+ext4 filesystem grown online; super.c and resize.c of Linus' tree and of
+the ext4 dev tree read the same on 2026-12-20, and v7.3.6 hits the same
+BUG.
+
+Assisted-by: LLM
+---
+ fs/ext4/super.c | 34 ++++++++++++++++++++++++++++++++--
+ 1 file changed, 32 insertions(+), 2 deletions(-)
+
+diff --git a/fs/ext4/super.c b/fs/ext4/super.c
+index 880f664..0f2febf 100644
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -1318,6 +1318,8 @@ static void ext4_group_desc_free(struct ext4_sb_info *sbi)
+ 	for (i = 0; i < sbi->s_gdb_count; i++)
+ 		brelse(group_desc[i]);
+ 	kvfree(group_desc);
++	RCU_INIT_POINTER(sbi->s_group_desc, NULL);
++	sbi->s_gdb_count = 0;
+ }
+ 
+ static void ext4_flex_groups_free(struct ext4_sb_info *sbi)
+@@ -5003,10 +5005,15 @@ static int ext4_check_geometry(struct super_block *sb,
+ 	return 0;
+ }
+ 
++/*
++ * Load the group descriptors, and check them unless a journal replay is due:
++ * until it ran, they can be of an older transaction than the superblock.
++ */
+ static int ext4_group_desc_init(struct super_block *sb,
+ 				struct ext4_super_block *es,
+ 				ext4_fsblk_t logical_sb_block,
+-				ext4_group_t *first_not_zeroed)
++				ext4_group_t *first_not_zeroed,
++				bool replay_due)
+ {
+ 	struct ext4_sb_info *sbi = EXT4_SB(sb);
+ 	unsigned int db_count;
+@@ -5055,6 +5062,8 @@ static int ext4_group_desc_init(struct super_block *sb,
+ 		rcu_read_unlock();
+ 	}
+ 	sbi->s_gdb_count = db_count;
++	if (replay_due)
++		return 0;
+ 	if (!ext4_check_descriptors(sb, logical_sb_block, first_not_zeroed)) {
+ 		ext4_msg(sb, KERN_ERR, "group descriptors corrupted!");
+ 		return -EFSCORRUPTED;
+@@ -5454,6 +5463,7 @@ static int __ext4_fill_super(struct fs_context *fc, struct super_block *sb)
+ 	struct ext4_sb_info *sbi = EXT4_SB(sb);
+ 	ext4_fsblk_t logical_sb_block;
+ 	struct inode *root;
++	bool replay_due;
+ 	int needs_recovery;
+ 	int err;
+ 	ext4_group_t first_not_zeroed;
+@@ -5555,7 +5565,10 @@ static int __ext4_fill_super(struct fs_context *fc, struct super_block *sb)
+ 	mutex_init(&sbi->s_error_notify_mutex);
+ 	INIT_WORK(&sbi->s_sb_upd_work, update_super_work);
+ 
+-	err = ext4_group_desc_init(sb, es, logical_sb_block, &first_not_zeroed);
++	replay_due = !test_opt(sb, NOLOAD) && ext4_has_feature_journal(sb) &&
++		     ext4_has_feature_journal_needs_recovery(sb);
++	err = ext4_group_desc_init(sb, es, logical_sb_block, &first_not_zeroed,
++				   replay_due);
+ 	if (err)
+ 		goto failed_mount3;
+ 
+@@ -5627,6 +5640,23 @@ static int __ext4_fill_super(struct fs_context *fc, struct super_block *sb)
+ 		err = ext4_load_and_init_journal(sb, es, ctx);
+ 		if (err)
+ 			goto failed_mount3a;
++		/*
++		 * The replay wrote into the superblock, and an online resize
++		 * grows its block count: count the groups and load their
++		 * descriptors again.
++		 */
++		if (replay_due) {
++			err = ext4_check_geometry(sb, es);
++			if (err)
++				goto failed_mount_wq;
++			/* Inodes a fast commit replay put off may use them. */
++			flush_delayed_work(&sbi->s_ea_inode_work);
++			ext4_group_desc_free(sbi);
++			err = ext4_group_desc_init(sb, es, logical_sb_block,
++						   &first_not_zeroed, false);
++			if (err)
++				goto failed_mount_wq;
++		}
+ 		if (bdev_read_only(sb->s_bdev))
+ 		    needs_recovery = 0;
+ 	} else if (test_opt(sb, NOLOAD) && !sb_rdonly(sb) &&
+-- 
+2.53.0
+

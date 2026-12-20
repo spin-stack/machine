@@ -781,6 +781,13 @@ RUN <<EOT
         grep -qF 'if (pmd_leaf(val) || ptdump_skip_table(st, 3)) {' mm/ptdump.c ||
         lost 0039 "the W+X check walks espfix's 1M PTEs"
 
+    # 0040: a mount that replayed the journal loads the group descriptors again and checks them
+    # only then. Static and inlined into ext4_fill_super, so the source is read; boot:torn-grow
+    # grows a torn disk on the kernel that boots.
+    grep -qF 'replay_due);' fs/ext4/super.c &&
+        grep -qF '&first_not_zeroed, false);' fs/ext4/super.c ||
+        lost 0040 "a disk torn in an online grow does not mount, or crashes the next grow"
+
     [ "$failed" = 0 ] || exit 1
     echo "kernel patches: each is in this vmlinux"
 EOT

@@ -50,7 +50,7 @@ same change.
 | --- | --- | --- |
 | `task lint test coverage mutate`, the schema checks among the tests, `verify args` | `ci.yml` | every pull request and push to main |
 | QEMU, the kernel, shirudo and the image, built and verified | `parts.yml` | a change that reaches the part |
-| a checkpoint of each release resumes, `boot:record`, `boot:cpu-plug`, `boot:lockdown` | `compat.yml`, KVM fleet | a change that reaches the machine, and every release before it is built |
+| a checkpoint of each release resumes, `boot:record`, `boot:cpu-plug`, `boot:lockdown`, `boot:torn-grow` | `compat.yml`, KVM fleet | a change that reaches the machine, and every release before it is built |
 | `boot:shirudo`, the shipped shirudo's init, status and a signed upatch on a machine of the release | `release.yml`'s `shirudo`, KVM fleet | every release, after it is packed and before it is published |
 | `boot:shirudo` on this change's machine, with the release's image | `compat.yml`'s `shirudo`, KVM fleet | a change that reaches shirudo, its pins, the kernel or QEMU |
 | `boot:shirudo-upgrade`, a shirudo machine of the newest release, its seal, a tcx upatch and its upatch tree's archived, back on this change's shirudo, which continues the tree | `compat.yml`'s `shirudo`, KVM fleet | the same |

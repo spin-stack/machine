@@ -22,14 +22,14 @@ func checkOnConsole(t *testing.T, rel *machine.Release, root *rawroot.Root, ok, 
 }
 
 // checkGuest is checkOnConsole for a check the host takes part in, in two minutes (rawguest.Check).
-func checkGuest(t *testing.T, rel *machine.Release, root *rawroot.Root, ok, failed string, shape func(*machine.Spec), said func(m *machine.QEMU, console string)) string {
+func checkGuest(t *testing.T, rel *machine.Release, root *rawroot.Root, ok, failed string, shape func(*machine.Spec), said func(m *machine.QEMU, console string), more ...machine.DiskPath) string {
 	t.Helper()
 	if _, err := os.Stat("/dev/kvm"); err != nil {
 		t.Log("TCG: checking functionality only")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	text, err := rawguest.Check(ctx, rel, root, ok, failed, shape, said)
+	text, err := rawguest.Check(ctx, rel, root, ok, failed, shape, said, more...)
 	if err != nil {
 		t.Fatal(err)
 	}
