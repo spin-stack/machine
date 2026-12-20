@@ -298,6 +298,17 @@ tasks:
     cmds:
       - SPIN_LOCKDOWN_TEST=1 go test ./boot/ -run '^TestTheGuestKernelIsLockedDown$' -count=1 -v -timeout 5m
 
+  torn-grow:
+    desc: >-
+      Check a disk torn in the middle of an online ext4 grow mounts, grows to its whole size and
+      holds what it says is free (kernel/patches/0040, #1237), in a disposable guest for each place
+      the grow can stop: the grown superblock in the journal alone, at a size on the way and at the
+      one asked for, and the superblock home with its group descriptors in the journal
+      (torngrow_test.go). Needs a built release; uses KVM when available, otherwise TCG.
+    deps: [':tools']
+    cmds:
+      - SPIN_TORN_GROW_TEST=1 go test ./boot/ -run '^TestADiskTornInAGrowGrowsAgain$' -count=1 -v -timeout 10m
+
   shirudo:
     desc: >-
       Check the release's shirudo (guest/shirudo) runs on a machine of the release as an operator

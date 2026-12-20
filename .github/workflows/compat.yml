@@ -105,7 +105,7 @@ jobs:
       # run boots the release's base image, so a change to it reaches nothing this checks.
       - name: Does the change reach the machine
         id: machine
-        run: spin-machine-dev changed --base "$BASE" --part qemu --part kernel machine cmd/spin-machine cmd/spin-machine-dev internal/build internal/lab/compat.go internal/lab/tree.go internal/lab/sources.go boot/harness_test.go internal/rawroot internal/rawguest boot/record_test.go boot/patches_test.go boot/events_test.go boot/verbs_test.go boot/cpuplug_test.go boot/lockdown_test.go boot/testdata/lockdown-check.sh boot/testdata/keyring-probe boot/tpm_test.go boot/tpmcheck boot/Taskfile.yml go.mod .github/workflows/compat.yml
+        run: spin-machine-dev changed --base "$BASE" --part qemu --part kernel machine cmd/spin-machine cmd/spin-machine-dev internal/build internal/lab/compat.go internal/lab/tree.go internal/lab/sources.go boot/harness_test.go internal/rawroot internal/rawguest boot/record_test.go boot/patches_test.go boot/events_test.go boot/verbs_test.go boot/cpuplug_test.go boot/lockdown_test.go boot/testdata/lockdown-check.sh boot/testdata/keyring-probe boot/torngrow_test.go boot/testdata/torn-grow boot/testdata/torn-grow-check.sh boot/console_test.go boot/tpm_test.go boot/tpmcheck boot/Taskfile.yml go.mod .github/workflows/compat.yml
 
       - name: Does the change reach QEMU
         id: qemu
@@ -247,6 +247,11 @@ jobs:
       # was built.
       - name: The kernel is locked down
         run: task boot:lockdown
+
+      # A workspace cloned from a snapshot taken while its source still grew starts on such a disk
+      # (kernel/patches/0040, #1237).
+      - name: A disk torn in the middle of a grow grows again
+        run: task boot:torn-grow
 
       # The same kernel across ten boots: its virtual base, its physical base and the regions
       # RANDOMIZE_MEMORY moves each take more than one value and never the unrandomized one. One
