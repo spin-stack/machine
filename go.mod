@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/CycloneDX/cyclonedx-go v0.12.0
-	github.com/aws/aws-sdk-go-v2 v1.49.0
+	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.25
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.3
 	github.com/google/go-tpm v0.9.8
@@ -34,7 +34,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.39.8 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.8 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0 // indirect
-	github.com/aws/smithy-go v1.28.11 // indirect
+	github.com/aws/smithy-go v1.29.0 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
