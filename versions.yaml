@@ -132,8 +132,8 @@
 - name: qemu-builder
   kind: image
   source: ghcr.io/spin-stack/spin-machine/builder-qemu
-  version: e5c192bb5e43
-  pin: sha256:ee214bb38064563033d504bf6456cc2e488d860eb6700bd8b4b2bcbc53bd752f
+  version: bb0512461be9
+  pin: sha256:64424531118e2cdec56d00c1bd206606beff1488a70ed511413478e0c9c5ae99
   track: digest
   note: >-
     Alpine with qemu/apk.list installed (builder/Dockerfile): the static libraries QEMU links. Its
