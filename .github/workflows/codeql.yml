@@ -113,7 +113,7 @@ jobs:
         run: spin-machine-dev patched prepare ${{ matrix.part }}
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: c-cpp
           build-mode: ${{ matrix.build-mode }}
@@ -128,7 +128,7 @@ jobs:
         run: spin-machine-dev patched compile ${{ matrix.part }}
 
       - name: Analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: patched-${{ matrix.part }}
           output: _output/patched/${{ matrix.part }}/sarif
@@ -159,7 +159,7 @@ jobs:
       # The touched files' results, whether or not the step above failed on one.
       - name: Upload to code scanning
         if: ${{ !cancelled() && hashFiles(format('_output/patched/{0}/scoped.sarif', matrix.part)) != '' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: _output/patched/${{ matrix.part }}/scoped.sarif
           category: patched-${{ matrix.part }}
@@ -196,7 +196,7 @@ jobs:
         uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -206,7 +206,7 @@ jobs:
           packs: ${{ matrix.language == 'go' && 'codeql/go-queries:AlertSuppression.ql' || '' }}
 
       - name: Analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: own-${{ matrix.language }}
           output: _output/codeql/${{ matrix.language }}
