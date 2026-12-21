@@ -16,14 +16,14 @@ holds_what_is_free() {
 }
 
 case "$TORN" in
-middle | end) /torn-grow tear "$disk" "$dir" ;;
+middle | used) /torn-grow tear "$disk" "$dir" ;;
 superblock) /torn-grow superblock "$disk" "$dir" ;;
-*) echo "TORN is middle, end or superblock, not '$TORN'"; exit 1 ;;
+*) echo "TORN is middle, used or superblock, not '$TORN'"; exit 1 ;;
 esac
 
 mount -t ext4 "$disk" "$dir"
-# After the last commit of a grow nothing asks for another, and the space has to be there.
-[ "$TORN" != end ] || holds_what_is_free
+# After a grow torn at its last commit nothing asks for another, and the space has to be there.
+[ "$TORN" != used ] || holds_what_is_free
 # The BUG kills the thread that grows and leaves the rest of the process.
 timeout 30 /torn-grow grow "$disk" "$dir"
 holds_what_is_free
