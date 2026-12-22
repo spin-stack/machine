@@ -1,0 +1,36 @@
+From: Manuel de Brito Fontes <aledbf@gmail.com>
+Date: Tue, 22 Dec 2026 09:46:56 -0300
+Subject: [PATCH] net: size a raw packet's zeroed vnet header for the tunnel
+ offloads
+
+qemu_deliver_packet_iov() puts a zeroed header before a raw packet and
+gives it the length nc->vnet_hdr_len, which qemu_set_vnet_hdr_len()
+lets be as long as struct virtio_net_hdr_v1_hash_tunnel, 24 bytes.  The
+header is a struct virtio_net_hdr_v1_hash, 20 bytes, so a tap with the
+tunnel offloads is given 4 bytes of the stack after it.
+AddressSanitizer stops QEMU there when a machine with such a tap is
+restored and the packets queued for it are flushed.
+
+Declare the longest header a client can have.
+
+Local patch for this machine.  Upstream has the same declaration at
+v11.2.0 and on master on 2026-12-22.
+
+Assisted-by: LLM
+---
+ net/net.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/net/net.c b/net/net.c
+index 7c7fb4b..b59ffdd 100644
+--- a/net/net.c
++++ b/net/net.c
+@@ -855,7 +855,7 @@ static ssize_t qemu_deliver_packet_iov(NetClientState *sender,
+     MemReentrancyGuard *owned_reentrancy_guard;
+     NetClientState *nc = opaque;
+     int ret;
+-    struct virtio_net_hdr_v1_hash vnet_hdr = { };
++    struct virtio_net_hdr_v1_hash_tunnel vnet_hdr = { };
+     g_autofree struct iovec *iov_copy = NULL;
+ 
+ 
