@@ -86,7 +86,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up Task
-        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+        uses: spin-stack/go-tools@d028cc74faca5349be27990e32dd4af630c199ea # v20261215.01
 
       - name: spin-machine-dev
         run: task bin
