@@ -148,10 +148,16 @@ jobs:
       - name: A checkpoint of every release whose machine is this one resumes here
         run: spin-machine-dev lab compat --here "$SPIN_MACHINE_OUTPUT"
 
+      # The lab's scratch is TMPDIR: under the checkout, the monitor's socket spin's runner makes in
+      # it is 12 bytes over the 107 a Unix socket's address holds.
       - name: The first login's boots
+        env:
+          TMPDIR: /var/tmp
         run: spin-machine-dev lab run ssh-first --tree "sanitized=--from $SPIN_MACHINE_OUTPUT" --reps 3
 
       - name: The first login's restores
+        env:
+          TMPDIR: /var/tmp
         run: spin-machine-dev lab run restore-first --tree "sanitized=--from $SPIN_MACHINE_OUTPUT --spin-machine here" --reps 3
 
       - name: Fail on a sanitizer report, naming the patch it stopped in
