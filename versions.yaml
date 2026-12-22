@@ -154,15 +154,14 @@
 
 - name: kernel
   kind: download
-  source: https://git.kernel.org/torvalds/t/linux-{version}.tar.gz
-  version: 7.4-rc7
-  pin: cd2dcf0b09e287d82d400897db820882f87e7a3b4824d8ea58513e0d41a0f0e4
+  source: https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz
+  version: 7.4
+  pin: 59e4a4492710120c2bbbb4308a230137d40e5c3addfda656ef443153f02c5db6
   track: kernel
   note: >-
-    On a release candidate, 7.4-rc4 since 2026-11-25: 7.4 is the first series with the BPF
-    signed loader's ABI that shirudo needs (#720), and the source is the gzip tarball
-    git.kernel.org makes of torvalds' tag, which kernel/Dockerfile fetches for an -rc. Back on
-    cdn.kernel.org's .tar.xz with 7.4's first stable release.
+    7.4 is the first series with the BPF signed loader's ABI that shirudo needs (#720). A release
+    candidate is pinned from git.kernel.org instead, the gzip tarball it makes of torvalds' tag,
+    and leaving one moves source back here with the version: `refresh kernel` moves only the version.
     kernel/Dockerfile. A new kernel for every guest's next boot; checkpoints keep resuming, each
     on the kernel it was saved with, which the machine's record leaves out. The configuration
     is the series', kernel/config-<major>.<minor>-x86_64, so a release within the series moves

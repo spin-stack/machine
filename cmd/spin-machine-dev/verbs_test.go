@@ -1192,10 +1192,10 @@ func TestOSVWritesTheFindingsOfTheNewestRelease(t *testing.T) {
 	}
 }
 
-// cveRecord is one record, as the kernel CNA publishes it: a fix in 7.4 to a.c.
+// cveRecord is one record, as the kernel CNA publishes it: a fix to a.c, in a series after any versions.yaml pins.
 const cveRecord = `{"cveMetadata":{"cveId":"CVE-1"},"containers":{"cna":{"title":"t","affected":[{"defaultStatus":"affected","programFiles":["a.c"],"versions":[` +
 	`{"version":"6.1","status":"affected"},{"version":"0","lessThan":"6.1","status":"unaffected","versionType":"semver"},` +
-	`{"version":"7.4","lessThanOrEqual":"*","status":"unaffected","versionType":"original_commit_for_fix"}]}]}}}`
+	`{"version":"99.0","lessThanOrEqual":"*","status":"unaffected","versionType":"original_commit_for_fix"}]}]}}}`
 
 func TestCVEsJudgeAKernelByWhatItCompiled(t *testing.T) {
 	dir := checkout(t)
