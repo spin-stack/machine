@@ -457,6 +457,17 @@
     2.46.0, from 2024. The pin can be checked against the gh_*_checksums.txt beside the
     tarball. After the bump: `spin-machine-dev build image`.
 
+- name: uv
+  kind: download
+  source: https://github.com/astral-sh/uv/releases/download/{version}/uv-x86_64-unknown-linux-gnu.tar.gz
+  version: 0.14.0
+  pin: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+  track: github-release https://github.com/astral-sh/uv
+  note: >-
+    image/Dockerfile hands it to install-dev-tools.sh, as task: uv and uvx. The pin can be
+    checked against the .sha256 beside the tarball. After the bump: `spin-machine-dev build
+    image`.
+
 - name: buildkit
   kind: download
   source: https://github.com/moby/buildkit/releases/download/v{version}/buildkit-v{version}.linux-amd64.tar.gz

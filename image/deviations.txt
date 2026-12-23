@@ -117,6 +117,8 @@ added /usr/local/bin/fd
 added /usr/local/bin/gh
 added /usr/local/bin/git-lfs
 added /usr/local/bin/task
+added /usr/local/bin/uv
+added /usr/local/bin/uvx
 deleted /usr/share/doc/
 deleted /usr/share/info/
 deleted /usr/share/man/

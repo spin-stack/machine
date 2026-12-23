@@ -7,6 +7,7 @@ echo "Installing development tools..."
 : "${TASK_VERSION:?}" "${TASK_SHA256:?}"
 : "${GIT_LFS_VERSION:?}" "${GIT_LFS_SHA256:?}"
 : "${GH_VERSION:?}" "${GH_SHA256:?}"
+: "${UV_VERSION:?}" "${UV_SHA256:?}"
 : "${BUILDKIT_VERSION:?}" "${BUILDKIT_SHA256:?}"
 : "${DOCKER_CE_VERSION:?}" "${DOCKER_CE_SHA256:?}"
 : "${DOCKER_CE_CLI_VERSION:?}" "${DOCKER_CE_CLI_SHA256:?}"
@@ -51,6 +52,18 @@ download \
 tar -xzf /tmp/gh.tar.gz -C /tmp
 install -m 755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh
 gh --version
+
+# docs/image.md, "The package list"
+echo "Installing uv ${UV_VERSION}..."
+download \
+    "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+    "/tmp/uv.tar.gz" \
+    "${UV_SHA256}"
+
+tar -xzf /tmp/uv.tar.gz -C /tmp
+install -m 755 /tmp/uv-x86_64-unknown-linux-gnu/uv /tmp/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/
+uv --version
+uvx --version
 
 echo "Installing BuildKit v${BUILDKIT_VERSION}..."
 download \
