@@ -463,7 +463,8 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 The `Packages=` list in `image/mkosi.conf` is what a workspace finds. mkosi installs what is
 listed and its dependencies, with no recommends and no Ubuntu metapackage. Against Ubuntu 26.04's
 minimal cloud image (`ubuntu-26.04-minimal-cloudimg-amd64-root.manifest`, 2026-11-22), the image
-has 302 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264).
+has 310 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
+302 before uv and #1266's packages).
 
 | Deviation | Category | Why | Evidence | A workspace gives up |
 |---|---|---|---|---|
@@ -477,8 +478,10 @@ has 302 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | `tzdata`, `e2fsprogs`, `fuse3` | added | Zones by name, formatting a hotplugged disk, FUSE for a user ("The package list"). | function | Nothing. |
 | `python3`, `python3-pip`, `python3-venv`, and build-essential's packages without it (`gcc`, `g++`, `libc6-dev`, `libcrypt-dev`, `dpkg-dev`) | added | Python with a working pip, and a C and C++ toolchain: what a workspace reached for first and had to install ("The package list"). | ssh-first: first login +1.7 [−9.2, +10.9], within noise (lab 50692538892); no unit enabled | Nothing. |
 | `fd-find`, `tree`, `fzf`, `zsh`, `tmux`, `bc` | added | zsh is a shell spin's settings offer, tmux is what Claude Code asks for to put agents in panes, and the rest are everyday tools ("The package list"). | ssh-first: first login +2.7 [−12.3, +11.7], within noise (lab 51333852618); no unit enabled | Nothing. |
+| `rsync`, `vim-tiny`, `lsof`, `sqlite3`, `zip` | added | Tools a person or an agent reaches for in a workspace's first minute ("The package list"). | function; no unit enabled | Nothing. |
 | `/usr/local/bin/fd` → `/usr/bin/fdfind` | added | Ubuntu names fd-find's binary `fdfind`. People and agents type `fd`. | function | Nothing. |
 | Task, git-lfs, gh, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/gh`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. gh is GitHub's release and not the archive's, which is 2.46.0, from 2024. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
+| uv in `/usr/local/bin` (`/usr/local/bin/uv`, `/usr/local/bin/uvx`) | added | uv runs Python tools and scripts where Ubuntu's pip refuses to install (PEP 668). Upstream's release, pinned by SHA-256 in `versions.yaml` ("The package list"). | function | Nothing; `apt` does not know it, so `apt upgrade` leaves it. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
 | Not installed, compared with the minimal cloud image | removed | A workspace boots in a VM spin provides: no cloud-init, netplan, snapd, apport, unattended-upgrades, ubuntu-pro-client, kbd and console-setup, microcode (the host's), lxd agents, or time daemon (chrony; time is the host's). | function | See the next table. |
 
@@ -673,7 +676,7 @@ explains it.
   without those denies.
 - **file**, because scripts branch on what it says, and a `command not found` there reads as the
   archive being wrong. **patch** beside diffutils: only `diff` arrived with what brings it.
-  **unzip**, because a release asset downloaded with curl is usually a `.zip`; there is no zip.
+  **unzip**, because a release asset downloaded with curl is usually a `.zip`.
 - **locales**, because the cache pre-warm calls `locale-gen` and `iconvconfig`.
 - **tzdata, e2fsprogs and fuse3** (#512), three things a workspace cannot work around from inside:
   a zone loaded by name (Python's `zoneinfo`, Java, a database), a disk attached to a running
@@ -713,6 +716,24 @@ explains it.
   what it can see: a cost under about 12 ms would not show. They are 8 packages (zsh-common and
   libevent-core besides the six) and +29.4 MiB of tree, 1278112 → 1308192 KiB, the qcow2 1312292864 →
   1343553536 bytes (+29.8 MiB; image jobs of parts runs 51058702756 and 51332815752, 2026-12-23).
+- **uv, rsync, vim-tiny, lsof, sqlite3 and zip** (#1266): what a person or a coding agent reaches
+  for in a workspace's first minute. No language runtime is among them, because the project picks
+  its versions, and one baked in would be the wrong version for most repositories. uv is there
+  because Ubuntu 26.04's pip refuses to install outside a venv (PEP 668, above), and agents run
+  Python scripts and tools with `uv run` and `uvx` constantly; its release tarball carries both.
+  It is upstream's linux x86_64 release, pinned by version and SHA-256 in `versions.yaml` as gh
+  is, in `/usr/local/bin`. uv has no telemetry and no update check, and `uv self update` refuses a
+  binary its installer did not install (`RUST_LOG=debug`, 0.14.0, 2026-12-23). rsync copies trees
+  into and out of a workspace, vim-tiny is the `vi` people and scripts expect (`editor` stays
+  nano, by the alternatives' priorities), lsof says what holds a file or a port, sqlite3 opens the
+  databases tools keep, and zip makes the archive unzip reads. rsync ships `rsync.service`, which
+  the package leaves disabled; none of the others ships a unit. mise, which installs the runtime
+  a repository declares, was measured at 254 MiB (its 2026.12.15 release binary) and left out:
+  `curl https://mise.run | sh` installs it in a person's home.
+- **What they cost.** uv and uvx are 37 MiB. The six are 8 packages (liblsof0, libpopt0 and
+  vim-common besides the five) and the two binaries: +43.3 MiB of tree, 1308440 → 1352736 KiB,
+  the qcow2 1343553536 → 1388838912 bytes (+43.2 MiB; local image builds of main and of this
+  change, 2026-12-23).
 - **RemoveFiles** removes the identity files and the caches. `/etc/resolv.conf` is the sharpest: the
   guest bind-mounts one in and refuses to mount over a file that is not there, so a stale one baked
   in would be the one every container reads. `/etc/machine-id` is handled in `build.sh` instead,
@@ -1166,7 +1187,9 @@ by name, formats, mounts and checks a disk the host attaches while the guest run
 with gcc and make, and `gh --version` answers (lab 50692890253, on the image of parts run
 50691761468). `spin` also finds a file with fd, draws a directory with tree, filters with fzf,
 calculates with bc, runs zsh as the login shell `/etc/shells` lists, and holds a detached tmux
-session (lab 51333852597, on the image of parts run 51332815752). `boot:logind` checks sessions,
+session (lab 51333852597, on the image of parts run 51332815752). `spin` also makes a venv
+with uv and the system's python, copies a tree with rsync, edits a file with vi, finds an open file
+with lsof, queries sqlite3 and makes a zip that unzip reads. `boot:logind` checks sessions,
 user services and logout. The release workflow runs
 both on the release's own image (`release.yml`, the bench job), so a release that loses one fails
 there.

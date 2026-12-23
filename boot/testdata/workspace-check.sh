@@ -93,6 +93,12 @@ must "fzf filters" su -l spin -c 'test "$(printf "one\ntwo\n" | fzf --filter tw)
 must "bc calculates" su -l spin -c 'test "$(echo "2^64" | bc)" = 18446744073709551616'
 must "zsh is a login shell /etc/shells lists" sh -c 'grep -qx /bin/zsh /etc/shells && su -l -s /bin/zsh spin -c "test -n \"\$ZSH_VERSION\""'
 must "tmux holds a detached session" su -l spin -c 'tmux -L ws-check new-session -d "sleep 60" && tmux -L ws-check has-session; r=$?; tmux -L ws-check kill-server; exit $r'
+must "uv makes a venv with the system's python" su -l spin -c 'd=$(mktemp -d) && UV_PYTHON_DOWNLOADS=never uv venv -q --python /usr/bin/python3 "$d/v" && "$d/v/bin/python" -c "import sys; assert sys.prefix != sys.base_prefix" && uvx --version; r=$?; rm -rf "$d"; exit $r'
+must "rsync copies a tree" su -l spin -c 'd=$(mktemp -d) && mkdir -p "$d/a/b" && echo x > "$d/a/b/f" && rsync -a "$d/a/" "$d/c/" && test "$(cat "$d/c/b/f")" = x; r=$?; rm -rf "$d"; exit $r'
+must "vi edits a file" su -l spin -c 'd=$(mktemp -d) && echo hello > "$d/f" && vi -es -c "%s/hello/bye/" -c wq "$d/f" && test "$(cat "$d/f")" = bye; r=$?; rm -rf "$d"; exit $r'
+must "lsof lists an open file" su -l spin -c 'f=$(mktemp) && exec 3<"$f" && lsof -a -p $$ -d 3 | grep -q "$f"; r=$?; rm -f "$f"; exit $r'
+must "sqlite3 answers a query" su -l spin -c 'test "$(sqlite3 :memory: "select 6*7")" = 42'
+must "zip makes an archive unzip reads" su -l spin -c 'd=$(mktemp -d) && echo x > "$d/f" && (cd "$d" && zip -q a.zip f) && unzip -l "$d/a.zip" | grep -q " f$"; r=$?; rm -rf "$d"; exit $r'
 
 for tool in lsb_release man xxd; do
     if command -v "$tool" >/dev/null; then echo "WS has $tool"; else echo "WS absent $tool"; fi

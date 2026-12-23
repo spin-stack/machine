@@ -185,7 +185,7 @@ test "$want" -gt 0 && test "$zeroed" = "$want" || {
 stat_in_image() { "$bin/debugfs" -R "stat $1" /work/base.raw 2>&1; }
 in_image() { stat_in_image "$1" | grep -q '^Inode:'; }
 
-for f in /sbin/init /usr/libexec/spin-machine-init /usr/lib/spin-machine/boot-reads /bin/sh /bin/bash /usr/bin/docker /usr/local/bin/task /usr/bin/bwrap /usr/bin/socat /usr/bin/rg; do
+for f in /sbin/init /usr/libexec/spin-machine-init /usr/lib/spin-machine/boot-reads /bin/sh /bin/bash /usr/bin/docker /usr/local/bin/task /usr/bin/bwrap /usr/bin/socat /usr/bin/rg /usr/local/bin/uv /usr/local/bin/uvx /usr/bin/rsync /usr/bin/vi /usr/bin/lsof /usr/bin/sqlite3 /usr/bin/zip; do
     in_image "$f" || { echo "ERROR: the image has no $f" >&2; exit 1; }
 done
 
