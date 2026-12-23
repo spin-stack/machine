@@ -463,7 +463,7 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 The `Packages=` list in `image/mkosi.conf` is what a workspace finds. mkosi installs what is
 listed and its dependencies, with no recommends and no Ubuntu metapackage. Against Ubuntu 26.04's
 minimal cloud image (`ubuntu-26.04-minimal-cloudimg-amd64-root.manifest`, 2026-11-22), the image
-has 294 packages against 293 (217 before #512, 224 before #767, 235 before #1240).
+has 302 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264).
 
 | Deviation | Category | Why | Evidence | A workspace gives up |
 |---|---|---|---|---|
@@ -476,7 +476,7 @@ has 294 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | The docker-ce packages (`docker-ce`, `docker-ce-cli`, `docker-ce-rootless-extras`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`), from Docker's pool for resolute | added | Docker and containerd in a workspace. Each `.deb` is pinned by version and SHA-256 in `versions.yaml` and checked before it is installed, so a build installs those bytes or fails. | function | Nothing; `apt upgrade` in a workspace moves them to what Docker's repository serves then. |
 | `tzdata`, `e2fsprogs`, `fuse3` | added | Zones by name, formatting a hotplugged disk, FUSE for a user ("The package list"). | function | Nothing. |
 | `python3`, `python3-pip`, `python3-venv`, and build-essential's packages without it (`gcc`, `g++`, `libc6-dev`, `libcrypt-dev`, `dpkg-dev`) | added | Python with a working pip, and a C and C++ toolchain: what a workspace reached for first and had to install ("The package list"). | ssh-first: first login +1.7 [−9.2, +10.9], within noise (lab 50692538892); no unit enabled | Nothing. |
-| `fd-find`, `tree`, `fzf`, `zsh`, `tmux`, `bc` | added | zsh is a shell spin's settings offer, tmux is what Claude Code asks for to put agents in panes, and the rest are everyday tools ("The package list"). | function; no unit enabled | Nothing. |
+| `fd-find`, `tree`, `fzf`, `zsh`, `tmux`, `bc` | added | zsh is a shell spin's settings offer, tmux is what Claude Code asks for to put agents in panes, and the rest are everyday tools ("The package list"). | ssh-first: first login +2.7 [−12.3, +11.7], within noise (lab 51333852618); no unit enabled | Nothing. |
 | `/usr/local/bin/fd` → `/usr/bin/fdfind` | added | Ubuntu names fd-find's binary `fdfind`. People and agents type `fd`. | function | Nothing. |
 | Task, git-lfs, gh, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/gh`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. gh is GitHub's release and not the archive's, which is 2.46.0, from 2024. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
@@ -699,14 +699,20 @@ explains it.
   `/usr/local/bin`) they are 59 packages and +364.2 MiB of tree, 900492 → 1273432 KiB, the qcow2
   924459008 → 1307385856 bytes (+365.2 MiB; image jobs of parts runs 50554320377 and 50691761468,
   2026-12-20).
-- **fd-find, tree, fzf, zsh, tmux and bc**: zsh is one of the shells spin's settings offer, and
-  spin's supervisor sets only a shell that `/etc/shells` lists, so it refused `/bin/zsh` until the
-  package, whose postinst writes that line, was here. Claude Code puts agents in tmux panes, and
-  without tmux it stops at "tmux is not installed" (its 2.1.357 binary). fd, tree, fzf and bc are
-  everyday tools people and agents reach for. Ubuntu names fd's binary `fdfind`, so
-  install-dev-tools.sh links `/usr/local/bin/fd` to it. None of the packages enables a unit. tmux
+- **fd-find, tree, fzf, zsh, tmux and bc** (#1264): zsh is one of the shells spin's settings
+  offer. spin's supervisor sets only a shell that `/etc/shells` lists, so it refused `/bin/zsh`
+  until the package was here, whose postinst writes that line. tmux is what Claude Code asks for by
+  name to put agents in panes: its 2.1.357 binary says "tmux is not installed. Install tmux with:
+  sudo apt install tmux". fd, tree, fzf and bc are everyday tools people and agents reach for.
+  Ubuntu names fd's binary `fdfind`, so install-dev-tools.sh links `/usr/local/bin/fd` to it. None
+  of the packages enables a unit. tmux
   ships one tmpfiles line, `x /tmp/tmux-*`, which keeps `systemd-tmpfiles-clean` away from its
-  sockets.
+  sockets. `systemd-tmpfiles-setup.service` reads it after the first login's target ("The first
+  login's target"). ssh-first, the release against the release with this image, 20 each interleaved,
+  read the first login +2.7 [−12.3, +11.7] ms, within noise (lab 51333852618). The interval bounds
+  what it can see: a cost under about 12 ms would not show. They are 8 packages (zsh-common and
+  libevent-core besides the six) and +29.4 MiB of tree, 1278112 → 1308192 KiB, the qcow2 1312292864 →
+  1343553536 bytes (+29.8 MiB; image jobs of parts runs 51058702756 and 51332815752, 2026-12-23).
 - **RemoveFiles** removes the identity files and the caches. `/etc/resolv.conf` is the sharpest: the
   guest bind-mounts one in and refuses to mount over a file that is not there, so a stale one baked
   in would be the one every container reads. `/etc/machine-id` is handled in `build.sh` instead,
@@ -1160,7 +1166,8 @@ by name, formats, mounts and checks a disk the host attaches while the guest run
 with gcc and make, and `gh --version` answers (lab 50692890253, on the image of parts run
 50691761468). `spin` also finds a file with fd, draws a directory with tree, filters with fzf,
 calculates with bc, runs zsh as the login shell `/etc/shells` lists, and holds a detached tmux
-session. `boot:logind` checks sessions, user services and logout. The release workflow runs
+session (lab 51333852597, on the image of parts run 51332815752). `boot:logind` checks sessions,
+user services and logout. The release workflow runs
 both on the release's own image (`release.yml`, the bench job), so a release that loses one fails
 there.
 
