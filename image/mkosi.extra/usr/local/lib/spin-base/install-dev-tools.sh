@@ -83,6 +83,10 @@ apt-get install -y /tmp/docker/*.deb
 docker --version
 rm -rf /tmp/docker
 
+# docs/image.md, "The package list"
+ln -s /usr/bin/fdfind /usr/local/bin/fd
+fd --version
+
 echo "Cleaning up temporary files..."
 rm -rf /var/tmp/* /usr/local/share/doc /usr/local/share/man
 

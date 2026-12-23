@@ -476,6 +476,8 @@ has 294 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | The docker-ce packages (`docker-ce`, `docker-ce-cli`, `docker-ce-rootless-extras`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`), from Docker's pool for resolute | added | Docker and containerd in a workspace. Each `.deb` is pinned by version and SHA-256 in `versions.yaml` and checked before it is installed, so a build installs those bytes or fails. | function | Nothing; `apt upgrade` in a workspace moves them to what Docker's repository serves then. |
 | `tzdata`, `e2fsprogs`, `fuse3` | added | Zones by name, formatting a hotplugged disk, FUSE for a user ("The package list"). | function | Nothing. |
 | `python3`, `python3-pip`, `python3-venv`, and build-essential's packages without it (`gcc`, `g++`, `libc6-dev`, `libcrypt-dev`, `dpkg-dev`) | added | Python with a working pip, and a C and C++ toolchain: what a workspace reached for first and had to install ("The package list"). | ssh-first: first login +1.7 [−9.2, +10.9], within noise (lab 50692538892); no unit enabled | Nothing. |
+| `fd-find`, `tree`, `fzf`, `zsh`, `tmux`, `bc` | added | zsh is a shell spin's settings offer, tmux is what Claude Code asks for to put agents in panes, and the rest are everyday tools ("The package list"). | function; no unit enabled | Nothing. |
+| `/usr/local/bin/fd` → `/usr/bin/fdfind` | added | Ubuntu names fd-find's binary `fdfind`. People and agents type `fd`. | function | Nothing. |
 | Task, git-lfs, gh, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/gh`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. gh is GitHub's release and not the archive's, which is 2.46.0, from 2024. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
 | Not installed, compared with the minimal cloud image | removed | A workspace boots in a VM spin provides: no cloud-init, netplan, snapd, apport, unattended-upgrades, ubuntu-pro-client, kbd and console-setup, microcode (the host's), lxd agents, or time daemon (chrony; time is the host's). | function | See the next table. |
@@ -697,6 +699,14 @@ explains it.
   `/usr/local/bin`) they are 59 packages and +364.2 MiB of tree, 900492 → 1273432 KiB, the qcow2
   924459008 → 1307385856 bytes (+365.2 MiB; image jobs of parts runs 50554320377 and 50691761468,
   2026-12-20).
+- **fd-find, tree, fzf, zsh, tmux and bc**: zsh is one of the shells spin's settings offer, and
+  spin's supervisor sets only a shell that `/etc/shells` lists, so it refused `/bin/zsh` until the
+  package, whose postinst writes that line, was here. Claude Code puts agents in tmux panes, and
+  without tmux it stops at "tmux is not installed" (its 2.1.357 binary). fd, tree, fzf and bc are
+  everyday tools people and agents reach for. Ubuntu names fd's binary `fdfind`, so
+  install-dev-tools.sh links `/usr/local/bin/fd` to it. None of the packages enables a unit. tmux
+  ships one tmpfiles line, `x /tmp/tmux-*`, which keeps `systemd-tmpfiles-clean` away from its
+  sockets.
 - **RemoveFiles** removes the identity files and the caches. `/etc/resolv.conf` is the sharpest: the
   guest bind-mounts one in and refuses to mount over a file that is not there, so a stale one baked
   in would be the one every container reads. `/etc/machine-id` is handled in `build.sh` instead,
@@ -1148,7 +1158,9 @@ a container through that group, and that a uid outside it is refused. Since #512
 by name, formats, mounts and checks a disk the host attaches while the guest runs, and finds
 `fusermount3` and `/dev/fuse`. Since #1240 `spin` makes a venv whose pip runs, builds a C program
 with gcc and make, and `gh --version` answers (lab 50692890253, on the image of parts run
-50691761468). `boot:logind` checks sessions, user services and logout. The release workflow runs
+50691761468). `spin` also finds a file with fd, draws a directory with tree, filters with fzf,
+calculates with bc, runs zsh as the login shell `/etc/shells` lists, and holds a detached tmux
+session. `boot:logind` checks sessions, user services and logout. The release workflow runs
 both on the release's own image (`release.yml`, the bench job), so a release that loses one fails
 there.
 

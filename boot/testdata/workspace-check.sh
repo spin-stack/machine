@@ -87,6 +87,12 @@ must "udev writes to no memory block" unwritten
 must "python3 makes a venv whose pip runs" su -l spin -c 'd=$(mktemp -d) && python3 -m venv "$d/v" && "$d/v/bin/pip" --version; r=$?; rm -rf "$d"; exit $r'
 must "gcc and make build a C program" su -l spin -c 'd=$(mktemp -d) && printf "#include <stdio.h>\nint main(void) { puts(\"hello\"); return 0; }\n" > "$d/hello.c" && make -s -C "$d" hello && test "$("$d/hello")" = hello; r=$?; rm -rf "$d"; exit $r'
 must "gh runs" gh --version
+must "fd finds a file" su -l spin -c 'd=$(mktemp -d) && touch "$d/found" && test "$(fd found "$d")" = "$d/found"; r=$?; rm -rf "$d"; exit $r'
+must "tree draws a directory" su -l spin -c 'tree /usr/local/bin | grep -q " fd -> /usr/bin/fdfind$"'
+must "fzf filters" su -l spin -c 'test "$(printf "one\ntwo\n" | fzf --filter tw)" = two'
+must "bc calculates" su -l spin -c 'test "$(echo "2^64" | bc)" = 18446744073709551616'
+must "zsh is a login shell /etc/shells lists" sh -c 'grep -qx /bin/zsh /etc/shells && su -l -s /bin/zsh spin -c "test -n \"\$ZSH_VERSION\""'
+must "tmux holds a detached session" su -l spin -c 'tmux -L ws-check new-session -d "sleep 60" && tmux -L ws-check has-session; r=$?; tmux -L ws-check kill-server; exit $r'
 
 for tool in lsb_release man xxd; do
     if command -v "$tool" >/dev/null; then echo "WS has $tool"; else echo "WS absent $tool"; fi
