@@ -156,7 +156,7 @@ compat.yml   changed: spin-machine-dev changed --base $BASE --part <part> <paths
                       task boot:here ; task boot:record ; task boot:cpu-plug ;
                       spin-machine-dev lab compat ; task boot:lockdown
              compat:  spin-machine-dev needs
-release.yml  compat.yml ; spin-machine-dev release version ; release ; release notes ;
+release.yml  spin-machine-dev release shirudo-tested ; compat.yml ; spin-machine-dev release version ; release ; release notes ;
              release provenance ; release sign ; release tag ; then the publish action ;
              traceable: spin-machine-dev release traceable-kernel ; release provenance ;
              release sign ; release upload ;

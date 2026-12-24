@@ -1820,3 +1820,37 @@ func TestTheEntriesABumpChecksNameIt(t *testing.T) {
 		}
 	}
 }
+
+// A release ships the shirudo pinned only once the fork's long tests passed on that commit.
+func TestReleaseRefusesAShirudoItsLongTestsHaveNotPassed(t *testing.T) {
+	checkout(t)
+	w, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := w.pins.Get("shirudo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, gh string
+		status   int
+		says     string
+	}{
+		{"passed", "echo success", 0, "passed"},
+		{"passed once, and run again since", "echo in_progress; echo success", 0, "passed"},
+		{"failed", "echo failure", 1, "(failure)"},
+		{"still running", "echo in_progress", 1, "(in_progress)"},
+		{"never run", "", 1, "(never-run)"},
+		{"a GitHub that did not answer", "exit 1", 2, "gh api"},
+	} {
+		calls := fakes(t, map[string]string{"gh": c.gh})
+		_, stderr, status := verb(t, "release", "shirudo-tested")
+		if status != c.status || !strings.Contains(stderr, c.says) || c.status < 2 && !strings.Contains(stderr, pin.Pin) {
+			t.Errorf("%s: exit %d, %s", c.name, status, stderr)
+		}
+		if said := read(t, calls); !strings.Contains(said, "commits/"+pin.Pin+"/check-runs") || !strings.Contains(said, "check_name=spinbox tested") {
+			t.Errorf("%s: asked %s", c.name, said)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,7 +76,7 @@ else. So every file is required, and a patch directory ships whole, never as a l
 	}
 	f.register(c)
 	c.Flags().StringVar(&version, "version", "", "the release's version (default: git describe --tags --always --dirty)")
-	c.AddCommand(releasePackCmd(), releaseAlpineLicensesCmd(), releaseVersionCmd(), releaseNotesCmd(), releaseProvenanceCmd(), releaseResignCmd(), releaseSignCmd(), releaseTagCmd(), releaseTraceableKernelCmd(), releaseUploadCmd())
+	c.AddCommand(releasePackCmd(), releaseAlpineLicensesCmd(), releaseVersionCmd(), releaseNotesCmd(), releaseProvenanceCmd(), releaseResignCmd(), releaseShirudoTestedCmd(), releaseSignCmd(), releaseTagCmd(), releaseTraceableKernelCmd(), releaseUploadCmd())
 	return c
 }
 
@@ -254,6 +255,45 @@ through PVH as the release boots its own (#697). It enters no tarball and nothin
 	f.register(c)
 	c.Flags().StringVar(&version, "version", "", "the release's version")
 	return c
+}
+
+func releaseShirudoTestedCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "shirudo-tested",
+		Short:  "Refuse a shirudo pin whose long tests have not passed",
+		Hidden: true,
+		Long: `Ask GitHub whether the fork's long tests - the CI suite, with its VM tiers, and the proofs -
+passed on the commit versions.yaml pins shirudo at. The fork runs them on each spinbox it publishes
+and not on its pull requests, so a pin can be ahead of them or name a spinbox that failed. Exits 1
+when they have not passed. Needs gh.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			w, err := open()
+			if err != nil {
+				return err
+			}
+			pin, err := w.pins.Get("shirudo")
+			if err != nil {
+				return couldNot(err)
+			}
+			// By the app too: a check of that name from anything but the fork's workflows is not it.
+			said, err := gh(c.Context(), "api", "--method", "GET", "repos/spin-stack/shirudo/commits/"+pin.Pin+"/check-runs",
+				"-f", "check_name=spinbox tested", "-f", "filter=all",
+				"--jq", `.check_runs[] | select(.app.slug == "github-actions") | .conclusion // .status`)
+			if err != nil {
+				return couldNot(err)
+			}
+			if !slices.Contains(strings.Fields(said), "success") {
+				if said == "" {
+					said = "never-run"
+				}
+				return exitError{code: 1, err: fmt.Errorf("shirudo %s has not passed the fork's long tests (%s): see https://github.com/spin-stack/shirudo/commit/%s/checks, and release once they pass or the pin is one that did",
+					pin.Pin, strings.Join(strings.Fields(said), ", "), pin.Pin)}
+			}
+			say(c, "✓ shirudo %s passed the fork's long tests", pin.Pin)
+			return nil
+		},
+	}
 }
 
 func releaseUploadCmd() *cobra.Command {
