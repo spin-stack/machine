@@ -137,6 +137,17 @@ func TestCompatsShirudoBootsTheChangesQEMU(t *testing.T) {
 	}
 }
 
+// Nothing of a release runs before the pinned shirudo is known to have passed the fork's long tests.
+func TestAReleaseWaitsForShirudosLongTests(t *testing.T) {
+	w := readWorkflow(t, "release.yml")
+	if _, ok := w.stepRunning("shirudo-tested", "spin-machine-dev release shirudo-tested"); !ok {
+		t.Error("release.yml does not ask whether the pinned shirudo passed its long tests")
+	}
+	if !slices.Contains(w.needs("compat"), "shirudo-tested") || !slices.Contains(w.needs("release"), "compat") {
+		t.Errorf("a release does not wait for the answer: compat needs %v, release needs %v", w.needs("compat"), w.needs("release"))
+	}
+}
+
 // compat's resume job, which boots the change's machine, runs boot:fastload with it (#814).
 func TestCompatRunsFastload(t *testing.T) {
 	w := readWorkflow(t, "compat.yml")

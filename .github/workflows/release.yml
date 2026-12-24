@@ -44,10 +44,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The shirudo pinned has passed the fork's long tests, which run on a spinbox once it is
+  # published and not before it is pinned here. First, so a refusal costs a minute.
+  shirudo-tested:
+    if: github.ref == 'refs/heads/main' && inputs.resign == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Task
+        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+
+      - name: spin-machine-dev
+        run: task bin
+
+      - name: The pinned shirudo passed its long tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: spin-machine-dev release shirudo-tested
+
   # A checkpoint of the release before resumes on this one when the two are one machine, and the
   # machine's record refuses what QEMU loads silently: on the KVM runner, before anything is
   # built here to publish (compat.yml says why).
   compat:
+    needs: shirudo-tested
     if: github.ref == 'refs/heads/main' && inputs.resign == ''
     uses: ./.github/workflows/compat.yml
     with:
@@ -473,7 +505,7 @@ jobs:
   # the run's summary, and trace.html, every job and step on one time axis, as an artifact. Run
   # whatever the jobs above did, as a failed or slow release is the one worth reading.
   trace:
-    needs: [compat, release, shirudo, publish, traceable, pause, report]
+    needs: [shirudo-tested, compat, release, shirudo, publish, traceable, pause, report]
     if: ${{ always() && github.ref == 'refs/heads/main' && inputs.resign == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
