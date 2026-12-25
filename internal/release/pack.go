@@ -216,8 +216,16 @@ func shipped(o Options, top, share string) ([]file, error) {
 	if len(objects) == 0 {
 		return nil, fmt.Errorf("missing every shirudo object in %s (spin-machine-dev build shirudo makes them)", fromOut(build.ShirudoObjects))
 	}
+	decoders, _ := filepath.Glob(fromOut(build.ShirudoObjects + "/decoders/*.lua"))
 	for _, p := range objects {
 		files = append(files, file{p, at(build.ShirudoObjects + "/" + filepath.Base(p)), "the shirudo object " + filepath.Base(p), 0o644})
+	}
+	// The decoders a confidential object carries, beside it under ShirudoObjects/decoders: the Lua
+	// the shirudo part copied from each object's manifests, which objects.json names by source so
+	// that spin's control plane signs the object with exactly these (spin-stack/spin#4129).
+	for _, p := range decoders {
+		rel := build.ShirudoObjects + "/decoders/" + filepath.Base(p)
+		files = append(files, file{p, at(rel), "the shirudo decoder " + filepath.Base(p), 0o644})
 	}
 	// The units a shirudo workspace's root runs (build.ShirudoUnits), every one the directory holds.
 	units, _ := filepath.Glob(fromOut(build.ShirudoUnits + "/*"))
@@ -340,9 +348,23 @@ func patchesOf(o Options, p patched.Part) ([]string, error) {
 const ObjectsRecord = "shirudo/objects.json"
 
 // An Object is one entry of ObjectsRecord: the upatch name the object is signed under, its path
-// under usr/share/spin-stack and its sha256.
+// under usr/share/spin-stack and its sha256, and, where the release marks it, whether it is signed
+// as confidential and the decoders it carries. spin's control plane reads this and signs each
+// object with exactly the mark and decoders it names (spin-stack/spin's internal/controlplane/shirudo,
+// which refuses a field it does not know, so an older spin refuses a release that marks an object).
 type Object struct {
-	Name   string `json:"name"`
+	Name         string    `json:"name"`
+	Path         string    `json:"path"`
+	SHA256       string    `json:"sha256"`
+	Confidential bool      `json:"confidential,omitempty"`
+	Decoders     []Decoder `json:"decoders,omitempty"`
+}
+
+// A Decoder is one entry of an Object's decoders: the source the object's decoder manifest names it
+// by (a path relative to the object, which spin lays the Lua at), its path under usr/share/spin-stack
+// and its sha256.
+type Decoder struct {
+	Source string `json:"source"`
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 }
@@ -352,13 +374,42 @@ type Object struct {
 func WriteObjects(share string) error {
 	packed, _ := filepath.Glob(filepath.Join(share, build.ShirudoObjects, "*.o"))
 	var objects []Object
+	named := map[string]bool{}
 	for _, p := range packed {
 		sum, err := build.FileSHA256(p)
 		if err != nil {
 			return err
 		}
-		objects = append(objects, Object{Name: strings.TrimSuffix(filepath.Base(p), ".o"),
-			Path: build.ShirudoObjects + "/" + filepath.Base(p), SHA256: sum})
+		name := strings.TrimSuffix(filepath.Base(p), ".o")
+		o := Object{Name: name, Path: build.ShirudoObjects + "/" + filepath.Base(p), SHA256: sum,
+			Confidential: build.ConfidentialObjects[name]}
+		sources, err := build.ObjectDecoders(p)
+		if err != nil {
+			return err
+		}
+		for _, src := range sources {
+			dp := filepath.Join(share, build.ShirudoObjects, src)
+			dsum, err := build.FileSHA256(dp)
+			if err != nil {
+				return fmt.Errorf("%s names the decoder %s, which the shirudo part did not pack beside it: %w", name, src, err)
+			}
+			o.Decoders = append(o.Decoders, Decoder{Source: src, Path: build.ShirudoObjects + "/" + src, SHA256: dsum})
+			named[filepath.Join(build.ShirudoObjects, src)] = true
+		}
+		objects = append(objects, o)
+	}
+	// A decoder packed beside the objects that no object's manifests name has no place in the
+	// release: spin signs an object with the decoders it names, so a stray Lua would ship unsigned
+	// and unread. Refuse it here, where the objects themselves are held to what the build compiles.
+	decoders, _ := filepath.Glob(filepath.Join(share, build.ShirudoObjects, "decoders", "*.lua"))
+	for _, p := range decoders {
+		rel, err := filepath.Rel(share, p)
+		if err != nil {
+			return err
+		}
+		if !named[filepath.ToSlash(rel)] {
+			return fmt.Errorf("%s is packed beside the objects, and no object's manifests name it", filepath.ToSlash(rel))
+		}
 	}
 	b, err := json.MarshalIndent(objects, "", "  ")
 	if err != nil {

@@ -86,7 +86,8 @@ operator half's clang and the flags `shirudo-build` compiles an upatch with, aga
 kernel's `vmlinux.h`. That clang is the pinned LLVM's, from its own checked tarball, so nothing
 shirudo's Makefile runs can replace it. Verification compiles each object again in the same stage, from
 the headers in `_output`, and refuses an object that is not that build, a missing one, and any file in
-`shirudo/objects/` it does not compile: the release ships what the directory holds. Neither runs a
+`shirudo/objects/` it does not compile, the decoders a confidential object carries among them: the
+release ships what the directory holds. Neither runs a
 file of the operator half on the host: in `release.yml` that host holds the role that signs the
 kernel's modules.
 
@@ -94,11 +95,33 @@ clang writes the forward declarations of an object's BTF in the order of their a
 (`FixupDerivedTypes` in LLVM's `BTFDebug.cpp`, a map keyed by pointer), so the bytes of `spin-seal.o`
 move with the libc and with the length of the paths clang is given. The stage fixes both. The same
 command gave a laptop and Ubuntu 26.04 two objects with the same types in another order; in the stage
-it gives the object v20261218.06 ships (2026-12-19).
+it gives the object v20261218.06 ships (2026-12-19). Fixing them is not enough for `kernel-obs`:
+the kernel places the heap anew for each run, and 8 of 700 runs of one command had another order,
+against none of 700 with fixed addresses, which an image build may not ask for (2026-12-25). So the
+stage builds each object until three builds are the same bytes and keeps that one.
 
 `spin-seal.o` is one object with both of spin's enforcements in a shirudo workspace, the egress
 seal and spin's guard, so that neither loads, upgrades or is unloaded without the other. "What a
 shirudo machine gives up" says what each refuses.
+
+`kernel-obs` is a confidential object (spin-stack/machine#1265, spin-stack/spin#4129): a workspace
+whose policy names it loads it beside the seal to record what runs, connects and resolves. `shirudo`
+shows its maps only sealed to the installation's records key, and root in the guest is refused their
+ids and pins. The perf events that sample registers or the user stack are refused to root too; a
+call chain can still carry eight bytes of shirudo's memory an entry (D9 in shirudo's threat model).
+A workspace that names it pays about 9 MiB, whatever its tables hold. It is signed as an upatch that
+only observes, so on a cold boot the initrd leaves it for the tree's next sync, after the root has
+started, and the first login does not wait for it: 12 ms later in the median of 40 pairs of boots,
+95 % CI -314 to 440, for 0.1 s more of the guest's CPU by then (1 vCPU, 2 GiB, 2026-12-25). Until
+that sync it records nothing (R32 there). Loaded by hand instead of from the tree, the initrd
+restores it and the login waits, 1.5 s in the median. A workspace that does not name it never loads
+it. It carries decoders, the Lua the shirudo part copies from the object's own manifests into
+`shirudo/objects/decoders/`. `shirudo/objects.json` records, per object, whether it is signed
+confidential and the decoders it carries, each by the `source` its manifest names it by and with its
+digest; `WriteObjects` writes this, and spin's control plane signs each object with exactly the mark
+and decoders it names. The seal is never confidential: spin reads its maps in the clear. A decoder
+packed that no object names is refused with the objects, and an older spin, whose objects.json
+reader does not know the mark, refuses a release that carries one.
 
 ## Running it
 

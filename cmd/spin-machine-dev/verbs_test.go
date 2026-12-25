@@ -30,6 +30,7 @@ import (
 	"github.com/spin-stack/go-tools/versions"
 
 	"github.com/spin-stack/machine/internal/build"
+	"github.com/spin-stack/machine/internal/elftest"
 	"github.com/spin-stack/machine/internal/release"
 	"github.com/spin-stack/machine/machine"
 )
@@ -626,8 +627,8 @@ func packed(t *testing.T, dir string) string {
 	put(t, op(build.ShirudoBuild), string(staticELF())+"shirudo-build "+sh.Pin[:7], 0o755)
 	// A clang that names its version, as it is read and not run, and the objects the part compiles.
 	put(t, op(build.ShirudoClang), "clang version "+llvm.Version+"\x00", 0o755)
-	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
-	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "spin-seal", 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), string(elftest.Object()), 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), string(elftest.Object()), 0o644)
 	put(t, op("libexec/shirudo/llvm/bin/llvm-objcopy"), "llvm-objcopy", 0o755)
 	put(t, op("libexec/shirudo/gen-initrd/shirudo-gen-initrd"), "#!/bin/sh\n", 0o755)
 	put(t, filepath.Join(out, build.ShirudoSigning, "shirudo-build"), string(staticELF())+"shirudo-build "+sh.Pin[:7], 0o755)

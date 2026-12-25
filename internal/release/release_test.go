@@ -98,8 +98,8 @@ func tree(t *testing.T) (root, out string) {
 	put(t, filepath.Join(out, build.ShirudoBinary), "shirudo", 0o755)
 	put(t, filepath.Join(out, build.ShirudoRuntime), "shirudo-runtime", 0o755)
 	put(t, filepath.Join(out, build.ShirudoLicenses), "shirudo's licences", 0o644)
-	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), "seal", 0o644)
-	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), "af-alg-block", 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "spin-seal.o"), string(elftest.Object()), 0o644)
+	put(t, filepath.Join(out, build.ShirudoObjects, "af-alg-block.o"), string(elftest.Object()), 0o644)
 	for _, u := range build.ShirudoRootUnits {
 		put(t, filepath.Join(out, build.ShirudoUnits, u), "ExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n", 0o644)
 	}
@@ -304,6 +304,70 @@ func TestTheObjectsRecordNamesTheShippedObjects(t *testing.T) {
 	if _, err := Pack(context.Background(), o); err == nil || !strings.Contains(err.Error(), "missing every shirudo object") {
 		t.Errorf("a build without the objects packed: %v", err)
 	}
+}
+
+// WriteObjects marks a confidential object as one and names the decoders its own manifests name,
+// each at its source beside the object with its digest, so spin's control plane signs the object
+// with exactly those. A decoder it cannot find packed, and one packed that no object names, are
+// each refused (spin-stack/machine#1265).
+func TestTheObjectsRecordMarksConfidentialOnesAndTheirDecoders(t *testing.T) {
+	share := t.TempDir()
+	objs := filepath.Join(share, build.ShirudoObjects)
+	put(t, filepath.Join(objs, "spin-seal.o"), string(elftest.Object()), 0o644)
+	put(t, filepath.Join(objs, "kernel-obs.o"), string(elftest.Object("decoders/net.lua", "decoders/exec.lua")), 0o644)
+	put(t, filepath.Join(objs, "decoders", "net.lua"), "-- net\n", 0o644)
+	put(t, filepath.Join(objs, "decoders", "exec.lua"), "-- exec\n", 0o644)
+	if err := WriteObjects(share); err != nil {
+		t.Fatal(err)
+	}
+	var objects []Object
+	if err := json.Unmarshal(mustRead(t, filepath.Join(share, ObjectsRecord)), &objects); err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Object{}
+	for _, o := range objects {
+		by[o.Name] = o
+	}
+	if o := by["spin-seal"]; o.Confidential || o.Decoders != nil {
+		t.Errorf("spin-seal: confidential=%v decoders=%v, want neither", o.Confidential, o.Decoders)
+	}
+	ko := by["kernel-obs"]
+	if !ko.Confidential {
+		t.Errorf("kernel-obs is not marked confidential")
+	}
+	var got []string
+	for _, d := range ko.Decoders {
+		got = append(got, d.Source)
+		body := mustRead(t, filepath.Join(share, d.Path))
+		if sum := sha256.Sum256(body); d.Path != build.ShirudoObjects+"/"+d.Source || d.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Errorf("decoder %s at %s with sha256 %s", d.Source, d.Path, d.SHA256)
+		}
+	}
+	if want := []string{"decoders/exec.lua", "decoders/net.lua"}; !slices.Equal(got, want) {
+		t.Errorf("kernel-obs names the decoders %v, want %v", got, want)
+	}
+	t.Run("a decoder the build did not pack beside it", func(t *testing.T) {
+		share := t.TempDir()
+		put(t, filepath.Join(share, build.ShirudoObjects, "kernel-obs.o"), string(elftest.Object("decoders/exec.lua")), 0o644)
+		if err := WriteObjects(share); err == nil || !strings.Contains(err.Error(), "did not pack beside it") {
+			t.Errorf("WriteObjects = %v", err)
+		}
+	})
+	t.Run("a decoder no object names", func(t *testing.T) {
+		share := t.TempDir()
+		put(t, filepath.Join(share, build.ShirudoObjects, "spin-seal.o"), string(elftest.Object()), 0o644)
+		put(t, filepath.Join(share, build.ShirudoObjects, "decoders", "stray.lua"), "-- stray\n", 0o644)
+		if err := WriteObjects(share); err == nil || !strings.Contains(err.Error(), "no object's manifests name it") {
+			t.Errorf("WriteObjects = %v", err)
+		}
+	})
+	t.Run("an object that is not an ELF", func(t *testing.T) {
+		share := t.TempDir()
+		put(t, filepath.Join(share, build.ShirudoObjects, "kernel-obs.o"), "not an elf", 0o644)
+		if err := WriteObjects(share); err == nil || !strings.Contains(err.Error(), "as an ELF") {
+			t.Errorf("WriteObjects = %v", err)
+		}
+	})
 }
 
 // The units a workspace's root runs are in the main tarball, so spin publishes them from the
