@@ -236,6 +236,9 @@ work=$op/work
 # too, LLVM's alone more than the root has.
 export TMPDIR=$op/tmp
 mkdir -p "$TMPDIR" "$work" "$op/usr-upper" "$op/usr-work"
+# A getty that starts beside this script runs from the overlay when its exec comes after the mount,
+# and holds the disk to the end. Nobody logs in here.
+systemctl stop 'getty@*.service' 'serial-getty@*.service'
 mount -t overlay overlay -o "lowerdir=/usr,upperdir=$op/usr-upper,workdir=$op/usr-work" /usr
 overlaid=$(sh -c 'echo $$')
 df -h / "$op"
@@ -382,6 +385,11 @@ umount "$op" && [ ! -e "/proc/fs/ext4/$disk" ] || {
 	echo "the operator's disk is still in use"
 	for p in /proc/[0-9]*; do
 		pid=${p#/proc/}
+		for file in "$p"/exe "$p"/cwd "$p"/root "$p"/fd/*; do
+			[ "$(stat -L -f -c %T "$file" 2>/dev/null)" = overlayfs ] || continue
+			echo "holds the overlay: $pid $(cat "$p/comm" 2>/dev/null) by $(readlink "$file")"
+			break
+		done
 		[ "$pid" -lt "$overlaid" ] || [ "$pid" = $$ ] || echo "started on the overlay: $pid $(cat "$p/comm" 2>/dev/null)"
 		[ "$(readlink "$p/ns/mnt" 2>/dev/null)" != "$(readlink /proc/self/ns/mnt)" ] || continue
 		grep -q ' - overlay ' "$p/mountinfo" 2>/dev/null || continue
