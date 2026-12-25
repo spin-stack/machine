@@ -421,6 +421,54 @@ func TestShirudoObjectsAreTheBuildOfTheirSource(t *testing.T) {
 	}
 }
 
+// A confidential object's decoders are held to the build the same way: the directory the shirudo
+// part compiles holds them beside the objects, and a shipped decoder that is not that build, or one
+// the build did not compile, is refused (spin-stack/machine#1265).
+func TestShirudoObjectDecodersAreTheBuildOfTheirSource(t *testing.T) {
+	v := pins(t)
+	e, _ := v.Get("shirudo")
+	bin := namedELF(t, []elf.Prog64{{Type: uint32(elf.PT_LOAD)}}, e.Pin[:7])
+	// The build compiles a decoder beside the objects; the release ships the same bytes.
+	docker := strings.Replace(objectsDocker, `;; esac`, `; mkdir -p "$d/decoders"; printf 'net decoder\n' >"$d/decoders/net.lua";; esac`, 1)
+	ship := func(t *testing.T) string {
+		out := t.TempDir()
+		shirudoTree(t, out, bin, v)
+		p := filepath.Join(out, ShirudoObjects, "decoders", "net.lua")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("net decoder\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := ship(t)
+	fakeDocker(t, docker)
+	if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err != nil {
+		t.Fatalf("a decoder that is the build of its source: %v", err)
+	}
+	for what, c := range map[string]struct {
+		change func(out string) error
+		want   string
+	}{
+		"a stale decoder": {func(out string) error {
+			return os.WriteFile(filepath.Join(out, ShirudoObjects, "decoders", "net.lua"), []byte("old"), 0o644)
+		}, ShirudoObjects + "/decoders/net.lua is not the build of"},
+		"a decoder the build did not compile": {func(out string) error {
+			return os.WriteFile(filepath.Join(out, ShirudoObjects, "decoders", "extra.lua"), []byte("x"), 0o644)
+		}, "decoders/extra.lua"},
+	} {
+		out := ship(t)
+		if err := c.change(out); err != nil {
+			t.Fatal(err)
+		}
+		fakeDocker(t, docker)
+		if err := VerifyShirudo(Options{Root: repo, Out: out, Pins: v}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", what, err, c.want)
+		}
+	}
+}
+
 func mustReadFile(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)

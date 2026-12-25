@@ -246,20 +246,30 @@ COPY --from=operator /out/shirudo-operator/share/shirudo /
 # pin, read 2026-11-30). -ffile-prefix-map leaves this stage's directories out of the object. Their
 # names still count: clang writes BTF's forward declarations in the order of their heap addresses,
 # which the length of its arguments moves (docs/shirudo.md). These give the bytes v20261218.06 has.
+# The same command moves them too, now and then: 8 of 700 builds of kernel-obs had another order
+# (2026-12-25). So each object is built until three builds are the same bytes, and that is kept.
 FROM llvm AS compile
 WORKDIR /machine
 COPY --from=llvm-shipped /out/ _output/shirudo-operator/libexec/shirudo/llvm/
 COPY --from=headers / _output/shirudo-operator/share/shirudo/
 COPY seal/bpf/seal.bpf.c ./
 RUN --network=none set -e; op=/machine/_output/shirudo-operator; s=$op/share/shirudo; \
-    cp "$s/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" .; \
-    for o in spin-seal:seal.bpf.c af-alg-block:cve-2026-31431-af-alg-block.bpf.c; do \
-      "$op/libexec/shirudo/llvm/bin/clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g \
-        -Wall -Wextra -Wshadow -Wtype-limits -Wno-missing-declarations -Wno-unused-parameter \
-        "-I$s" "-I$s/bpf/include" -ffile-prefix-map=/machine=. "-ffile-prefix-map=$op=/usr/local" \
-        -c "${o#*:}" -o "${o%%:*}.o"; \
+    cp "$s/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" \
+      "$s"/upatches/kernel-obs/*.h "$s"/upatches/kernel-obs/*.bpf.c .; \
+    for o in spin-seal:seal.bpf.c af-alg-block:cve-2026-31431-af-alg-block.bpf.c kernel-obs:kernel-obs.bpf.c; do \
+      : > sums; same=0; \
+      while [ "$same" -lt 3 ]; do \
+        [ "$(wc -l < sums)" -lt 9 ] || { echo "no three builds of ${o%%:*} are the same" >&2; exit 1; }; \
+        "$op/libexec/shirudo/llvm/bin/clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g \
+          -Wall -Wextra -Wshadow -Wtype-limits -Wno-missing-declarations -Wno-unused-parameter \
+          "-I$s" "-I$s/bpf/include" -ffile-prefix-map=/machine=. "-ffile-prefix-map=$op=/usr/local" \
+          -c "${o#*:}" -o "${o%%:*}.o"; \
+        sha256sum "${o%%:*}.o" >> sums; same=$(grep -cxF "$(tail -n 1 sums)" sums); \
+      done; \
     done; \
-    mkdir /out; mv ./*.o /out/
+    mkdir -p /out/decoders; \
+    for d in $(grep -ao 'decoders/[a-z_]*\.lua' kernel-obs.o | sort -u); do cp "$s/upatches/kernel-obs/$d" /out/decoders/; done; \
+    mv ./*.o /out/
 
 FROM scratch AS objects
 COPY --from=compile /out/ /

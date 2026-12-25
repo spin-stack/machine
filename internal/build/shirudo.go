@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -280,13 +282,14 @@ var ShirudoRootUnits = []string{"shirudo.service", "shirudo-handover.service"}
 var placeholder = regexp.MustCompile(`@[a-z_]+@`)
 
 // verifyObjects holds ShirudoObjects to the objects shirudo/Dockerfile compiles of this tree's seal
-// and the operator half's headers and sources: a stale object, a missing one and one it does not
-// compile are each refused, since the release ships whatever the directory holds. In a container, as
-// the build compiled them, because nothing of the operator half runs on the host.
+// and the operator half's headers and sources, and the decoders it copies beside a confidential
+// object from that object's own manifests: a stale object or decoder, a missing one, an extra one
+// and one it does not compile are each refused, since the release ships whatever the directory
+// holds. In a container, as the build compiled them, because nothing of the operator half runs on
+// the host.
 func verifyObjects(o Options) error {
 	dir := filepath.Join(o.Out, ShirudoObjects)
-	have, err := os.ReadDir(dir)
-	if err != nil {
+	if _, err := os.Stat(dir); err != nil {
 		return fmt.Errorf("missing the shirudo objects: %w", err)
 	}
 	built, err := os.MkdirTemp("", "shirudo-objects-")
@@ -306,29 +309,40 @@ func verifyObjects(o Options) error {
 		"--output", "type=local,dest="+built)...); err != nil {
 		return fmt.Errorf("compiling the shirudo objects: %w", err)
 	}
-	want, err := os.ReadDir(built)
+	// Every regular file under each tree, by its path relative to the tree: the objects and the
+	// decoders of a confidential one (ShirudoObjects/decoders).
+	tree := func(root string) (map[string][]byte, error) {
+		files := map[string][]byte{}
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			b, err := os.ReadFile(p) // #nosec G304 -- a file this build made
+			if err != nil {
+				return err
+			}
+			files[filepath.ToSlash(rel)] = b
+			return nil
+		})
+		return files, err
+	}
+	have, err := tree(dir)
+	if err != nil {
+		return fmt.Errorf("reading the shirudo objects: %w", err)
+	}
+	want, err := tree(built)
 	if err != nil {
 		return fmt.Errorf("compiling the shirudo objects: %w", err)
 	}
-	names := func(entries []os.DirEntry) (n []string) {
-		for _, e := range entries {
-			n = append(n, e.Name())
-		}
-		return n
+	if h, w := slices.Sorted(maps.Keys(have)), slices.Sorted(maps.Keys(want)); !slices.Equal(h, w) {
+		return fmt.Errorf("%s holds %v, and the shirudo part compiles %v", ShirudoObjects, h, w)
 	}
-	if !slices.Equal(names(have), names(want)) {
-		return fmt.Errorf("%s holds %v, and the shirudo part compiles %v", ShirudoObjects, names(have), names(want))
-	}
-	for _, name := range names(want) {
-		shipped, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- an object this build made
-		if err != nil {
-			return fmt.Errorf("reading the shirudo objects: %w", err)
-		}
-		compiled, err := os.ReadFile(filepath.Join(built, name)) // #nosec G304 -- an object just compiled
-		if err != nil {
-			return fmt.Errorf("compiling the shirudo objects: %w", err)
-		}
-		if !bytes.Equal(shipped, compiled) {
+	for name, compiled := range want {
+		if !bytes.Equal(have[name], compiled) {
 			return fmt.Errorf("%s/%s is not the build of its source in this tree: build the shirudo part again", ShirudoObjects, name)
 		}
 	}
