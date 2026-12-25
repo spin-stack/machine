@@ -77,7 +77,7 @@ func TestAFastLoadReadingAColdDiskKeepsRunning(t *testing.T) {
 	c := DefaultCmdline()
 	c.Root, c.Init = "/dev/vda", "/reads.sh"
 	spec.Cmdline = c
-	ctx, cancel := context.WithTimeout(t.Context(), time.Duration(rounds)*5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Duration(rounds)*8*time.Minute)
 	defer cancel()
 
 	open := func(path string) *os.File {
@@ -199,9 +199,10 @@ func TestAFastLoadReadingAColdDiskKeepsRunning(t *testing.T) {
 				}
 			}
 		}()
-		// A healthy load read 2.1-2.3 GiB through io.max in 39-51 s on the bench (labs
-		// 46015145265, 46016838150); a stopped one never ends.
-		lctx, lcancel := context.WithTimeout(ctx, 3*time.Minute)
+		// A healthy load reads 2.1-2.5 GiB through io.max in 39-60 s on the bench (lab 51853456855),
+		// and in up to 179 s on a runner whose fsync returns at once (runs-on v3.7.1), where the
+		// guest reads more beside it; a stopped one never ends.
+		lctx, lcancel := context.WithTimeout(ctx, 6*time.Minute)
 		err = r.Loaded(lctx)
 		lcancel()
 		took := time.Since(resumed)
