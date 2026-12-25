@@ -13,7 +13,7 @@ root = sys.argv[1]
 # script recorded was put there by the build.
 SURFACES = ("/etc/systemd/", "/etc/tmpfiles.d/", "/etc/udev/", "/etc/environment.d/", "/etc/ssh/",
             "/etc/sudoers.d/", "/etc/sysctl.d/", "/etc/modprobe.d/", "/etc/docker/", "/etc/containerd/",
-            "/etc/apt/", "/etc/profile.d/", "/etc/pam.d/", "/etc/security/", "/etc/default/")
+            "/etc/apt/", "/etc/profile.d/", "/etc/pam.d/", "/etc/security/", "/etc/default/", "/etc/mise/")
 
 # Files at the top of /etc that maintainer scripts write on every Ubuntu: the accounts, the
 # linker's cache, the files base-files' and netbase's scripts make.
@@ -46,6 +46,9 @@ TEMPLATES = {
 # pam-auth-update writes these from /usr/share/pam-configs; the build edits one line of one.
 PAM_GENERATED = ("/etc/pam.d/common-auth", "/etc/pam.d/common-account", "/etc/pam.d/common-password",
                  "/etc/pam.d/common-session", "/etc/pam.d/common-session-noninteractive")
+
+# A tree a tool keeps for itself, one line for all of it: what is in it is what versions.yaml pins.
+TREES = ("/usr/local/share/mise/installs/",)
 
 
 def path(p):
@@ -118,6 +121,10 @@ for p, template in TEMPLATES.items():
 if b"class=" in read("/etc/pam.d/common-session"):
     out.add(("modified", "/etc/pam.d/common-session"))
 
+# libpam-modules' maintainer script writes it, and the build edits it.
+if b"mise" in read("/etc/environment"):
+    out.add(("modified", "/etc/environment"))
+
 for d, dirs, files in os.walk(path("/etc")):
     for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
         p = os.path.join(d, n)[len(root):]
@@ -134,6 +141,11 @@ for d, dirs, files in os.walk(path("/etc")):
 # Units, helpers and tools no package installed.
 for top in ("/usr/lib/systemd/system", "/usr/lib/systemd/user", "/usr/libexec", "/usr/local"):
     for d, dirs, files in os.walk(path(top)):
+        tree = d[len(root):] + "/"
+        if tree in TREES:
+            out.add(("added", tree))
+            dirs.clear()
+            continue
         for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
             p = os.path.join(d, n)[len(root):]
             if p not in owned and p not in STOCK:

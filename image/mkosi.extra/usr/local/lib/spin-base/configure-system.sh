@@ -71,7 +71,13 @@ grep -q '^session.*pam_systemd\.so.*class=user-early$' /etc/pam.d/common-session
 
 install -m 0440 /dev/stdin /etc/sudoers.d/spin <<'EOF'
 spin ALL=(ALL) NOPASSWD: ALL
+Defaults secure_path="/usr/local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 EOF
+
+# docs/image.md, "Go, Node and mise"
+sed -i 's|^PATH="|&/usr/local/share/mise/shims:|' /etc/environment
+grep -q '^PATH="/usr/local/share/mise/shims:/usr/local/sbin:' /etc/environment
+echo 'MISE_DATA_DIR=/usr/local/share/mise' >> /etc/environment
 
 # docs/image.md, "Users and sessions"
 echo "Removing the MOTD..."

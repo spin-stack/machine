@@ -9,4 +9,7 @@ test -n "${XDG_SESSION_ID:-}"
 test "$(loginctl show-session "$XDG_SESSION_ID" -p Name --value)" = spin
 systemctl --user list-units --no-pager >/dev/null
 sudo -n true
+test "$(command -v go node npm npx pnpm | xargs -n 1 dirname | uniq)" = /usr/local/share/mise/shims
+go version
+node --version
 printf 'SESSION_OK %s\n' "$XDG_SESSION_ID"

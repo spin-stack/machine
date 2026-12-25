@@ -19,7 +19,7 @@ one-line pointer to a section of this document.
 
 | Stage | Where | What it does |
 |---|---|---|
-| The toolchain | `image/Dockerfile` | Ubuntu 26.04 by digest, mkosi from its release tarball by SHA-256, both from `versions.yaml`. The digests of Task, git-lfs, gh, BuildKit and Docker's packages are passed in as environment for the tree. mkosi cannot run under BuildKit (it unshares namespaces), so `spin-machine-dev build image` runs this container with `--cap-add SYS_ADMIN`. |
+| The toolchain | `image/Dockerfile` | Ubuntu 26.04 by digest, mkosi from its release tarball by SHA-256, both from `versions.yaml`. The digests of Task, git-lfs, gh, uv, mise, Go, Node, pnpm, BuildKit and Docker's packages are passed in as environment for the tree. mkosi cannot run under BuildKit (it unshares namespaces), so `spin-machine-dev build image` runs this container with `--cap-add SYS_ADMIN`. |
 | Two rebuilt packages | `image/systemd`, `image/openssh` | Ubuntu's own systemd and OpenSSH source packages, rebuilt and versioned `+spin1`. systemd is built with Debian's `stage1` profile (no BPF framework in PID 1, no SELinux, audit, homed) with TPM2 back on, from systemd 262, which a TPM machine's measured boot needs (#791). OpenSSH carries `userauth-delay-failures.patch`. Their rows are under "Packages". |
 | The tree | `image/mkosi.conf` | mkosi installs the `Packages=` list from the archive, with the two rebuilt packages offered from a local repository. `WithDocs=no` keeps documentation out (the per-package copyright files stay). `RemoveFiles=` removes identity and caches. `mkosi.extra` is staged under `/usr/local/lib/spin-base`, not at its final paths. |
 | The scripts | `image/mkosi.postinst.chroot` | In the tree, in this order: `install-dev-tools.sh`, `configure-system.sh`, the licence texts collected, the rebuilt packages held, `optimize-systemd.sh`, then `rootfs/` copied over `/`, then the staging directory deleted. |
@@ -49,7 +49,7 @@ and apt refuses to install it.
 **What `build.sh` asserts on the finished filesystem.** It reads the ext4 it made with `debugfs`
 and fails the build when any of these is untrue: the size, no reserved blocks, a clean 64 MiB
 journal, no `orphan_file`, every inode table zeroed; `/sbin/init`, PID 1's first program and its
-list, a shell, docker, Task, bwrap,
+list, a shell, docker, Task, mise, the build tools, bwrap,
 socat, rg, hwclock present; the identity files absent and `/etc/machine-id` empty; udev not
 masked; `tmp.mount` and `systemd-tmpfiles-setup.service` not masked; each mask shadows a file the
 image has; logind wanted by `multi-user.target` and not masked; root lingers and spin does not;
@@ -385,6 +385,10 @@ perfectly valid empty ext4, and the failure would be a VM that boots and finds n
   blocks that apply to those two, so no line after a `Match` in `sshd_config` or a drop-in may set
   `AuthorizedKeysFile` or `AuthorizedKeysCommand` either. It runs on the tree, not the filesystem,
   because it executes sshd, and before the inventory, which fails the drop-in if it is left behind.
+- **Go, Node and pnpm for a user who can write nothing.** Each command answers with the version
+  `versions.yaml` pins, in a chroot of the tree, as a uid no account has, with an empty home, no
+  network and `/etc/environment`'s variables. Nothing of mise's is writable by anyone but root, or
+  hidden from anyone: every agent of a workspace runs these files.
 - **The timers** are asserted separately from the unit masks, because a package upgrade re-running
   a unit's `[Install]` brings them back, and what they cost is an apt lock under a workload's own
   install. fstrim must be enabled and hourly.
@@ -406,8 +410,8 @@ The kinds, each read from what came out, not from the scripts:
 | Kind | How it is found |
 |---|---|
 | `masked` | A link to `/dev/null` under `/etc` that no package owns: a unit, a generator or a tmpfiles rule turned off. |
-| `added` | A file under `/etc`'s configuration directories, `/usr/lib/systemd`, `/usr/libexec` or `/usr/local` that no package owns and no maintainer script recorded. |
-| `modified` | A conffile whose MD5 is not the one dpkg recorded, a file a package makes from a template that is not the template (`/etc/ssh/sshd_config`; `deviations.py` compares `/etc/nsswitch.conf` too, which the image leaves as libc-bin makes it), or the session class added to `/etc/pam.d/common-session`. |
+| `added` | A file under `/etc`'s configuration directories, `/usr/lib/systemd`, `/usr/libexec` or `/usr/local` that no package owns and no maintainer script recorded. What mise installed is one line, its directory. |
+| `modified` | A conffile whose MD5 is not the one dpkg recorded, a file a package makes from a template that is not the template (`/etc/ssh/sshd_config`; `deviations.py` compares `/etc/nsswitch.conf` too, which the image leaves as libc-bin makes it), the session class added to `/etc/pam.d/common-session`, or mise's variables added to `/etc/environment`. |
 | `deleted` | A conffile, or a directory of a package's files, that the image does not have. |
 | `unwanted` | An enable link `deb-systemd-helper` recorded for a package that the image removed. |
 | `linger` | A user whose manager logind starts at boot. |
@@ -463,8 +467,8 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 The `Packages=` list in `image/mkosi.conf` is what a workspace finds. mkosi installs what is
 listed and its dependencies, with no recommends and no Ubuntu metapackage. Against Ubuntu 26.04's
 minimal cloud image (`ubuntu-26.04-minimal-cloudimg-amd64-root.manifest`, 2026-11-22), the image
-has 310 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
-302 before uv and #1266's packages).
+has 334 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
+302 before uv and #1266's packages, 310 before #1281).
 
 | Deviation | Category | Why | Evidence | A workspace gives up |
 |---|---|---|---|---|
@@ -482,6 +486,10 @@ has 310 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | `/usr/local/bin/fd` → `/usr/bin/fdfind` | added | Ubuntu names fd-find's binary `fdfind`. People and agents type `fd`. | function | Nothing. |
 | Task, git-lfs, gh, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/gh`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. gh is GitHub's release and not the archive's, which is 2.46.0, from 2024. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
 | uv in `/usr/local/bin` (`/usr/local/bin/uv`, `/usr/local/bin/uvx`) | added | uv runs Python tools and scripts where Ubuntu's pip refuses to install (PEP 668). Upstream's release, pinned by SHA-256 in `versions.yaml` ("The package list"). | function | Nothing; `apt` does not know it, so `apt upgrade` leaves it. |
+| Go, Node with npm and npx, and pnpm, in `/usr/local/share/mise/installs/`, and mise's shims to them (`/usr/local/share/mise/shims/go`, `/usr/local/share/mise/shims/gofmt`, `/usr/local/share/mise/shims/node`, `/usr/local/share/mise/shims/npm`, `/usr/local/share/mise/shims/npx`, `/usr/local/share/mise/shims/pnpm`, `/usr/local/share/mise/shims/pn`, `/usr/local/share/mise/shims/pnpx`, `/usr/local/share/mise/shims/pnx`) | added | A Go or Node project works in its first minute. Pinned by SHA-256 in `versions.yaml` ("Go, Node and mise"). | function; `boot:workspace`, `boot:logind` | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
+| mise (`/usr/local/bin/mise`), its configuration (`/etc/mise/config.toml`) and the file that turns its self-update off (`/usr/local/lib/mise/mise-self-update-instructions.toml`) | added | The version a repository declares wins inside it, and `sudo mise install` brings one the image does not have ("Go, Node and mise"). | function; `boot:workspace` | `mise self-update`: mise moves with the image. |
+| `/etc/environment`, `/etc/systemd/system.conf.d/10-mise.conf` | configuration | mise's shims first on `PATH`, and `MISE_DATA_DIR`, for logins, commands over ssh, users' managers and units ("Go, Node and mise"). | function; `boot:workspace`, `boot:logind` | Nothing. |
+| `cmake`, `meson`, `ninja-build`, `pkgconf`, `libglib2.0-bin` | added | What a repository's native build asks for beside the compiler, and `gdbus` ("Go, Node and mise"). | function; no unit enabled | Nothing. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
 | Not installed, compared with the minimal cloud image | removed | A workspace boots in a VM spin provides: no cloud-init, netplan, snapd, apport, unattended-upgrades, ubuntu-pro-client, kbd and console-setup, microcode (the host's), lxd agents, or time daemon (chrony; time is the host's). | function | See the next table. |
 
@@ -717,19 +725,15 @@ explains it.
   libevent-core besides the six) and +29.4 MiB of tree, 1278112 → 1308192 KiB, the qcow2 1312292864 →
   1343553536 bytes (+29.8 MiB; image jobs of parts runs 51058702756 and 51332815752, 2026-12-23).
 - **uv, rsync, vim-tiny, lsof, sqlite3 and zip** (#1266): what a person or a coding agent reaches
-  for in a workspace's first minute. No language runtime is among them, because the project picks
-  its versions, and one baked in would be the wrong version for most repositories. uv is there
-  because Ubuntu 26.04's pip refuses to install outside a venv (PEP 668, above), and agents run
-  Python scripts and tools with `uv run` and `uvx` constantly; its release tarball carries both.
-  It is upstream's linux x86_64 release, pinned by version and SHA-256 in `versions.yaml` as gh
-  is, in `/usr/local/bin`. uv has no telemetry and no update check, and `uv self update` refuses a
+  for in a workspace's first minute. uv is there because Ubuntu 26.04's pip refuses to install
+  outside a venv (PEP 668, above), and agents run Python scripts and tools with `uv run` and `uvx`
+  constantly; its release tarball carries both. It is upstream's linux x86_64 release, pinned by
+  version and SHA-256 in `versions.yaml` as gh is, in `/usr/local/bin`. uv has no telemetry and no update check, and `uv self update` refuses a
   binary its installer did not install (`RUST_LOG=debug`, 0.14.0, 2026-12-23). rsync copies trees
   into and out of a workspace, vim-tiny is the `vi` people and scripts expect (`editor` stays
   nano, by the alternatives' priorities), lsof says what holds a file or a port, sqlite3 opens the
   databases tools keep, and zip makes the archive unzip reads. rsync ships `rsync.service`, which
-  the package leaves disabled; none of the others ships a unit. mise, which installs the runtime
-  a repository declares, was measured at 254 MiB (its 2026.12.15 release binary) and left out:
-  `curl https://mise.run | sh` installs it in a person's home.
+  the package leaves disabled; none of the others ships a unit.
 - **What they cost.** uv and uvx are 37 MiB. The six are 8 packages (liblsof0, libpopt0 and
   vim-common besides the five) and the two binaries: +43.3 MiB of tree, 1308440 → 1352736 KiB,
   the qcow2 1343553536 → 1388838912 bytes (+43.2 MiB; local image builds of main and of this
@@ -740,6 +744,82 @@ explains it.
   because it must exist and be empty.
 - **Docker's packages** come from Docker's apt repository, added by `install-dev-tools.sh`;
   `buildkit-qemu-*` emulators are removed from BuildKit's tarball.
+
+### Go, Node and mise
+
+A Go or Node project works in a workspace from its first minute, at the image's version or at the
+one its repository declares (#1281, #1255; decided 2026-12-24).
+
+**What is there.** mise is `/usr/local/bin/mise`, its data `/usr/local/share/mise`
+(`MISE_DATA_DIR`), its configuration `/etc/mise/config.toml`. It installed Go, Node with npm and
+npx, and pnpm when the image was built, from the files `versions.yaml` pins: `install-dev-tools.sh`
+writes the pins as mise's lockfile and runs `mise install --locked`, which downloads those URLs and
+fails on other bytes. Every user reads and runs them and root alone writes them.
+
+**Where `PATH` is set.** The shims come before `/usr/local/bin`, where the image's own Task, gh and
+uv are, so that a repository's version of any tool wins. `/etc/environment` gives it to what PAM
+starts, a login or a command over ssh, `su` and, through Ubuntu's
+`/usr/lib/environment.d/99-environment.conf`, every user's manager. `10-mise.conf` gives it to
+units. sudo's `secure_path` (`/etc/sudoers.d/spin`) names them too, for `sudo npm`.
+
+**Which version runs.** The nearest declaration wins: the repository's `mise.toml`, `.go-version`,
+`.node-version`, `.nvmrc` or `package.json` (`packageManager`), then the person's
+`~/.config/mise`, then `/etc/mise`. One the image does not have is a download: root's first use of
+it installs it, and `sudo mise install` in the repository does for every user. Another user's shim
+fails and says which version it lacks. `engines` in `package.json` is not read: it is a range.
+
+**`go.mod` is Go's.** mise can read `go.mod`, and takes its `go` line for the exact version, so in a
+repository that names an older patch the shim asked for a download the image's newer Go does not
+need, and an agent with no network had no Go at all. That file is left to Go
+(`idiomatic_version_file_disable_files`), whose `GOTOOLCHAIN` is at its default: an older version
+builds with the image's Go, and a newer one is downloaded by Go into the module cache. `go run`,
+`go vet`, `go generate` and `go install` worked through the shim with a toolchain so downloaded, and
+so did a user without network whose `GOMODCACHE` root had filled. `go.set_gobin` is off: on, `go
+install` writes into the image's Go, which a user may not.
+
+**Trust.** A `mise.toml` that only names versions works at once. One that sets an environment or
+runs something waits for each user's `mise trust`, mise's default. Trusting everything would let a
+file an agent writes run as root at root's next `go` or `node` beside it.
+
+**Links instead of shims.** Links in `/usr/local/bin` to the real binaries would cost nothing a
+call, and a repository's version would not win. A shim's process puts the real directories first on
+the `PATH` of what it starts, so an npm script pays for one shim and not for one a command.
+
+**It asks the network for nothing by itself.** mise has no telemetry. `mise version` looks for a
+newer mise unless `disable_update_warning` is set, and with it opens no socket (strace, 2026-12-24).
+`mise self-update` reads `mise-self-update-instructions.toml` and refuses. npm and pnpm keep their
+own defaults, which look for a newer npm or pnpm during an install.
+
+**What was cut from the distributions**, and what is lost:
+
+| Cut | MiB | Lost |
+|---|---|---|
+| Go's `testdata` directories | 33 | Go's own tests of its standard library. They also hold keys and certificates that a scan for credentials reports (spin-stack/spin#4404). |
+| Go's `test` and `api` | 30 | The compiler's own tests, and the API's history. |
+| Node's `include/node/openssl/archs`, but linux-x86_64 | 60 | Building an addon that uses Node's OpenSSL for another architecture. |
+| The symbols of `node` and `mise` | 79 | Names of native frames in a profile or a core of either. JavaScript's are kept. |
+
+With them cut, the standard library and `cmd` build, darwin/arm64's too; tests run with `-race`,
+`-cover` and `-fuzz`; `go doc` and `go tool pprof` answer; and C++ against Node's, N-API's, OpenSSL's
+and libuv's headers compiles.
+
+**The build tools** are what a repository's native build asks for beside the compiler: cmake, meson
+and ninja, pkg-config (resolute's `pkg-config` is an empty package that asks for `pkgconf`), and
+glib's tools for `gdbus`. No LLVM.
+
+**What it costs**, by part (local image builds of main and of this change, 2026-12-24):
+
+| Part | Tree, MiB |
+|---|---|
+| Go | 221.3 |
+| mise | 181.8 |
+| Node, npm and npx | 140.5 |
+| cmake (66), meson with its Python libraries (24), ninja, pkgconf and glib's tools: 24 packages | 93.3 |
+| pnpm | 67.1 |
+| All | 704.0 (1352940 → 2073800 KiB) |
+
+The qcow2 went from 1388838912 to 2131886080 bytes (+708.6 MiB), and gzip makes 731 MB of it, as the
+release's tarball does, against 490.
 
 ### Users and sessions
 
@@ -1189,8 +1269,11 @@ with gcc and make, and `gh --version` answers (lab 50692890253, on the image of 
 calculates with bc, runs zsh as the login shell `/etc/shells` lists, and holds a detached tmux
 session (lab 51333852597, on the image of parts run 51332815752). `spin` also makes a venv
 with uv and the system's python, copies a tree with rsync, edits a file with vi, finds an open file
-with lsof, queries sqlite3 and makes a zip that unzip reads. `boot:logind` checks sessions,
-user services and logout. The release workflow runs
+with lsof, queries sqlite3 and makes a zip that unzip reads. It builds a C program with cmake, ninja
+and meson. A user who can write nothing of mise's runs go, node, npm, npx and pnpm from a login, a
+zsh login and a unit, `spin` from its manager and under sudo, and a Go program builds. A second
+version of each, declared by a repository or by a person, runs in place of the image's. `boot:logind`
+checks sessions, go and node in a command over ssh, user services and logout. The release workflow runs
 both on the release's own image (`release.yml`, the bench job), so a release that loses one fails
 there.
 

@@ -30,6 +30,7 @@
 /usr/bin/kmod
 /etc/systemd/system.conf
 /usr/lib/systemd/system.conf.d/10-coredump-debian.conf
+/etc/systemd/system.conf.d/10-mise.conf
 /usr/lib/os-release
 /etc/machine-id
 /etc/locale.conf
