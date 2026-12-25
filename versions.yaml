@@ -471,6 +471,51 @@
     checked against the .sha256 beside the tarball. After the bump: `spin-machine-dev build
     image`.
 
+- name: mise
+  kind: download
+  source: https://github.com/jdx/mise/releases/download/v{version}/mise-v{version}-linux-x64.tar.xz
+  version: 2026.12.17
+  pin: 0457af21d7007896544bdeab37fba8edd605e55a5937a50a8ddcb9dabc56f779
+  track: github-release https://github.com/jdx/mise
+  note: >-
+    image/Dockerfile hands it to install-dev-tools.sh, as task. The pin can be checked against
+    SHASUMS256.txt beside the tarball, and with `gh attestation verify --repo jdx/mise`. It
+    installs go, node and pnpm below. After the bump: `spin-machine-dev build image`, whose
+    build.sh runs each of them as a user who can write nothing, then `task boot:workspace`; its
+    release notes are read for a setting docs/image.md names ("Go, Node and mise").
+
+- name: go
+  kind: download
+  source: https://dl.google.com/go/go{version}.linux-amd64.tar.gz
+  version: 1.27.5
+  pin: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+  track: go
+  note: >-
+    The Go of the base image, which mise installs from this file (install-dev-tools.sh writes the
+    pins as mise's lockfile). Not the Go this repository builds with, which is go.mod's. The pin
+    can be checked against https://go.dev/dl/. After the bump: as mise.
+
+- name: node
+  kind: download
+  source: https://nodejs.org/dist/v{version}/node-v{version}-linux-x64.tar.gz
+  version: 26.15.1
+  pin: 1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd
+  track: page https://nodejs.org/dist/latest-v26.x/
+  note: >-
+    The Node of the base image, installed as go is, with its npm and npx: the newest of the LTS
+    series 26. Another series is a decision, and moves the track with it. The pin can be checked
+    against SHASUMS256.txt beside the tarball. After the bump: as mise.
+
+- name: pnpm
+  kind: download
+  source: https://github.com/pnpm/pnpm/releases/download/v{version}/pnpm-linux-x64.tar.gz
+  version: 12.30.1
+  pin: 49bb526fbc273538be733746d044ac016f20b12c74bf57dd35f5296c433ca2c2
+  track: github-release https://github.com/pnpm/pnpm
+  note: >-
+    The pnpm of the base image, installed as go is. The pin can be checked with `gh attestation
+    verify --repo pnpm/pnpm`. After the bump: as mise.
+
 - name: buildkit
   kind: download
   source: https://github.com/moby/buildkit/releases/download/v{version}/buildkit-v{version}.linux-amd64.tar.gz

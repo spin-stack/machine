@@ -8,6 +8,10 @@ echo "Installing development tools..."
 : "${GIT_LFS_VERSION:?}" "${GIT_LFS_SHA256:?}"
 : "${GH_VERSION:?}" "${GH_SHA256:?}"
 : "${UV_VERSION:?}" "${UV_SHA256:?}"
+: "${MISE_VERSION:?}" "${MISE_SHA256:?}"
+: "${GO_VERSION:?}" "${GO_SHA256:?}"
+: "${NODE_VERSION:?}" "${NODE_SHA256:?}"
+: "${PNPM_VERSION:?}" "${PNPM_SHA256:?}"
 : "${BUILDKIT_VERSION:?}" "${BUILDKIT_SHA256:?}"
 : "${DOCKER_CE_VERSION:?}" "${DOCKER_CE_SHA256:?}"
 : "${DOCKER_CE_CLI_VERSION:?}" "${DOCKER_CE_CLI_SHA256:?}"
@@ -64,6 +68,67 @@ tar -xzf /tmp/uv.tar.gz -C /tmp
 install -m 755 /tmp/uv-x86_64-unknown-linux-gnu/uv /tmp/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/
 uv --version
 uvx --version
+
+# docs/image.md, "Go, Node and mise"
+echo "Installing mise ${MISE_VERSION}, and with it Go ${GO_VERSION}, Node ${NODE_VERSION} and pnpm ${PNPM_VERSION}..."
+download \
+    "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-x64.tar.xz" \
+    "/tmp/mise.tar.xz" \
+    "${MISE_SHA256}"
+
+tar -xJf /tmp/mise.tar.xz -C /tmp
+strip -o /usr/local/bin/mise /tmp/mise/bin/mise
+chmod 755 /usr/local/bin/mise
+
+install -d -m 755 /etc/mise
+cat > /etc/mise/config.toml <<EOF
+[tools]
+go = "${GO_VERSION}"
+node = "${NODE_VERSION}"
+pnpm = "${PNPM_VERSION}"
+
+[settings]
+idiomatic_version_file_enable_tools = ["go", "node", "pnpm"]
+idiomatic_version_file_disable_files = ["go:go.mod", "go:go.work"]
+go.set_gobin = false
+disable_update_warning = true
+EOF
+
+cat > /etc/mise/mise.lock <<EOF
+lockfile_version = 5
+
+[[tools.go]]
+version = "${GO_VERSION}"
+backend = "core:go"
+[tools.go."platforms.linux-x64"]
+checksum = "sha256:${GO_SHA256}"
+url = "https://dl.google.com/go/go${GO_VERSION}.linux-amd64.tar.gz"
+
+[[tools.node]]
+version = "${NODE_VERSION}"
+backend = "core:node"
+[tools.node."platforms.linux-x64"]
+checksum = "sha256:${NODE_SHA256}"
+url = "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz"
+
+[[tools.pnpm]]
+version = "${PNPM_VERSION}"
+backend = "aqua:pnpm/pnpm"
+[tools.pnpm."platforms.linux-x64"]
+checksum = "sha256:${PNPM_SHA256}"
+url = "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
+EOF
+
+mise_data=/usr/local/share/mise
+mkdir -p /tmp/mise-home
+(cd /tmp/mise-home && HOME=/tmp/mise-home MISE_DATA_DIR=$mise_data mise install --locked --yes)
+rm -r /etc/mise/mise.lock $mise_data/downloads
+
+go=$mise_data/installs/go/$GO_VERSION node=$mise_data/installs/node/$NODE_VERSION
+rm -r "$go/test" "$go/api"
+find "$go" -name testdata -type d -prune -exec rm -r {} +
+find "$node/include/node/openssl/archs" -mindepth 1 -maxdepth 1 ! -name linux-x86_64 -exec rm -r {} +
+strip "$node/bin/node"
 
 echo "Installing BuildKit v${BUILDKIT_VERSION}..."
 download \

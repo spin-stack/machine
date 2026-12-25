@@ -107,7 +107,7 @@ var Parts = []Part{
 	// kernel's modules, the pressure probe's guest half, compiled from this tree, and shirudo's
 	// reconcile units from shirudo's tree at its pin (docs/image.md, "shirudo's reconcile").
 	{Name: "image", Needs: []string{"kernel", "e2fsprogs", "systemd", "openssh"}, Paths: []string{"image", "cmd/spin-machine-pressure", "internal/pressure", "go.mod", "go.sum"},
-		Pins: strings.Fields("ubuntu shirudo mkosi task git-lfs gh uv buildkit docker-ce docker-ce-cli docker-ce-rootless-extras containerd-io docker-buildx-plugin docker-compose-plugin"), make: makeImage, check: verifyImage},
+		Pins: strings.Fields("ubuntu shirudo mkosi task git-lfs gh uv mise go node pnpm buildkit docker-ce docker-ce-cli docker-ce-rootless-extras containerd-io docker-buildx-plugin docker-compose-plugin"), make: makeImage, check: verifyImage},
 }
 
 // Names is every part's name, in Parts' order.

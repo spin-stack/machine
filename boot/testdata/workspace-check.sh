@@ -100,6 +100,35 @@ must "lsof lists an open file" su -l spin -c 'f=$(mktemp) && exec 3<"$f" && lsof
 must "sqlite3 answers a query" su -l spin -c 'test "$(sqlite3 :memory: "select 6*7")" = 42'
 must "zip makes an archive unzip reads" su -l spin -c 'd=$(mktemp -d) && echo x > "$d/f" && (cd "$d" && zip -q a.zip f) && unzip -l "$d/a.zip" | grep -q " f$"; r=$?; rm -rf "$d"; exit $r'
 
+must "cmake, meson, ninja and pkg-config build a C program" su -l spin -c 'd=$(mktemp -d) && cd "$d" && echo "int main(void) { return 0; }" > a.c && printf "cmake_minimum_required(VERSION 3.25)\nproject(a C)\nadd_executable(a a.c)\n" > CMakeLists.txt && printf "project(\047a\047, \047c\047)\nexecutable(\047a\047, \047a.c\047)\n" > meson.build && cmake -G Ninja -B c . && ninja -C c && c/a && meson setup m && meson compile -C m && m/a && pkg-config --version; r=$?; rm -rf "$d"; exit $r'
+must "gdbus reaches the bus" gdbus call --system --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetId
+
+# Go, Node, pnpm and mise, as a user who can write nothing of theirs, with an empty home. The guest
+# has no network.
+useradd --create-home --skel /var/empty --shell /bin/bash ws-agent
+each='for c in go gofmt node npm npx pn pnpm pnpx pnx; do test "$(command -v $c)" = "/usr/local/share/mise/shims/$c" || { echo "$c is $(command -v $c)"; exit 1; }; done; go version && node --version && npm --version && npx --version && pnpm --version'
+must "a login runs go, node, npm, npx and pnpm" su -l ws-agent -c "$each"
+must "a zsh login does" su -l -s /bin/zsh ws-agent -c "$each"
+must "a unit does" systemd-run --quiet --wait --pipe -p User=ws-agent sh -c "$each"
+must "a unit of the user's manager does" su -l spin -c "systemd-run --user --quiet --wait --pipe sh -c '$each'"
+must "sudo does" su -l spin -c "sudo sh -c '$each'"
+must "root alone writes them" sh -c '! su -l ws-agent -c "touch /usr/local/share/mise/installs/x || touch /etc/mise/x || touch /usr/local/share/mise/shims/x" 2>/dev/null'
+in_repo='f() { rm -rf ~/r && mkdir ~/r && cd ~/r; }; f'
+must "go builds a program, whose go.mod names an older Go" su -l ws-agent -c "$in_repo"' && printf "module x\n\ngo 1.21.3\n" > go.mod && echo "package main; func main() { println(\"hello\") }" > main.go && test "$(go run . 2>&1)" = hello'
+# A second version of each, which says its name.
+for t in go node pnpm; do
+    d=/usr/local/share/mise/installs/$t/99.0.0
+    mkdir -p "$d/bin" && printf '#!/bin/sh\necho 99 "$@"\n' > "$d/bin/$t" && chmod 755 "$d/bin/$t"
+done
+ln -s bin/pnpm /usr/local/share/mise/installs/pnpm/99.0.0/pnpm
+must "a repository's mise.toml wins" su -l ws-agent -c "$in_repo"' && printf "[tools]\nnode = \"99.0.0\"\n" > mise.toml && test "$(node a)" = "99 a" && cd && node --version | grep -v 99'
+must "a repository's .node-version, .go-version and package.json win" su -l ws-agent -c "$in_repo"' && echo 99.0.0 | tee .node-version > .go-version && echo "{\"packageManager\":\"pnpm@99.0.0\"}" > package.json && test "$(node a; go a; pnpm a)" = "$(printf "99 a\n99 a\n99 a")"'
+must "a person's own mise configuration wins" su -l ws-agent -c 'mkdir -p ~/.config/mise && printf "[tools]\nnode = \"99.0.0\"\n" > ~/.config/mise/config.toml && test "$(node a)" = "99 a"; r=$?; rm -r ~/.config/mise; exit $r'
+rm -r /usr/local/share/mise/installs/*/99.0.0
+must "mise does not replace itself" sh -c 'mise self-update 2>&1 | grep "moves with it"'
+ms() { s=$(date +%s%N); for _ in $(seq 20); do "$@" >/dev/null; done; echo $((($(date +%s%N) - s) / 20000000)); }
+echo "WS gofmt takes $(ms gofmt /dev/null) ms through its shim and $(ms /usr/local/share/mise/installs/go/latest/bin/gofmt /dev/null) ms without"
+
 for tool in lsb_release man xxd; do
     if command -v "$tool" >/dev/null; then echo "WS has $tool"; else echo "WS absent $tool"; fi
 done

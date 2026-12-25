@@ -131,6 +131,27 @@ awk 'tolower($0) ~ /^[ \t]*match([ \t=]|$)/ { m = 1 }
     exit 1; }
 rm "$tree/$owner" /work/sshd-T
 
+# docs/image.md, "What build.sh checks, and why"
+loose=$(find "$tree/usr/local/bin/mise" "$tree/usr/local/share/mise" "$tree/etc/mise" ! -type l \
+    \( -perm /022 -o ! -perm -004 -o ! -user root \) -print -quit)
+[ -z "$loose" ] || { echo "ERROR: $loose is not everyone's to read and root's alone to write" >&2; exit 1; }
+unshare --mount --net -- sh -euc '
+    mount --bind /dev "$1/dev"
+    mount --bind /proc "$1/proc"
+    mount -t tmpfs -o mode=1777 tmpfs "$1/tmp"
+    . "$1/etc/environment"
+    for c in "go version" "node --version" "npm --version" "npx --version" "pnpm --version"; do
+        chroot --userspec=61003:61003 "$1" /usr/bin/env -i PATH="$PATH" MISE_DATA_DIR="$MISE_DATA_DIR" HOME=/tmp/home \
+            sh -c "cd /tmp && $c" || echo "$c failed"
+    done
+' sh "$tree" > /work/toolchains
+npm=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' \
+    "$tree/usr/local/share/mise/installs/node/$NODE_VERSION/lib/node_modules/npm/package.json")
+printf '%s\n' "go version go$GO_VERSION linux/amd64" "v$NODE_VERSION" "$npm" "$npm" "$PNPM_VERSION" |
+    diff -u - /work/toolchains || {
+    echo "ERROR: a user who can write nothing, with an empty home and no network, does not run the image's Go, Node and pnpm (above)" >&2
+    exit 1; }
+
 # docs/image.md, "The inventory".
 python3 -I /usr/local/share/spin-image/deviations.py "$tree" > /work/deviations.txt
 diff -u /usr/local/share/spin-image/deviations.txt /work/deviations.txt || {
@@ -185,7 +206,7 @@ test "$want" -gt 0 && test "$zeroed" = "$want" || {
 stat_in_image() { "$bin/debugfs" -R "stat $1" /work/base.raw 2>&1; }
 in_image() { stat_in_image "$1" | grep -q '^Inode:'; }
 
-for f in /sbin/init /usr/libexec/spin-machine-init /usr/lib/spin-machine/boot-reads /bin/sh /bin/bash /usr/bin/docker /usr/local/bin/task /usr/bin/bwrap /usr/bin/socat /usr/bin/rg /usr/local/bin/uv /usr/local/bin/uvx /usr/bin/rsync /usr/bin/vi /usr/bin/lsof /usr/bin/sqlite3 /usr/bin/zip; do
+for f in /sbin/init /usr/libexec/spin-machine-init /usr/lib/spin-machine/boot-reads /bin/sh /bin/bash /usr/bin/docker /usr/local/bin/task /usr/bin/bwrap /usr/bin/socat /usr/bin/rg /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/mise /usr/bin/cmake /usr/bin/meson /usr/bin/ninja /usr/bin/pkg-config /usr/bin/gdbus /usr/bin/rsync /usr/bin/vi /usr/bin/lsof /usr/bin/sqlite3 /usr/bin/zip; do
     in_image "$f" || { echo "ERROR: the image has no $f" >&2; exit 1; }
 done
 
