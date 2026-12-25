@@ -127,7 +127,8 @@ must "a person's own mise configuration wins" su -l ws-agent -c 'mkdir -p ~/.con
 rm -r /usr/local/share/mise/installs/*/99.0.0
 must "mise does not replace itself" sh -c 'mise self-update 2>&1 | grep "moves with it"'
 ms() { s=$(date +%s%N); for _ in $(seq 20); do "$@" >/dev/null; done; echo $((($(date +%s%N) - s) / 20000000)); }
-echo "WS gofmt takes $(ms gofmt /dev/null) ms through its shim and $(ms /usr/local/share/mise/installs/go/latest/bin/gofmt /dev/null) ms without"
+go=/usr/local/share/mise/installs/go/latest
+echo "WS gofmt takes $(ms gofmt $go/src/errors/errors.go) ms through its shim and $(ms $go/bin/gofmt $go/src/errors/errors.go) ms without"
 
 for tool in lsb_release man xxd; do
     if command -v "$tool" >/dev/null; then echo "WS has $tool"; else echo "WS absent $tool"; fi
