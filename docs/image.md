@@ -486,7 +486,7 @@ has 334 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | `/usr/local/bin/fd` → `/usr/bin/fdfind` | added | Ubuntu names fd-find's binary `fdfind`. People and agents type `fd`. | function | Nothing. |
 | Task, git-lfs, gh, BuildKit in `/usr/local/bin` (`/usr/local/bin/task`, `/usr/local/bin/git-lfs`, `/usr/local/bin/gh`, `/usr/local/bin/buildctl`, `/usr/local/bin/buildkitd`, `/usr/local/bin/buildkit-runc`, `/usr/local/bin/buildkit-cni-bridge`, `/usr/local/bin/buildkit-cni-firewall`, `/usr/local/bin/buildkit-cni-host-local`, `/usr/local/bin/buildkit-cni-loopback`) | added | Tools a workspace expects, at versions pinned by SHA-256 in `versions.yaml`. gh is GitHub's release and not the archive's, which is 2.46.0, from 2024. | function | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
 | uv in `/usr/local/bin` (`/usr/local/bin/uv`, `/usr/local/bin/uvx`) | added | uv runs Python tools and scripts where Ubuntu's pip refuses to install (PEP 668). Upstream's release, pinned by SHA-256 in `versions.yaml` ("The package list"). | function | Nothing; `apt` does not know it, so `apt upgrade` leaves it. |
-| Go, Node with npm and npx, and pnpm, in `/usr/local/share/mise/installs/`, and mise's shims to them (`/usr/local/share/mise/shims/go`, `/usr/local/share/mise/shims/gofmt`, `/usr/local/share/mise/shims/node`, `/usr/local/share/mise/shims/npm`, `/usr/local/share/mise/shims/npx`, `/usr/local/share/mise/shims/pnpm`, `/usr/local/share/mise/shims/pn`, `/usr/local/share/mise/shims/pnpx`, `/usr/local/share/mise/shims/pnx`) | added | A Go or Node project works in its first minute. Pinned by SHA-256 in `versions.yaml` ("Go, Node and mise"). | function; `boot:workspace`, `boot:logind` | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
+| Go, Node with npm and npx, and pnpm, in `/usr/local/share/mise/installs/`, and mise's shims to them (`/usr/local/share/mise/shims/go`, `/usr/local/share/mise/shims/gofmt`, `/usr/local/share/mise/shims/node`, `/usr/local/share/mise/shims/npm`, `/usr/local/share/mise/shims/npx`, `/usr/local/share/mise/shims/pnpm`, `/usr/local/share/mise/shims/pn`, `/usr/local/share/mise/shims/pnpx`, `/usr/local/share/mise/shims/pnx`) | added | A Go or Node project works in its first minute. Pinned by SHA-256 in `versions.yaml` ("Go, Node and mise"). | ssh-first: first login +3.1 [−2.9, +9.7], within noise (lab 51694206524); `boot:workspace`, `boot:logind` | Nothing; `apt` does not know them, so `apt upgrade` leaves them. |
 | mise (`/usr/local/bin/mise`), its configuration (`/etc/mise/config.toml`) and the file that turns its self-update off (`/usr/local/lib/mise/mise-self-update-instructions.toml`) | added | The version a repository declares wins inside it, and `sudo mise install` brings one the image does not have ("Go, Node and mise"). | function; `boot:workspace` | `mise self-update`: mise moves with the image. |
 | `/etc/environment`, `/etc/systemd/system.conf.d/10-mise.conf` | configuration | mise's shims first on `PATH`, and `MISE_DATA_DIR`, for logins, commands over ssh, users' managers and units ("Go, Node and mise"). | function; `boot:workspace`, `boot:logind` | Nothing. |
 | `cmake`, `meson`, `ninja-build`, `pkgconf`, `libglib2.0-bin` | added | What a repository's native build asks for beside the compiler, and `gdbus` ("Go, Node and mise"). | function; no unit enabled | Nothing. |
@@ -777,13 +777,17 @@ builds with the image's Go, and a newer one is downloaded by Go into the module 
 so did a user without network whose `GOMODCACHE` root had filled. `go.set_gobin` is off: on, `go
 install` writes into the image's Go, which a user may not.
 
-**Trust.** A `mise.toml` that only names versions works at once. One that sets an environment or
-runs something waits for each user's `mise trust`, mise's default. Trusting everything would let a
-file an agent writes run as root at root's next `go` or `node` beside it.
+**Trust.** A `mise.toml` that only names versions works at once. One that does more waits for each
+user's `mise trust`, mise's default: until then the shims refuse in its directory. Trusting
+everything would let a file an agent writes run as root at root's next `go` or `node` beside it.
+Root's shim refused each such file tried: a path in place of a version, in `mise.toml`, `.nvmrc` and
+`.tool-versions`, a `postinstall`, a hook, a template, an `[env]`, a plugin and a mirror (2026-12-24).
 
-**Links instead of shims.** Links in `/usr/local/bin` to the real binaries would cost nothing a
-call, and a repository's version would not win. A shim's process puts the real directories first on
-the `PATH` of what it starts, so an npm script pays for one shim and not for one a command.
+**A shim, not a link.** A shim starts mise, which reads the configuration and execs the real
+binary: gofmt took 7 ms through its shim and 1 ms without, the mean of 20 calls (lab 51694206519).
+What it starts has the real directories first on its `PATH`, so an npm script pays for one shim and
+not for one a command. Links in `/usr/local/bin` to the real binaries would save those 6 ms, and a
+repository's version would not win.
 
 **It asks the network for nothing by itself.** mise has no telemetry. `mise version` looks for a
 newer mise unless `disable_update_warning` is set, and with it opens no socket (strace, 2026-12-24).
@@ -820,6 +824,12 @@ glib's tools for `gdbus`. No LLVM.
 
 The qcow2 went from 1388838912 to 2131886080 bytes (+708.6 MiB), and gzip makes 731 MB of it, as the
 release's tarball does, against 490.
+
+The boot reads none of it but `10-mise.conf`, which is on the list PID 1's first program reads
+ahead, and `/etc/environment`, which was there. ssh-first, the release against the release with this
+image, 40 each interleaved: the first login's p50 and p95 699 and 717 ms against 703 and 718, +3.1
+[−2.9, +9.7], within noise (lab 51694206524). The interval bounds what it can see: a cost under
+about 10 ms would not show.
 
 ### Users and sessions
 
@@ -1272,10 +1282,10 @@ with uv and the system's python, copies a tree with rsync, edits a file with vi,
 with lsof, queries sqlite3 and makes a zip that unzip reads. It builds a C program with cmake, ninja
 and meson. A user who can write nothing of mise's runs go, node, npm, npx and pnpm from a login, a
 zsh login and a unit, `spin` from its manager and under sudo, and a Go program builds. A second
-version of each, declared by a repository or by a person, runs in place of the image's. `boot:logind`
-checks sessions, go and node in a command over ssh, user services and logout. The release workflow runs
-both on the release's own image (`release.yml`, the bench job), so a release that loses one fails
-there.
+version of each, declared by a repository or by a person, runs in place of the image's (lab
+51694206519, on the image of parts run 51693304643). `boot:logind` checks sessions, go and node in a
+command over ssh, user services and logout. The release workflow runs both on the release's own
+image (`release.yml`, the bench job), so a release that loses one fails there.
 
 ## What a workspace gives up
 
