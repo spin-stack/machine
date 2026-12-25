@@ -83,6 +83,10 @@ ln -sf /dev/null /etc/systemd/user-generators/systemd-xdg-autostart-generator
 # docs/image.md, "Units masked": systemd 262's journal access socket, in root's manager too.
 mkdir -p /etc/systemd/user
 ln -sf /dev/null /etc/systemd/user/systemd-journalctl.socket
+# The same section: GnuPG, which poppler-utils brings. gpg starts its own agent without them.
+for unit in dirmngr gpg-agent gpg-agent-browser gpg-agent-extra gpg-agent-ssh keyboxd; do
+    ln -sf /dev/null "/etc/systemd/user/$unit.socket"
+done
 
 log "Masking unnecessary tmpfiles rules..."
 mkdir -p /etc/tmpfiles.d

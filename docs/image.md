@@ -467,8 +467,8 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 The `Packages=` list in `image/mkosi.conf` is what a workspace finds. mkosi installs what is
 listed and its dependencies, with no recommends and no Ubuntu metapackage. Against Ubuntu 26.04's
 minimal cloud image (`ubuntu-26.04-minimal-cloudimg-amd64-root.manifest`, 2026-11-22), the image
-has 334 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
-302 before uv and #1266's packages, 310 before #1281).
+has 377 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
+302 before uv and #1266's packages, 310 before #1281, 334 before poppler-utils).
 
 | Deviation | Category | Why | Evidence | A workspace gives up |
 |---|---|---|---|---|
@@ -490,6 +490,7 @@ has 334 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | mise (`/usr/local/bin/mise`), its configuration (`/etc/mise/config.toml`) and the file that turns its self-update off (`/usr/local/lib/mise/mise-self-update-instructions.toml`) | added | The version a repository declares wins inside it, and `sudo mise install` brings one the image does not have ("Go, Node and mise"). | function; `boot:workspace` | `mise self-update`: mise moves with the image. |
 | `/etc/environment`, `/etc/systemd/system.conf.d/10-mise.conf` | configuration | mise's shims first on `PATH`, and `MISE_DATA_DIR`, for logins, commands over ssh, users' managers and units ("Go, Node and mise"). | function; `boot:workspace`, `boot:logind` | Nothing. |
 | `cmake`, `meson`, `ninja-build`, `pkgconf`, `libglib2.0-bin` | added | What a repository's native build asks for beside the compiler, and `gdbus` ("Go, Node and mise"). | function; no unit enabled | Nothing. |
+| `poppler-utils`, and the GnuPG that comes with it | added | Claude Code turns a PDF's pages into images with its pdftoppm, and asks for the package by name ("The package list"). GnuPG's user sockets are masked ("Units masked"). | function; `boot:workspace` | Nothing. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
 | Not installed, compared with the minimal cloud image | removed | A workspace boots in a VM spin provides: no cloud-init, netplan, snapd, apport, unattended-upgrades, ubuntu-pro-client, kbd and console-setup, microcode (the host's), lxd agents, or time daemon (chrony; time is the host's). | function | See the next table. |
 
@@ -536,6 +537,7 @@ was not separated. Each is also something this machine has no use for, which the
 | `systemd-random-seed.service` | identity | Under "Identity". | Nothing. |
 | `systemd-pcrlogin@.service` | removed | New in systemd 262: on a measured OS logind starts it at each user's first login, before the user's runtime directory and service manager, which are ordered after it, and it measures the user record into the `login` NvPCR. A machine with a TPM is a measured OS (`systemd.tpm2_measured_os=1`, #791), so it put `systemd-pcrextend`, from the TPM2 build, libcrypto and tpm2-tss on the first login's path. Against main with `--tpm`, cold first login +24.1 [+19.8, +28.5] and QEMU RSS +8.0 MiB with it, +5.0 [+0.6, +8.8] and +2.1 MiB masked (bench, spin's shape, 100 a side, lab 45862592487). logind treats a masked unit as no measurement and logs it at debug. A machine without a TPM never starts it. | No `login` NvPCR measurement. 259 made none either. |
 | `systemd-journalctl.socket`, `/etc/systemd/user/systemd-journalctl.socket` | removed | New in systemd 262 and wanted by `sockets.target` in both managers: a Varlink server, `io.systemd.JournalAccess`, that runs `journalctl --system` or `--user` for each connection. Root's manager starts in the boot and the first login waits for it, so its socket is on the login's chain. Against main's 262, both masked: accept to login −2.0 [−3.3, −1.0], console prompt −5.1 [−8.0, −2.8], cold first login −2.9 [−5.2, +0.2] within noise (bench, spin's shape, 100 a side, lab 45885609644, #794). `systemd-sysinstall.socket`, the other socket 262 adds, read −0.3 [−2.9, +2.7] in the same run and is left as shipped. | The `io.systemd.JournalAccess` Varlink API. `journalctl` reads the journal's files itself and is unchanged. 259 had no such socket. |
+| `/etc/systemd/user/gpg-agent.socket`, `/etc/systemd/user/gpg-agent-ssh.socket`, `/etc/systemd/user/gpg-agent-browser.socket`, `/etc/systemd/user/gpg-agent-extra.socket`, `/etc/systemd/user/dirmngr.socket`, `/etc/systemd/user/keyboxd.socket` | removed | GnuPG comes with poppler-utils ("The package list"), and its packages enable these six in every user's manager. Root's starts in the boot and the first login waits for its `sockets.target`, so they are on the login's clock: once it listens, `gpg-agent.socket` runs `systemctl --user set-environment`, and `gpg-agent-ssh.socket` a shell, gpgconf and awk. gpg starts its agent and dirmngr itself when no socket is there. | An agent that systemd starts and stops. The one gpg starts belongs to the session it ran in: it outlives the logout, and keeps the user's manager with it, until `gpgconf --kill all`. Using it as ssh's agent takes a `gpgconf --launch gpg-agent` first. |
 | `sys-kernel-debug.mount`, `sys-kernel-tracing.mount` | removed | Not mounted at boot. | debugfs and tracefs are not mounted. debugfs mounts by hand (`mount -t debugfs nodev /sys/kernel/debug`). tracefs cannot be used: the kernel runs `lockdown=confidentiality`, which keeps every file out of it, so `/sys/kernel/tracing` has no `trace` whether or not the unit is masked or tracefs is mounted. `boot:workspace` checks both (lab 45036254377). |
 | `systemd-tmpfiles-setup-dev.service`, `systemd-tmpfiles-setup-dev-early.service` | removed | They create static device nodes for modules not yet loaded, and every tmpfiles rule under `/dev`. The one module with a node, fuse, gets it from `spin-machine-static-nodes.service`, which creates only what depmod's `modules.devname` names, after the first login ("Kernel modules"). | Nothing. |
 | `kmod-static-nodes.service` | deferred | It writes the modules' static nodes as a tmpfiles rule, and holds `sysinit.target`, so the first login: with the modules in the image, first login +5.8 ms [+1.4, +12.3] against main's kernel without them, where the kernel with `MODULES` alone read −2.3 [−6.0, +4.8] (bench, spin's shape and login, 30 a side, lab 45760766064). `spin-machine-static-nodes.service` does its work in `multi-user.target` ("Kernel modules"). | `/dev/fuse` appears when the boot's rest runs, after the first login's units, not before. |
@@ -589,7 +591,7 @@ support in v260 (#791).
 | `systemd-gpt-auto-generator` | removed | Ubuntu masks it too, and mkosi deletes Ubuntu's mask ("The inventory"), so the image makes the link again. The root is a partitionless filesystem named on the command line; there is no GPT and no EFI to discover partitions from. Not a line of `image/deviations.txt`. Group C-generators took the image's link away, which runs the generator Ubuntu does not, so the group's number includes a cost Ubuntu's image does not pay. | Nothing. |
 | `systemd-tpm2-generator` | removed | It makes `tpm2.target` wait for a TPM that the firmware announces and no driver has bound yet, for a TPM driver that is a module. This kernel builds its TPM drivers in (`CONFIG_TCG_CRB=y`, `CONFIG_TCG_TIS=y`), so a TPM is bound before PID 1 runs, and under qboot `systemd-analyze has-tpm2` says `-firmware`: the generator does nothing, with or without a TPM. It is the one piece of the TPM2 build (#767) the boot runs, and it loads libsystemd-shared-tpm2 and libcrypto and dlopens tpm2-tss. Against main, cold first login with it +10.2 [+6.4, +13.1] and QEMU RSS +6.0 MiB, without it +6.4 [+0.9, +10.3] and +0.1 MiB (bench, spin's shape, no TPM, 30 a side, lab 45839499964). | Nothing: a TPM whose driver is a module would not be waited for, and this kernel has none. |
 | `/etc/systemd/user-generators/systemd-xdg-autostart-generator` | removed | It turns the XDG autostart `.desktop` files of a graphical session into user units, in every user manager's start. Root's manager starts in the boot and the first login waits for it, so the generator was on the login's clock: 1.6 ms of CPU (lab 45062836688). Not in group C-generators: measured alone, first login −3.8 [−6.2, −0.7], accept to login −6.1 [−9.0, −0.3], 100 a side (bench, spin's shape and login, against v20261122.06, lab 45070150688, #527). | A `.desktop` file in `/etc/xdg/autostart` or `~/.config/autostart` starts nothing. A workspace has no graphical session to start one in. |
-| `systemd-pstore.conf`, `systemd-network.conf`, `x11.conf` (tmpfiles) | removed | No pstore, no networkd, no X11. | Nothing. |
+| `systemd-pstore.conf`, `systemd-network.conf`, `x11.conf` (tmpfiles) | removed | No pstore, no networkd, no X server. | Nothing. |
 | `systemd-nologin.conf` (tmpfiles) | reordered | It writes `/run/nologin` at boot, and `systemd-user-sessions` removes it late in the boot. Until then `pam_nologin` refuses every user, and the first login arrives before that ("Access denied for user spin by PAM account configuration"). Shutting down still writes it. | lane: part of 478 → 402 (lab 43518915618) | Nothing: logins are refused at shutdown as before. |
 
 ## The first login's lane: units reordered
@@ -738,6 +740,16 @@ explains it.
   vim-common besides the five) and the two binaries: +43.3 MiB of tree, 1308440 → 1352736 KiB,
   the qcow2 1343553536 → 1388838912 bytes (+43.2 MiB; local image builds of main and of this
   change, 2026-12-23).
+- **poppler-utils**: Claude Code turns a PDF's pages into images with its `pdftoppm`. Without it, its
+  2.1.358 binary says "pdftoppm is not installed. Install poppler-utils (e.g. `brew install poppler`
+  or `apt-get install poppler-utils`) to enable PDF page rendering." The package also has pdfinfo
+  and pdftotext. GnuPG comes with it: libpoppler links libgpgme, whose package asks for `gnupg | gpg`,
+  and apt takes the first, which is gpg with its agent, gpgsm and dirmngr. Naming `gpg` would leave
+  them out, 2.5 MB, and leave a gpg that cannot sign ("No agent running"). With them come cairo,
+  X11's client libraries, nss, and the DejaVu fonts, which draw the text of a PDF that embeds no
+  font. Of what the packages install, the boot would read only GnuPG's six user sockets, which are
+  masked ("Units masked"). They ship no generator, and no environment.d, tmpfiles, sysusers, udev or
+  profile.d file (each package's file list, 2026-12-25).
 - **RemoveFiles** removes the identity files and the caches. `/etc/resolv.conf` is the sharpest: the
   guest bind-mounts one in and refuses to mount over a file that is not there, so a stale one baked
   in would be the one every container reads. `/etc/machine-id` is handled in `build.sh` instead,
@@ -1283,7 +1295,9 @@ with lsof, queries sqlite3 and makes a zip that unzip reads. It builds a C progr
 and meson. A user who can write nothing of mise's runs go, node, npm, npx and pnpm from a login, a
 zsh login and a unit, `spin` from its manager and under sudo, and a Go program builds. A second
 version of each, declared by a repository or by a person, runs in place of the image's (lab
-51694206519, on the image of parts run 51693304643). `boot:logind` checks sessions, go and node in a
+51694206519, on the image of parts run 51693304643). `spin` also draws a PDF's page with pdftoppm, and
+signs and verifies with gpg, which starts its own agent; none of GnuPG's units is active in root's
+manager. `boot:logind` checks sessions, go and node in a
 command over ssh, user services and logout. The release workflow runs both on the release's own
 image (`release.yml`, the bench job), so a release that loses one fails there.
 
@@ -1301,6 +1315,7 @@ it rather than going stale. On v20261122.03 (lab 45036254377):
 | tracefs | `/sys/kernel/tracing` is empty: `lockdown=confidentiality` keeps tracefs's files out, mounted or not. | `sys-kernel-tracing.mount` |
 | debugfs and `/dev/hugepages` at boot | Neither is mounted. debugfs mounts by hand; hugetlbfs is mounted by whoever wants it. | `sys-kernel-debug.mount`, `dev-hugepages.mount` |
 | Some tools | No `lsb_release`, `man` or `xxd`. | the packages table (#512) |
+| GnuPG's agent from systemd | `gpg-agent.socket` is masked. gpg starts the agent when it needs one, and that one outlives a logout until `gpgconf --kill all`. | the GnuPG sockets |
 | A daemon ready at login | The first `docker` command waits 0.47 s for dockerd and containerd (two vCPUs). | `docker.socket` (deferred) |
 
 Issues this review opened, each a decision still to make: the packages a workspace gets

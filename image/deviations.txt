@@ -90,6 +90,12 @@ added /etc/systemd/system/user-runtime-dir@.service.d/10-lane.conf
 added /etc/systemd/system/user@.service.d/10-lane.conf
 masked /etc/systemd/user-generators/systemd-xdg-autostart-generator
 added /etc/systemd/user/dbus.socket.d/10-env.conf
+masked /etc/systemd/user/dirmngr.socket
+masked /etc/systemd/user/gpg-agent-browser.socket
+masked /etc/systemd/user/gpg-agent-extra.socket
+masked /etc/systemd/user/gpg-agent-ssh.socket
+masked /etc/systemd/user/gpg-agent.socket
+masked /etc/systemd/user/keyboxd.socket
 added /etc/systemd/user/ssh-agent.socket.d/10-env.conf
 masked /etc/systemd/user/systemd-journalctl.socket
 added /etc/tmpfiles.d/lru-gen.conf
