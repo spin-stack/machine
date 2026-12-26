@@ -20,6 +20,12 @@ Docker's public signing key for its apt repository (fingerprint
 9DC858229FC7DD38854AE2D88D81803C0EBFCD88), as https://download.docker.com/linux/ubuntu/gpg
 serves it, unchanged. The Apache-2.0 licence does not apply to it.
 
+image/mkosi.extra/usr/local/lib/spin-base/rootfs/etc/apt/keyrings/debian-security.asc is
+Debian's public signing key for trixie's security archive (fingerprint
+5E04A1E3223A19A20706E20F9904613D4CCE68C6), as
+https://ftp-master.debian.org/keys/archive-key-13-security.asc serves it, unchanged. The
+Apache-2.0 licence does not apply to it.
+
 --------------------------------------------------------------------------------
 Third-party software in a release, which this licence does NOT cover
 --------------------------------------------------------------------------------
@@ -87,6 +93,12 @@ almost entirely other people's software under other people's licences:
       Its systemd (LGPL-2.1-or-later and GPL-2.0-or-later, the same file) is
       modified: Ubuntu's source package with usr/share/spin-stack/systemd/*.patch
       applied, each saying what it changes.
+      Its desktop has two parts from elsewhere. KasmVNC (GPL-2.0-or-later) is
+      the build of https://github.com/spin-stack/KasmVNC, modified there, each
+      change a commit that says what it does. Chromium (BSD-3-Clause and
+      others) and the libjpeg-turbo it links are Debian's packages, not
+      Google's: "Chrome" and its logo are Google's trademarks and in no part of
+      a release.
 
 Distributing a release therefore carries obligations this licence does not
 discharge — GPL-2.0 section 3 in particular, and section 6 of the LGPL for the

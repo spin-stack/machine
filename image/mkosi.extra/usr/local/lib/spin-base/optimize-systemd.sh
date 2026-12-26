@@ -94,7 +94,6 @@ mkdir -p /etc/tmpfiles.d
 MASK_TMPFILES=(
     systemd-pstore.conf
     systemd-network.conf
-    x11.conf
 )
 
 for conf in "${MASK_TMPFILES[@]}"; do

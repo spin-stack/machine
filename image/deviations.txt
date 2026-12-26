@@ -1,5 +1,9 @@
 added /etc/.updated
+added /etc/apt/apt.conf.d/90-lock-timeout
+added /etc/apt/keyrings/debian-security.asc
 added /etc/apt/keyrings/docker.asc
+added /etc/apt/preferences.d/chromium
+added /etc/apt/sources.list.d/chromium.sources
 added /etc/apt/sources.list.d/docker.sources
 added /etc/apt/sources.list.d/resolute.sources
 added /etc/default/locale
@@ -102,12 +106,12 @@ added /etc/tmpfiles.d/lru-gen.conf
 masked /etc/tmpfiles.d/systemd-network.conf
 masked /etc/tmpfiles.d/systemd-nologin.conf
 masked /etc/tmpfiles.d/systemd-pstore.conf
-masked /etc/tmpfiles.d/x11.conf
 added /etc/udev/rules.d/40-spin-hotadd.rules
 added /etc/udev/rules.d/90-shirudo-xdp-reconcile.rules
 deleted /etc/update-motd.d/00-header
 deleted /etc/update-motd.d/10-help-text
 deleted /etc/update-motd.d/50-motd-news
+deleted /usr/lib/chromium/
 added /usr/lib/systemd/system/spin-machine-boot-rest.service
 added /usr/lib/systemd/system/spin-machine-login.target
 added /usr/lib/systemd/system/spin-machine-pressure.service
@@ -141,6 +145,7 @@ added /usr/local/share/mise/shims/pnpm
 added /usr/local/share/mise/shims/pnpx
 added /usr/local/share/mise/shims/pnx
 deleted /usr/share/doc/
+deleted /usr/share/fonts/
 deleted /usr/share/info/
 deleted /usr/share/man/
 deleted /var/cache/apt/

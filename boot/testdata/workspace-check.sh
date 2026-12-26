@@ -103,6 +103,19 @@ must "pdftoppm draws a page's text" su -l spin -c 'd=$(mktemp -d) && cd "$d" && 
 must "gpg signs and verifies, and its agent answers" su -l spin -c 'd=$(mktemp -d) && export HOME="$d" && cd "$d" && gpg --batch --passphrase "" --quick-gen-key ws-check && echo x > f && gpg --batch --sign f && gpg --batch --verify f.gpg && gpg-connect-agent --no-autostart /bye; r=$?; gpgconf --kill all; rm -rf "$d"; exit $r'
 must "root's manager holds none of GnuPG's units" sh -c 'u=$(XDG_RUNTIME_DIR=/run/user/0 systemctl --user list-units --state=active --plain --no-legend "dirmngr*" "gpg-agent*" "keyboxd*") && test -z "$u" || { echo "$u"; exit 1; }'
 
+must "nothing of the desktop runs until it is started" sh -c '! pgrep -a "Xkasmvnc|openbox|tint2|jgmenu|chromium"'
+must "the desktop shows a page in Chromium, sandboxed, and ffmpeg reads the screen" su -l spin -c 'export DISPLAY=:7
+d=$(mktemp -d) && trap "kill \$(jobs -p); rm -rf $d" EXIT
+Xkasmvnc :7 -geometry 640x480 -depth 24 -interface 127.0.0.1 -websocketPort 6977 -disableBasicAuth -SecurityTypes None -sslOnly 0 -publicIP 127.0.0.1 -httpd /usr/share/kasmvnc/www >"$d/x" 2>&1 &
+for _ in $(seq 100); do xprop -root >/dev/null 2>&1 && break; sleep 0.1; done
+ffmpeg -loglevel error -f x11grab -video_size 640x480 -i :7 -frames:v 1 "$d/before.png" </dev/null || { cat "$d/x"; exit 1; }
+openbox >"$d/wm" 2>&1 &
+chromium --no-first-run --user-data-dir="$d/profile" --app="data:text/html,<title>ws-check</title><body bgcolor=red>" >"$d/c" 2>&1 &
+for _ in $(seq 300); do w=$(xprop -root _NET_ACTIVE_WINDOW | grep -o "0x[0-9a-f]*") && xprop -id "$w" WM_NAME 2>/dev/null | grep -q ws-check && break; sleep 0.1; done
+xprop -id "$w" WM_NAME | grep ws-check || { tail "$d/c"; exit 1; }
+sleep 2 && ffmpeg -loglevel error -f x11grab -video_size 640x480 -i :7 -frames:v 1 "$d/after.png" </dev/null && ! cmp -s "$d/before.png" "$d/after.png" || { echo "the screen did not change"; exit 1; }
+for p in $(pgrep -x chromium); do grep -qa -- --type=renderer /proc/$p/cmdline || continue; renderers=1; test "$(readlink /proc/$p/ns/user)" != "$(readlink /proc/$$/ns/user)" || { echo "a renderer shares the namespace of its user"; exit 1; }; done; test -n "$renderers" || { echo "no renderer runs"; exit 1; }'
+
 must "cmake, meson, ninja and pkg-config build a C program" su -l spin -c 'd=$(mktemp -d) && cd "$d" && echo "int main(void) { return 0; }" > a.c && printf "cmake_minimum_required(VERSION 3.25)\nproject(a C)\nadd_executable(a a.c)\n" > CMakeLists.txt && printf "project(\047a\047, \047c\047)\nexecutable(\047a\047, \047a.c\047)\n" > meson.build && cmake -G Ninja -B c . && ninja -C c && c/a && meson setup m && meson compile -C m && m/a && pkg-config --version; r=$?; rm -rf "$d"; exit $r'
 must "gdbus reaches the bus" gdbus call --system --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetId
 

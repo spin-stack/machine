@@ -206,8 +206,12 @@ test "$want" -gt 0 && test "$zeroed" = "$want" || {
 stat_in_image() { "$bin/debugfs" -R "stat $1" /work/base.raw 2>&1; }
 in_image() { stat_in_image "$1" | grep -q '^Inode:'; }
 
-for f in /sbin/init /usr/libexec/spin-machine-init /usr/lib/spin-machine/boot-reads /bin/sh /bin/bash /usr/bin/docker /usr/local/bin/task /usr/bin/bwrap /usr/bin/socat /usr/bin/rg /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/mise /usr/bin/cmake /usr/bin/meson /usr/bin/ninja /usr/bin/pkg-config /usr/bin/gdbus /usr/bin/rsync /usr/bin/vi /usr/bin/lsof /usr/bin/sqlite3 /usr/bin/zip /usr/bin/pdftoppm; do
+for f in /sbin/init /usr/libexec/spin-machine-init /usr/lib/spin-machine/boot-reads /bin/sh /bin/bash /usr/bin/docker /usr/local/bin/task /usr/bin/bwrap /usr/bin/socat /usr/bin/rg /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/mise /usr/bin/cmake /usr/bin/meson /usr/bin/ninja /usr/bin/pkg-config /usr/bin/gdbus /usr/bin/rsync /usr/bin/vi /usr/bin/lsof /usr/bin/sqlite3 /usr/bin/zip /usr/bin/pdftoppm /usr/bin/Xkasmvnc /usr/bin/openbox /usr/bin/tint2 /usr/bin/lxterminal /usr/bin/pcmanfm /usr/bin/chromium /usr/bin/ffmpeg; do
     in_image "$f" || { echo "ERROR: the image has no $f" >&2; exit 1; }
+done
+
+for f in /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem; do
+    ! in_image "$f" || { echo "ERROR: the image has $f, one private key in every workspace" >&2; exit 1; }
 done
 
 in_image /usr/sbin/hwclock || {
