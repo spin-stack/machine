@@ -643,3 +643,68 @@
     tarball's signature against spin's release.yml. Its version is a spin release's tag and the
     file, which never moves: a bump is a newer spin release (`spin-machine-dev bump spin
     vYYYYMMDD.NN-spin-controlplane-linux-amd64`), checked with lab ssh-first on the bench.
+
+- name: kasmvnc
+  kind: download
+  source: https://github.com/spin-stack/KasmVNC/releases/download/v{version}/kasmvncserver_ubuntu_resolute_{version}_amd64.deb
+  version: 1.5.2-spin.1
+  pin: bae86986f5cb407feec2382a1f8530ced51405dbc8da8d36b8c73d56d80d9cd9
+  track: github-release https://github.com/spin-stack/KasmVNC
+  note: >-
+    The desktop's X server and its stream in one process, and the web client it serves (GPL-2.0):
+    upstream's package for resolute with one file changed, usr/bin/Xkasmvnc, built from the fork's
+    spin branch (that repository's .github/spin/README.md). install-desktop.sh installs it without
+    its launcher. A bump moves the entries below it, which SOURCES names, to what the fork's
+    builder at the new tag builds from. After it: `spin-machine-dev build image`, then `task
+    boot:workspace`.
+
+- name: kasmvnc-source
+  kind: download
+  source: https://github.com/spin-stack/KasmVNC/archive/refs/tags/v{version}.tar.gz
+  version: 1.5.2-spin.1
+  pin: 2dc09e6aa97472a1c1bd537ead9b8156a046d9d376a3b933efe465f15b91b8fa
+  track: with kasmvnc
+  note: The source the Xkasmvnc in kasmvnc's package is built from, which SOURCES names (GPL-2.0).
+
+- name: kasmvnc-novnc
+  kind: download
+  source: https://github.com/kasmtech/noVNC/archive/{version}.tar.gz
+  version: 402c0c59d62424ff110bad8f14682deec7d4c780
+  pin: c465a5279b33ae92d432430f694b96866925f4237d8291b75858385e6ba088ae
+  track: follows https://github.com/kasmtech/KasmVNC/tree/v1.5.2/kasmweb
+  note: >-
+    The web client in kasmvnc's package, at the commit the kasmweb submodule of its tag names, which
+    SOURCES names.
+
+- name: chromium
+  kind: download
+  source: https://snapshot.debian.org/archive/debian-security/20261225T000000Z/pool/updates/main/c/chromium/chromium_{version}_amd64.deb
+  version: 156.0.8078.159-1~deb13u1
+  pin: b212668f037ca9f5ae8474bfc30c330cd39d81392bcaa5398de36010800eea40
+  track: follows https://security.debian.org/debian-security/pool/updates/main/c/chromium/
+  note: >-
+    Debian's Chromium, from trixie-security. Ubuntu packages Chromium only as a snap, and Google's
+    Chrome may not be redistributed. The archive keeps only the newest, so the source is
+    snapshot.debian.org's copy: a bump also moves the date in this source and in
+    chromium-common's to a day that has the version. The pin can be checked against the package's
+    SHA256 in that snapshot's Packages index, which its signed InRelease names. A workspace updates
+    it with apt (/etc/apt/sources.list.d/chromium.sources).
+
+- name: chromium-common
+  kind: download
+  source: https://snapshot.debian.org/archive/debian-security/20261225T000000Z/pool/updates/main/c/chromium/chromium-common_{version}_amd64.deb
+  version: 156.0.8078.159-1~deb13u1
+  pin: 7264f9917907ecb3494f75d4a1b854afe53e5c2727c39dcab7aefa1c8ab6e780
+  track: with chromium
+  note: Built with chromium, from one source; see chromium.
+
+- name: libjpeg62-turbo
+  kind: download
+  source: https://snapshot.debian.org/archive/debian/20261225T000000Z/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_{version}_amd64.deb
+  version: 2.1.5-4
+  pin: 5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f
+  track: follows https://packages.debian.org/trixie/libjpeg62-turbo
+  note: >-
+    The one library Debian's chromium links that Ubuntu does not have: Ubuntu's libjpeg-turbo is
+    built with libjpeg 8's ABI, and Debian's with 6.2's. It moves when trixie's does, not with
+    chromium.

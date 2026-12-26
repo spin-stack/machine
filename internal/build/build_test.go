@@ -613,3 +613,31 @@ func TestTheImagesSenderIsStatic(t *testing.T) {
 		t.Error("a sender that did not build gave no error")
 	}
 }
+
+// install-desktop.sh installs what it is handed and nothing else, each checked against its pin.
+func TestTheImageIsHandedTheDesktopsPackagesByTheirPins(t *testing.T) {
+	v, err := versions.Load(filepath.Join("..", "..", versions.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := Parts[slices.IndexFunc(Parts, func(p Part) bool { return p.Name == "image" })]
+	args, err := partArgs(Options{Pins: v}, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, name := range []string{"kasmvnc", "chromium", "chromium-common", "libjpeg62-turbo"} {
+		e, err := v.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, e.Pin+"="+e.URL())
+		short := &versions.Versions{Entries: slices.DeleteFunc(slices.Clone(v.Entries), func(e versions.Entry) bool { return e.Name == name })}
+		if _, err := partArgs(Options{Pins: short}, image); err == nil {
+			t.Errorf("the image was built with no %s pin", name)
+		}
+	}
+	if got := "DESKTOP_DEBS=" + strings.Join(want, " "); !slices.Contains(args, got) {
+		t.Errorf("the image's build arguments are %q, want %q among them", args, got)
+	}
+}

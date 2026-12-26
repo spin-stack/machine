@@ -331,7 +331,29 @@ func partArgs(o Options, p Part) ([]string, error) {
 		}
 		args = append(args, "--build-arg", "SHIRUDO_SOURCE="+e.Source)
 	}
+	if p.Name == "image" {
+		debs, err := desktopDebs(o.Pins)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--build-arg", "DESKTOP_DEBS="+debs)
+	}
 	return args, nil
+}
+
+// desktopDebs are the packages of the image's desktop that are not Ubuntu's, as install-desktop.sh
+// reads them: sha256=url words. Debian's archive keeps only its newest Chromium, so the URL is a
+// snapshot's, and its date is part of the pin's source.
+func desktopDebs(v *versions.Versions) (string, error) {
+	var debs []string
+	for _, name := range strings.Fields("kasmvnc chromium chromium-common libjpeg62-turbo") {
+		e, err := v.Get(name)
+		if err != nil {
+			return "", err
+		}
+		debs = append(debs, e.Pin+"="+e.URL())
+	}
+	return strings.Join(debs, " "), nil
 }
 
 // KernelSeries is the pinned kernel's major.minor, which names its configuration: every release of

@@ -4,6 +4,7 @@ package release
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -86,6 +87,26 @@ func Sources(version string, pins *versions.Versions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	kv, err := get("kasmvnc")
+	if err != nil {
+		return "", err
+	}
+	kvs, err := get("kasmvnc-source")
+	if err != nil {
+		return "", err
+	}
+	nv, err := get("kasmvnc-novnc")
+	if err != nil {
+		return "", err
+	}
+	ch, err := get("chromium")
+	if err != nil {
+		return "", err
+	}
+	lj, err := get("libjpeg62-turbo")
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf(sourcesText,
 		version,
 		q.Version, q.URL(), q.Pin,
@@ -100,8 +121,14 @@ func Sources(version string, pins *versions.Versions) (string, error) {
 		version,
 		s.Version, s.Version, s.URL(), s.Pin,
 		o.Version, o.Version, o.URL(), o.Pin,
+		kv.Version, kv.URL(), kv.Pin, kvs.URL(), kvs.Pin, nv.URL(), nv.Pin,
+		ch.Version, snapshotDir(ch), ch.Version, lj.Version, snapshotDir(lj), lj.Version,
 	), nil
 }
+
+// snapshotDir is the directory of snapshot.debian.org's copy of Debian's archive that has e's
+// package, and its source package beside it.
+func snapshotDir(e versions.Entry) string { return path.Dir(e.URL()) }
 
 const sourcesText = `spin-machine %s
 Sources for the third-party software in this release.
@@ -244,8 +271,8 @@ Ubuntu userland
   image:    usr/share/spin-stack/image/rootfs.qcow2
   contents: usr/share/spin-stack/packages.txt — every package and its exact version
   licences: usr/share/spin-stack/licenses.txt — the copyright and licence text of each
-  source:   the Ubuntu archive. For any package listed there whose version does not end
-            in +spinN:
+  source:   the Ubuntu archive, for every package listed there but Docker's, those whose version
+            ends in +spinN, and the desktop's three below:
                 apt-get source <package>=<version>
   built by: image/mkosi.conf and the scripts beside it
 
@@ -274,6 +301,33 @@ OpenSSH 1:%s+spin1
   sha256:   %s (the .dsc, which holds the tarballs' checksums)
   built by: image/openssh/Dockerfile: Ubuntu's build, with a changelog entry for the +spin1
             version
+
+KasmVNC %s, the desktop's X server, its stream and the web client it serves
+  package:  kasmvncserver in usr/share/spin-stack/packages.txt, from
+            %s
+  sha256:   %s
+  licence:  GPL-2.0-or-later; the web client's own code MPL-2.0
+  source:   %s
+            and the tarballs its builder/ fetches: X.Org's server, libjpeg-turbo, libwebp,
+            oneTBB, libcpuid, fmt and libyuv
+  sha256:   %s
+  source:   the web client, %s
+  sha256:   %s
+  built by: that source's builder/ and .github/workflows; the image installs the package without
+            its launcher, the Perl modules only that uses, and its dependencies on them
+            (image/mkosi.extra/usr/local/lib/spin-base/install-desktop.sh)
+
+Chromium %s, Debian's
+  packages: chromium and chromium-common in usr/share/spin-stack/packages.txt, unchanged but for
+            two Vulkan developer libraries left out
+  licence:  BSD-3-Clause, with the parts under other licences licenses.txt lists, LGPL's among them
+  source:   Debian's source package, %s/chromium_%s.dsc
+            and the tarballs it names beside it, whose checksums it holds
+
+libjpeg-turbo %s, Debian's libjpeg62-turbo, which Chromium links
+  licence:  BSD-3-Clause, IJG and Zlib
+  source:   Debian's source package, %s/libjpeg-turbo_%s.dsc
+            and the tarballs it names beside it, whose checksums it holds
 
 Written offer
   For three years from the date of this release, the copyright holders will provide, to
