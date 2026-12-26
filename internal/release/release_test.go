@@ -88,9 +88,10 @@ func tree(t *testing.T) (root, out string) {
 	var list string
 	for _, e := range pins(t).Entries {
 		if file := filepath.Base(e.URL()); strings.HasSuffix(file, ".deb") {
-			// The .deb's name is <package>_<version>_<arch>.deb.
+			// The .deb's name is <package>_<version>_<arch>.deb, KasmVNC's with the distribution
+			// before the version.
 			f := strings.Split(strings.TrimSuffix(file, ".deb"), "_")
-			list += f[0] + " 5:" + f[1] + " " + f[2] + "\n"
+			list += f[0] + " 5:" + f[len(f)-2] + " " + f[len(f)-1] + "\n"
 		}
 	}
 	put(t, filepath.Join(out, "packages.txt"), list+"bash 5.2-1 amd64\nlibc6 2.39-1 amd64\n", 0o644)
