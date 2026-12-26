@@ -8,6 +8,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 lib=/usr/local/lib/spin-base
 
 "$lib/install-dev-tools.sh"
+"$lib/install-desktop.sh"
 "$lib/configure-system.sh"
 # docs/image.md, "How the image is assembled"
 {

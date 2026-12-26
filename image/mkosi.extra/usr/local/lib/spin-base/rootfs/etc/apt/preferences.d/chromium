@@ -1,0 +1,11 @@
+Package: *
+Pin: release o=Debian
+Pin-Priority: -1
+
+Package: chromium chromium-common
+Pin: release o=Debian,n=trixie-security
+Pin-Priority: 990
+
+Package: libjpeg62-turbo
+Pin: release o=Debian
+Pin-Priority: 500

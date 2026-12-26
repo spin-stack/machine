@@ -19,10 +19,10 @@ one-line pointer to a section of this document.
 
 | Stage | Where | What it does |
 |---|---|---|
-| The toolchain | `image/Dockerfile` | Ubuntu 26.04 by digest, mkosi from its release tarball by SHA-256, both from `versions.yaml`. The digests of Task, git-lfs, gh, uv, mise, Go, Node, pnpm, BuildKit and Docker's packages are passed in as environment for the tree. mkosi cannot run under BuildKit (it unshares namespaces), so `spin-machine-dev build image` runs this container with `--cap-add SYS_ADMIN`. |
+| The toolchain | `image/Dockerfile` | Ubuntu 26.04 by digest, mkosi from its release tarball by SHA-256, both from `versions.yaml`. The digests of Task, git-lfs, gh, uv, mise, Go, Node, pnpm, BuildKit, Docker's packages and the desktop's are passed in as environment for the tree. mkosi cannot run under BuildKit (it unshares namespaces), so `spin-machine-dev build image` runs this container with `--cap-add SYS_ADMIN`. |
 | Two rebuilt packages | `image/systemd`, `image/openssh` | Ubuntu's own systemd and OpenSSH source packages, rebuilt and versioned `+spin1`. systemd is built with Debian's `stage1` profile (no BPF framework in PID 1, no SELinux, audit, homed) with TPM2 back on, from systemd 262, which a TPM machine's measured boot needs (#791). OpenSSH carries `userauth-delay-failures.patch`. Their rows are under "Packages". |
 | The tree | `image/mkosi.conf` | mkosi installs the `Packages=` list from the archive, with the two rebuilt packages offered from a local repository. `WithDocs=no` keeps documentation out (the per-package copyright files stay). `RemoveFiles=` removes identity and caches. `mkosi.extra` is staged under `/usr/local/lib/spin-base`, not at its final paths. |
-| The scripts | `image/mkosi.postinst.chroot` | In the tree, in this order: `install-dev-tools.sh`, `configure-system.sh`, the licence texts collected, the rebuilt packages held, `optimize-systemd.sh`, then `rootfs/` copied over `/`, then the staging directory deleted. |
+| The scripts | `image/mkosi.postinst.chroot` | In the tree, in this order: `install-dev-tools.sh`, `install-desktop.sh`, `configure-system.sh`, the licence texts collected, the rebuilt packages held, `optimize-systemd.sh`, then `rootfs/` copied over `/`, then the staging directory deleted. |
 | The filesystem | `image/build.sh` | Installs the pressure sender and the kernel's modules, empties `/etc/machine-id` and removes the rest of the identity, expands PID 1's list of files to read ahead, writes `licenses.txt` and `packages.txt` beside the image, checks the rebuilt packages are held, checks the inventory (below), makes a partitionless ext4 with this repository's own `mkfs.ext4`, checks it, opens it and asserts what follows, and wraps it in a read-only qcow2. |
 
 **Why `rootfs/` is copied last.** A file already at the path of a conffile a package installs
@@ -50,7 +50,7 @@ and apt refuses to install it.
 and fails the build when any of these is untrue: the size, no reserved blocks, a clean 64 MiB
 journal, no `orphan_file`, every inode table zeroed; `/sbin/init`, PID 1's first program and its
 list, a shell, docker, Task, mise, the build tools, bwrap,
-socat, rg, hwclock present; the identity files absent and `/etc/machine-id` empty; udev not
+socat, rg, hwclock and the desktop's programs present; no snake-oil key; the identity files absent and `/etc/machine-id` empty; udev not
 masked; `tmp.mount` and `systemd-tmpfiles-setup.service` not masked; each mask shadows a file the
 image has; logind wanted by `multi-user.target` and not masked; root lingers and spin does not;
 each drop-in below that carries a measured gain still says what it says; the timers masked and
@@ -389,6 +389,9 @@ perfectly valid empty ext4, and the failure would be a VM that boots and finds n
   `versions.yaml` pins, in a chroot of the tree, as a uid no account has, with an empty home, no
   network and `/etc/environment`'s variables. Nothing of mise's is writable by anyone but root, or
   hidden from anyone: every agent of a workspace runs these files.
+- **No snake-oil key.** Ubuntu's `ssl-cert` makes a private key as it is installed, which in an image
+  is one key in every workspace. KasmVNC's package asks for it, and the desktop is installed without
+  it ("The desktop"); another package that asks fails the build.
 - **The timers** are asserted separately from the unit masks, because a package upgrade re-running
   a unit's `[Install]` brings them back, and what they cost is an apt lock under a workload's own
   install. fstrim must be enabled and hourly.
@@ -467,8 +470,8 @@ security reason, not boot time), *unmeasured*. A Δ is the Δp50 of taking the c
 The `Packages=` list in `image/mkosi.conf` is what a workspace finds. mkosi installs what is
 listed and its dependencies, with no recommends and no Ubuntu metapackage. Against Ubuntu 26.04's
 minimal cloud image (`ubuntu-26.04-minimal-cloudimg-amd64-root.manifest`, 2026-11-22), the image
-has 377 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
-302 before uv and #1266's packages, 310 before #1281, 334 before #1286).
+has 635 packages against 293 (217 before #512, 224 before #767, 235 before #1240, 294 before #1264,
+302 before uv and #1266's packages, 310 before #1281, 334 before #1286, 377 before the desktop).
 
 | Deviation | Category | Why | Evidence | A workspace gives up |
 |---|---|---|---|---|
@@ -491,6 +494,7 @@ has 377 packages against 293 (217 before #512, 224 before #767, 235 before #1240
 | `/etc/environment`, `/etc/systemd/system.conf.d/10-mise.conf` | configuration | mise's shims first on `PATH`, and `MISE_DATA_DIR`, for logins, commands over ssh, users' managers and units ("Go, Node and mise"). | function; `boot:workspace`, `boot:logind` | Nothing. |
 | `cmake`, `meson`, `ninja-build`, `pkgconf`, `libglib2.0-bin` | added | What a repository's native build asks for beside the compiler, and `gdbus` ("Go, Node and mise"). | function; no unit enabled | Nothing. |
 | `poppler-utils`, and the GnuPG that comes with it | added | Claude Code turns a PDF's pages into images with its pdftoppm, and asks for the package by name ("The package list"). GnuPG's user sockets are masked ("Units masked"). | ssh-first: first login −1.5 [−3.7, +1.1], within noise (lab 51805459005); `boot:workspace` | Nothing. |
+| The desktop: KasmVNC's X server, openbox, tint2, LXTerminal, PCManFM, jgmenu, Chromium, FFmpeg and fonts | added | What a person opens as their workspace's own machine on a screen, and an agent sees and drives ("The desktop"). KasmVNC and Chromium are not in Ubuntu's archive: each `.deb` is pinned by version and SHA-256 in `versions.yaml` and checked before it is installed. | function; no unit enabled; `boot:workspace` | Nothing. |
 | `/usr/libexec/spin-machine-pressure` | added | The pressure probe's guest half (docs/machine.md, "Pressure"). | see `spin-machine-pressure.service` | Nothing. |
 | Not installed, compared with the minimal cloud image | removed | A workspace boots in a VM spin provides: no cloud-init, netplan, snapd, apport, unattended-upgrades, ubuntu-pro-client, kbd and console-setup, microcode (the host's), lxd agents, or time daemon (chrony; time is the host's). | function | See the next table. |
 
@@ -514,6 +518,7 @@ the boot path unless it enables a unit), left open in #512.
 | `/var/lib/apt/lists/` | removed | The package lists are ~50 MB and stale the day after the build. | mechanism (size) | `apt install` fails with "Unable to locate package" until `apt update` has run once. |
 | `/var/cache/apt/`, `/var/cache/apt/archives/` | removed | The build's downloaded `.deb`s. | mechanism (size) | Nothing. |
 | `/var/log/apt/*`, `/var/log/dpkg.log`, `/var/log/alternatives.log`, `/var/cache/apt/*.bin`, `/var/cache/ldconfig/aux-cache` | removed | The build's own record of itself: logs stamped with the build's wall clock, and apt's and ldconfig's caches, which hold the files' times. Two builds of one commit differed in these and nothing else of the tree (v20261123.08 and v20261124.01, 2026-11-25). apt and ldconfig make their caches again on first use. | mechanism (reproducibility) | The image's install history in `dpkg.log` and apt's history; `packages.txt` beside the image lists what was installed. |
+| Of `/usr/share/fonts/`, `NotoSerifCJK-*.ttc`; of `/usr/lib/chromium/`, `libVkLayer_khronos_validation.so` and `libVkICD_mock_icd.so` | removed | Size: 74 MiB ("The desktop"). | function | Chinese, Japanese and Korean in a serif face, until `apt-get install --reinstall fonts-noto-cjk`: the sans one draws it. Vulkan's developer checks in Chromium. |
 | `/etc/update-motd.d/00-header`, `/etc/update-motd.d/10-help-text`, `/etc/update-motd.d/50-motd-news` | removed | See the MOTD row under "Login". | | |
 
 ## Units masked
@@ -591,7 +596,7 @@ support in v260 (#791).
 | `systemd-gpt-auto-generator` | removed | Ubuntu masks it too, and mkosi deletes Ubuntu's mask ("The inventory"), so the image makes the link again. The root is a partitionless filesystem named on the command line; there is no GPT and no EFI to discover partitions from. Not a line of `image/deviations.txt`. Group C-generators took the image's link away, which runs the generator Ubuntu does not, so the group's number includes a cost Ubuntu's image does not pay. | Nothing. |
 | `systemd-tpm2-generator` | removed | It makes `tpm2.target` wait for a TPM that the firmware announces and no driver has bound yet, for a TPM driver that is a module. This kernel builds its TPM drivers in (`CONFIG_TCG_CRB=y`, `CONFIG_TCG_TIS=y`), so a TPM is bound before PID 1 runs, and under qboot `systemd-analyze has-tpm2` says `-firmware`: the generator does nothing, with or without a TPM. It is the one piece of the TPM2 build (#767) the boot runs, and it loads libsystemd-shared-tpm2 and libcrypto and dlopens tpm2-tss. Against main, cold first login with it +10.2 [+6.4, +13.1] and QEMU RSS +6.0 MiB, without it +6.4 [+0.9, +10.3] and +0.1 MiB (bench, spin's shape, no TPM, 30 a side, lab 45839499964). | Nothing: a TPM whose driver is a module would not be waited for, and this kernel has none. |
 | `/etc/systemd/user-generators/systemd-xdg-autostart-generator` | removed | It turns the XDG autostart `.desktop` files of a graphical session into user units, in every user manager's start. Root's manager starts in the boot and the first login waits for it, so the generator was on the login's clock: 1.6 ms of CPU (lab 45062836688). Not in group C-generators: measured alone, first login −3.8 [−6.2, −0.7], accept to login −6.1 [−9.0, −0.3], 100 a side (bench, spin's shape and login, against v20261122.06, lab 45070150688, #527). | A `.desktop` file in `/etc/xdg/autostart` or `~/.config/autostart` starts nothing. A workspace has no graphical session to start one in. |
-| `systemd-pstore.conf`, `systemd-network.conf`, `x11.conf` (tmpfiles) | removed | No pstore, no networkd, no X server. | Nothing. |
+| `systemd-pstore.conf`, `systemd-network.conf` (tmpfiles) | removed | No pstore, no networkd. | Nothing. |
 | `systemd-nologin.conf` (tmpfiles) | reordered | It writes `/run/nologin` at boot, and `systemd-user-sessions` removes it late in the boot. Until then `pam_nologin` refuses every user, and the first login arrives before that ("Access denied for user spin by PAM account configuration"). Shutting down still writes it. | lane: part of 478 → 402 (lab 43518915618) | Nothing: logins are refused at shutdown as before. |
 
 ## The first login's lane: units reordered
@@ -637,6 +642,8 @@ and `basic.target`; each of these drop-ins keeps `Conflicts=shutdown.target` and
 | `spin-machine-static-nodes.service`, `multi-user.target.wants/spin-machine-static-nodes.service`, and `/usr/lib/modules/<release>` | added | The kernel's modules and depmod's files, signed by a release, and the static nodes `modules.devname` names, created in the boot's rest: `/dev/fuse` is there before fuse loads, and opening it loads fuse ("Kernel modules", #736). | measured, against main's kernel without modules: first login −0.4 [−5.2, +7.0] (30 a side, lab 45761349799), restored login +0.4 [−0.5, +2.1] evicted, −0.1 [−1.3, +0.7] cached, the state +2.6 MiB (20 a side, lab 45761349927) | Nothing. A module spin-stack did not sign does not load, as no module did before. |
 | `/etc/docker/daemon.json` | configuration | Container logs rotate at 10 MB, 3 files, so a long-running container does not fill the overlay; default address pools of /24s. | function | Nothing. |
 | `/etc/apt/sources.list.d/docker.sources`, `/etc/apt/keyrings/docker.asc` | added | Docker's repository, so `apt upgrade` updates docker in a workspace. The key is a file in `rootfs/` (fingerprint `9DC858229FC7DD38854AE2D88D81803C0EBFCD88`, no expiry), not fetched at build: the build installs the pinned packages by their SHA-256 and never reads Docker's repository. | function | Nothing. |
+| `/etc/apt/sources.list.d/chromium.sources`, `/etc/apt/keyrings/debian-security.asc`, `/etc/apt/preferences.d/chromium` | added | Debian's security archive for trixie, for `chromium` and `chromium-common` and nothing else, so `apt upgrade` updates the browser. The key (fingerprint `5E04A1E3223A19A20706E20F9904613D4CCE68C6`) is a file in `rootfs/`, as Docker's is. | function; `boot:workspace` | Nothing. `apt update` reads one more index, 0.3 MB. |
+| `/etc/apt/apt.conf.d/90-lock-timeout` | configuration | An `apt-get` that finds another at work waits two minutes for it rather than failing. What updates the browser in the background may be that other one. | function | Nothing. |
 | `/etc/apt/sources.list.d/resolute.sources` | added | mkosi writes the archive's sources: the release, `-updates` and `-security`, with `deb-src`. Ubuntu's installer writes `ubuntu.sources` with the same pockets. | function | Nothing. |
 | `/etc/systemd/journald.conf.d/volatile.conf` | configuration | The journal lives in `/run` (RAM), capped at 8 MB, uncompressed, not forwarded to the console or syslog. `/run` is a tmpfs of 20% of the RAM at its mount, a fifth of spin's 2048 MiB base since spin-stack/spin#1660. The cap was set when spin booted 128 MiB and `/run` was 19 MiB. journald keeps 15% of `/run` free whatever the cap. 8 MB held a workspace's whole journal through 10 minutes of docker builds, 3.6 MB used; at 4 MB the boot's first 90 s were gone after 9 minutes (labs 45121159883, 45121159741, #514). | measured, with the flush's mask: +6.1 [+2.3, +15.8] cold, +6.5 [+3.1, +13.1] prestarted, restored in noise (lab 45034963004); 8 MB against 4 MB, first login −2.2 [−12.1, +6.4] (lab 45121159504) | The journal does not survive a reboot of the workspace. A busy workspace writes ~0.4 MB a minute of it (docker builds), so 8 MB holds about 15-20 minutes of such a workspace. |
 | `default.target` | configuration | `multi-user.target`, set explicitly. | function | Nothing: there is no display manager. |
@@ -847,6 +854,60 @@ ahead, and `/etc/environment`, which was there. ssh-first, the release against t
 image, 40 each interleaved: the first login's p50 and p95 699 and 717 ms against 703 and 718, +3.1
 [−2.9, +9.7], within noise (lab 51694206524). The interval bounds what it can see: a cost under
 about 10 ms would not show.
+
+### The desktop
+
+The image has a desktop: an X server that streams its screen to a browser, a window manager, a panel, a
+terminal, a file manager and Chromium. Nothing of it starts with the machine and no unit names it.
+Whoever runs the VM starts the parts it wants, when they are first opened; until then they are files
+on a disk.
+
+**The X server** is `Xkasmvnc`, KasmVNC's Xvnc, which encodes H.264 with FFmpeg's libraries and serves
+its web client from the same process. It is the build of
+[spin-stack/KasmVNC](https://github.com/spin-stack/KasmVNC), upstream's package for resolute with that
+one file changed. The package is installed without its launcher, a Perl script that starts X
+sessions: with it go 46 packages, 34 MiB, and `ssl-cert`, whose install makes a private key that would
+be in every workspace.
+
+**The programs around it** are the archive's. openbox and tint2 draw windows and a panel, jgmenu the
+applications installed, so one a person installs with apt is there the next time it opens. LXTerminal
+and PCManFM need no session daemon. `at-spi2-core` lets a program read what is on the screen, as text.
+FFmpeg records it. DejaVu, Liberation, Noto CJK and Noto Color Emoji draw what a page asks for.
+
+**Chromium is Debian's**, from trixie's security archive. Ubuntu packages it only as a snap, which this
+image does not run, and Google's Chrome may not be redistributed. trixie is Debian's stable release, whose
+glibc is older than resolute's, so its build runs here on Ubuntu's libraries but for one:
+`libjpeg62-turbo`, which Ubuntu builds with another ABI under another name. Three files keep Debian to
+that. `chromium.sources` names its security archive alone, `preferences.d/chromium` pins everything
+from Debian at -1 but the browser's two packages and that library, and `versions.yaml` pins the library itself.
+A Chromium that came to need another library of Debian's would stay at its version until the next
+image. The library's own fixes come through the same security archive. Debian's main archive is
+left out because its index is 9.7 MB of every `apt update`, for that one library.
+
+**What a page can do is the browser's sandbox's to bound**: Chromium runs as a user who is not root, and
+makes its user namespace, which the guest's kernel allows. As root it refuses to start without
+`--no-sandbox`; `unshare --user --map-user=1000 chromium` keeps the sandbox.
+
+**How it is pinned.** Debian's archive keeps only its newest Chromium, so `versions.yaml` names
+snapshot.debian.org's copy, which keeps every one: a build of an old commit still finds its file.
+`install-desktop.sh` is handed each URL with its SHA-256 and writes neither.
+
+**What it costs** (a local image build of this change against v20261225.02's, 2026-12-26):
+
+| | v20261225.02 | With the desktop | |
+|---|---|---|---|
+| Packages | 377 | 635 | +258 |
+| Tree, KiB | 2102416 | 3136196 | +1010 MiB |
+| qcow2, bytes | 2161573888 | 3203989504 | +994 MiB |
+| The qcow2 as gzip makes it, bytes | 743863556 | 1173039359 | +409 MiB |
+
+Left out are KasmVNC's launcher with the 46 packages only it needs (34 MiB), Noto Serif CJK (51 MiB) and
+two of Chromium's libraries for testing Vulkan (23 MiB).
+
+What is large and stays: Chromium (382 MiB); LLVM with Mesa, 209 MiB, without which no program
+draws OpenGL here, where there is no GPU (glxinfo, 2026-12-26: "couldn't find RGB GLX visual"); FFmpeg's
+libraries, about 170 MiB with the codecs they link; Noto Sans CJK, 38 MiB, without which Chinese,
+Japanese and Korean are empty boxes.
 
 ### Users and sessions
 
@@ -1302,7 +1363,8 @@ zsh login and a unit, `spin` from its manager and under sudo, and a Go program b
 version of each, declared by a repository or by a person, runs in place of the image's (lab
 51694206519, on the image of parts run 51693304643). `spin` also draws a PDF's page with pdftoppm, and
 signs and verifies with gpg, which starts its own agent; none of GnuPG's units is active in root's
-manager (lab 51805458949, on the image of parts run 51804655751). `boot:logind` checks sessions, go and node in a
+manager (lab 51805458949, on the image of parts run 51804655751). Nothing of the desktop runs until it
+is started; then Chromium, sandboxed, draws a page on it as `spin`, and FFmpeg reads the screen. `boot:logind` checks sessions, go and node in a
 command over ssh, user services and logout. The release workflow runs both on the release's own
 image (`release.yml`, the bench job), so a release that loses one fails there.
 
