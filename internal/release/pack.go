@@ -736,27 +736,33 @@ func BOM(o Options, share string) (*cdx.BOM, error) {
 	return b, nil
 }
 
-// debRepositories are the apt repositories versions.yaml pins a .deb from, each with the vendor a
-// package URL names for it.
-var debRepositories = map[string]string{"https://download.docker.com/linux/ubuntu": "docker"}
+// debRepositories are where versions.yaml pins a .deb from, each with the vendor a package URL names
+// for it and the qualifier that says which of the vendor's: Debian's advisories are by release.
+var debRepositories = []struct{ url, vendor, qualifier string }{
+	{"https://download.docker.com/linux/ubuntu", "docker", "repository_url=https://download.docker.com/linux/ubuntu"},
+	{"https://snapshot.debian.org/archive", "debian", "distro=debian-13"},
+	{"https://github.com/spin-stack/KasmVNC", "spin-stack", "repository_url=https://github.com/spin-stack/KasmVNC"},
+}
 
-// fromTheirRepositories names each package versions.yaml pins as a .deb by the repository it was
-// downloaded from rather than as Ubuntu's: Docker's six (#609) as pkg:deb/docker, with that
-// repository's URL and the .deb's SHA-256. Named pkg:deb/ubuntu, a scanner looks for them in
-// Ubuntu's advisories, where they are not, and misses Docker's (#621). A pinned .deb the image
-// did not record, or recorded at another version, is an image that did not install what
-// versions.yaml says it did.
+// fromTheirRepositories names each package versions.yaml pins as a .deb by who published it rather
+// than as Ubuntu's: Docker's six (#609) as pkg:deb/docker, the desktop's Chromium and the library it
+// links as pkg:deb/debian, with the .deb's URL and SHA-256. Named pkg:deb/ubuntu, a scanner looks
+// for them in Ubuntu's advisories, where they are not, and misses their vendor's (#621). A pinned
+// .deb the image did not record, or recorded at another version, is an image that did not install
+// what versions.yaml says it did.
 func fromTheirRepositories(v *versions.Versions, image []cdx.Component) error {
 	for _, e := range v.Entries {
 		file := filepath.Base(e.URL())
 		if e.Kind != versions.Download || !strings.HasSuffix(file, ".deb") {
 			continue
 		}
-		repository, _, _ := strings.Cut(e.URL(), "/dists/")
-		vendor, ok := debRepositories[repository]
-		if !ok {
-			return fmt.Errorf("%s: %s is from no apt repository the SBOM knows a vendor for", e.Name, e.URL())
+		n := slices.IndexFunc(debRepositories, func(r struct{ url, vendor, qualifier string }) bool {
+			return strings.HasPrefix(e.URL(), r.url+"/")
+		})
+		if n < 0 {
+			return fmt.Errorf("%s: %s is from no repository the SBOM knows a vendor for", e.Name, e.URL())
 		}
+		repository := debRepositories[n]
 		pkg, _, _ := strings.Cut(file, "_")
 		i := slices.IndexFunc(image, func(c cdx.Component) bool { return c.Name == pkg })
 		if i < 0 {
@@ -769,7 +775,7 @@ func fromTheirRepositories(v *versions.Versions, image []cdx.Component) error {
 			return fmt.Errorf("%s: versions.yaml pins %s %s, and the image has %s", e.Name, pkg, e.Version, c.Version)
 		}
 		_, arch, _ := strings.Cut(c.PackageURL, "?arch=")
-		c.PackageURL = "pkg:deb/" + vendor + "/" + pkg + "@" + c.Version + "?arch=" + arch + "&repository_url=" + repository
+		c.PackageURL = "pkg:deb/" + repository.vendor + "/" + pkg + "@" + c.Version + "?arch=" + arch + "&" + repository.qualifier
 		c.Hashes = &[]cdx.Hash{{Algorithm: cdx.HashAlgoSHA256, Value: e.Pin}}
 		c.ExternalReferences = &[]cdx.ExternalReference{{Type: cdx.ERTypeDistribution, URL: e.URL()}}
 	}

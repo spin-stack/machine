@@ -649,7 +649,7 @@ func packed(t *testing.T, dir string) string {
 	for _, e := range v.Entries {
 		if file := filepath.Base(e.URL()); strings.HasSuffix(file, ".deb") {
 			f := strings.Split(strings.TrimSuffix(file, ".deb"), "_")
-			list += f[0] + " " + f[1] + " " + f[2] + "\n"
+			list += f[0] + " " + f[len(f)-2] + " " + f[len(f)-1] + "\n"
 		}
 	}
 	put(t, filepath.Join(out, "packages.txt"), list, 0o644)
