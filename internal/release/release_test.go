@@ -248,8 +248,16 @@ func TestAReleaseShipsEveryPartAndSaysWhatItIs(t *testing.T) {
 			t.Errorf("the machine's SBOM does not name %s", c)
 		}
 	}
-	if strings.Contains(text, "pkg:deb/ubuntu/docker-ce") {
-		t.Error("the machine's SBOM names Docker's docker-ce as Ubuntu's")
+	chromium, _ := pins(t).Get("chromium")
+	for _, c := range []string{"pkg:deb/debian/chromium@5:" + chromium.Version + "?arch=amd64&distro=debian-13", chromium.URL(), "pkg:deb/debian/libjpeg62-turbo@", "pkg:deb/spin-stack/kasmvncserver@"} {
+		if !strings.Contains(text, c) {
+			t.Errorf("the machine's SBOM has no %s", c)
+		}
+	}
+	for _, theirs := range []string{"docker-ce", "chromium", "libjpeg62-turbo", "kasmvncserver"} {
+		if strings.Contains(text, "pkg:deb/ubuntu/"+theirs) {
+			t.Errorf("the machine's SBOM names %s as Ubuntu's", theirs)
+		}
 	}
 	// systemd's directory holds no patch, as since 262 (#791): the release ships none and the SBOM
 	// gives its source no pedigree, while OpenSSH's patch is still in OpenSSH's.
@@ -659,7 +667,7 @@ func TestSourcesNameEachPartsSourceByItsPin(t *testing.T) {
 	if !strings.HasPrefix(text, "spin-machine v20261119.07\n") {
 		t.Errorf("SOURCES begins %q", text[:40])
 	}
-	for _, name := range []string{"qemu", "kernel", "e2fsprogs", "systemd-source", "openssh-source", "openssl", "curl", "tpm2-tss"} {
+	for _, name := range []string{"qemu", "kernel", "e2fsprogs", "systemd-source", "openssh-source", "openssl", "curl", "tpm2-tss", "kasmvnc", "kasmvnc-source", "kasmvnc-novnc"} {
 		e, _ := v.Get(name)
 		if !strings.Contains(text, e.URL()) || !strings.Contains(text, e.Pin) || !strings.Contains(text, e.Version) {
 			t.Errorf("SOURCES does not name %s's %s, %s and %s", name, e.Version, e.URL(), e.Pin)
@@ -684,10 +692,18 @@ func TestSourcesNameEachPartsSourceByItsPin(t *testing.T) {
 			t.Errorf("SOURCES does not name the %s shirudo was built with, %s", name, e.Version)
 		}
 	}
+	for _, dsc := range []string{
+		"/archive/debian-security/20261225T000000Z/pool/updates/main/c/chromium/chromium_156.0.8078.159-1~deb13u1.dsc\n",
+		"/pool/main/libj/libjpeg-turbo/libjpeg-turbo_2.1.5-4.dsc\n",
+	} {
+		if !strings.Contains(text, dsc) {
+			t.Errorf("SOURCES does not name Debian's %s", dsc)
+		}
+	}
 	if strings.Contains(text, "%!") {
 		t.Error("SOURCES has a verb with no value")
 	}
-	for _, missing := range []string{"qemu", "kernel", "e2fsprogs", "qboot", "systemd-source", "openssh-source", "swtpm", "libtpms", "json-glib", "passt", "shirudo", "openssl", "curl", "tpm2-tss", "ubuntu-snapshot", "llvm"} {
+	for _, missing := range []string{"qemu", "kernel", "e2fsprogs", "qboot", "systemd-source", "openssh-source", "swtpm", "libtpms", "json-glib", "passt", "shirudo", "openssl", "curl", "tpm2-tss", "ubuntu-snapshot", "llvm", "kasmvnc", "kasmvnc-source", "kasmvnc-novnc", "chromium", "libjpeg62-turbo"} {
 		w := *v
 		w.Entries = slices.DeleteFunc(slices.Clone(v.Entries), func(e versions.Entry) bool { return e.Name == missing })
 		if _, err := Sources("v", &w); err == nil {
