@@ -190,7 +190,8 @@ func (r *Root) Link(l, target string) error {
 }
 
 // OneshotAtBoot has the root run script, put at /name.sh, as the oneshot unit name three seconds
-// after boot, its output on the console. env is a line of the unit's [Service], or empty.
+// after boot, its output on the console, which is its own from then on: the serial getty starts in the
+// same seconds, and hangs the tty up with what a check just said still on its way out. env is a line of the unit's [Service], or empty.
 // mutate-lane: ./boot.TestTheShippedShirudoRunsOnTheRelease
 func (r *Root) OneshotAtBoot(name string, script []byte, env string) error {
 	if err := r.Write("/"+name+".sh", script); err != nil {
@@ -198,7 +199,8 @@ func (r *Root) OneshotAtBoot(name string, script []byte, env string) error {
 	}
 	if err := r.Write("/etc/systemd/system/"+name+".service", []byte(`[Unit]
 Description=A check in a disposable guest
-After=multi-user.target
+After=multi-user.target serial-getty@ttyS0.service
+Conflicts=serial-getty@ttyS0.service
 [Service]
 Type=oneshot
 `+env+`
