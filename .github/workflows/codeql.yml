@@ -68,7 +68,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+        uses: spin-stack/go-tools@de82e2c8b44ac66e38f1df6440aa54011a50523a # v20261218.01
 
       # spin-machine-dev built and on the PATH, so a step's exit status is the verb's (go run makes
       # it 1): the verbs below are the ones a person types (docs/cli.md).
@@ -193,7 +193,7 @@ jobs:
 
       - name: Set up Task
         if: ${{ matrix.language == 'go' }}
-        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+        uses: spin-stack/go-tools@de82e2c8b44ac66e38f1df6440aa54011a50523a # v20261218.01
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -243,7 +243,7 @@ jobs:
           cache: true
 
       - name: Set up Task
-        uses: spin-stack/go-tools@3e79080c591749f2f25cb27d49b80c225e793494 # v20261211.03
+        uses: spin-stack/go-tools@de82e2c8b44ac66e38f1df6440aa54011a50523a # v20261218.01
 
       - name: spin-machine-dev
         run: task bin
