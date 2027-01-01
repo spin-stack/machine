@@ -327,10 +327,10 @@ off and TSO on and no XDP; and a container's TCP leaves without 21 until root tu
 end and TSO off the container's, and with it then, while its UDP still leaves without.
 
 For the guard, the check tries each hatch as uid 61000 (refused with EPERM and counted once at its
-hook) and as uid 62000 (not counted). As root it attaches to a stand-in for the supervisor, a copy
+hook) and as uid 61184, the first systemd gives a `DynamicUser=` service (not counted). As root it attaches to a stand-in for the supervisor, a copy
 of perl at `bin/spin-supervisor` in an ext4 mounted read-only and started by `systemd-run` (the open
 of its memory and `PTRACE_ATTACH` both refused), and to six stand-ins that each differ from it in
-one thing: the check's own child, on a file system mounted read-write, run as uid 62000, named
+one thing: the check's own child, on a file system mounted read-write, run as uid 61184, named
 otherwise, in `sbin`, in a `bin` below the root (each attached). It attaches to a child the stand-in
 cloned as Go does that has not exec'd (refused), to one that has exec'd the same file and to a child
 cloned so by the check's own (both attached). Processes of init's then exec the stand-in under a
