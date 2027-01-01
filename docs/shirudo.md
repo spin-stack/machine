@@ -234,7 +234,7 @@ installation signs the source spin checked (spin-stack/spin#1913). The operator 
 of its own, not with shirudo's: its key vouches for the seal's in the config image's
 `keys/trusted/`, which is what puts the seal's key in the `.bpf` keyring (spin-stack/spin#1876). A
 seal signed by a key nothing vouches for is refused. On the VM adapter (class 8), its `tcx/egress` program writes every
-IPv4 packet's DSCP after nftables: 21 when the socket that built it is an agent's (uid 61000-61999,
+IPv4 packet's DSCP after nftables: 21 when the socket that built it is an agent's (uid 61000-61183,
 the kernel's uid), and when no socket says whose it is. It never writes 21 otherwise. It returns
 `TCX_PASS`, so no tc filter runs after it. Its `tcx/ingress` program on the virtual devices stamps
 `skb->tc_index` on what enters with a socket that is not an agent's, which is how a container's
