@@ -413,16 +413,16 @@ run_as() {
 	shift
 	setpriv --reuid "$uid" --regid "$uid" --clear-groups --inh-caps +net_raw --ambient-caps +net_raw "$@"
 }
-echo "The guard refuses an agent each kernel escape hatch, by its kernel uid; uid 62000 is no agent."
+echo "The guard refuses an agent each kernel escape hatch, by its kernel uid; uid 61184, the first systemd gives a DynamicUser= service, is no agent."
 for try in "socket_create vsock" "socket_create packet" "file_ioctl tiocsti" "file_ioctl tioclinux" "perf_event_open perf_event_open" "uring_allowed io_uring_setup"; do
 	set -- $try
 	before=$(refusals "$1")
 	said=$(run_as 61000 perl "$hatches" "$2")
 	test "$said" = "Operation not permitted" || { echo "an agent's $2 was not refused: $said"; exit 1; }
 	test "$(refusals "$1")" -eq $((before + 1)) || { echo "an agent's $2 was refused, but not once by the guard at $1"; exit 1; }
-	other=$(run_as 62000 perl "$hatches" "$2")
-	test "$(refusals "$1")" -eq $((before + 1)) || { echo "the guard refused uid 62000's $2 ($other)"; exit 1; }
-	echo "refused by the guard at $1: an agent's $2; uid 62000's said $other"
+	other=$(run_as 61184 perl "$hatches" "$2")
+	test "$(refusals "$1")" -eq $((before + 1)) || { echo "the guard refused uid 61184's $2 ($other)"; exit 1; }
+	echo "refused by the guard at $1: an agent's $2; uid 61184's said $other"
 done
 
 # The supervisor, to the guard, is a process of root's whose parent is init, run from
@@ -430,7 +430,7 @@ done
 # has it. The stand-ins are copies of perl in two ext4 file systems, one mounted read-only.
 echo "Nothing, root included, attaches to a supervisor; to a process that differs from one in one thing, root does."
 tree=$(mktemp -d)
-# mktemp made it its owner's alone, and uid 62000 runs a stand-in from the file system made of it.
+# mktemp made it its owner's alone, and uid 61184 runs a stand-in from the file system made of it.
 chmod 0755 "$tree"
 for f in bin/spin-supervisor bin/spin-supervisors sbin/spin-supervisor opt/bin/spin-supervisor; do
 	mkdir -p "$tree/${f%/*}" && cp /usr/bin/perl "$tree/$f"
@@ -477,7 +477,7 @@ test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "root was r
 child=$!
 for standin in "the check's own child, not init's:$(exe $child /run/guard-ro/bin/spin-supervisor)" \
 	"on a file system mounted read-write:$(started guard-rw /run/guard-rw/bin/spin-supervisor)" \
-	"run as uid 62000:$(started guard-uid /run/guard-ro/bin/spin-supervisor setpriv --reuid 62000 --regid 62000 --clear-groups)" \
+	"run as uid 61184:$(started guard-uid /run/guard-ro/bin/spin-supervisor setpriv --reuid 61184 --regid 61184 --clear-groups)" \
 	"named spin-supervisors:$(started guard-name /run/guard-ro/bin/spin-supervisors)" \
 	"in sbin:$(started guard-dir /run/guard-ro/sbin/spin-supervisor)" \
 	"in a bin not at the file system's root:$(started guard-depth /run/guard-ro/opt/bin/spin-supervisor)"; do
