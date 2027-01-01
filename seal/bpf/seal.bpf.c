@@ -7,7 +7,7 @@
  *
  * The host lets an IPv4 packet with DSCP 21 reach only what its egress proxy stands in for. On
  * the uplink, the virtio-net device (class 8), this program decides every IPv4 packet's DSCP
- * itself: 21 when the socket that built it belongs to an agent (uid 61000-61999) or when no
+ * itself: 21 when the socket that built it belongs to an agent (uid 61000-61183) or when no
  * socket can say whose it is, and never 21 otherwise. It returns TCX_PASS, so tc's own filters
  * on the device never run after it, and the lsm programs below refuse every tc change, so no
  * qdisc, class, filter or action can act after it either. What nftables did to the packet
@@ -62,7 +62,7 @@
 #include <bpf/bpf_tracing.h>
 
 #define AGENT_UID_FIRST 61000
-#define AGENT_UID_LAST 61999
+#define AGENT_UID_LAST 61183
 #define AGENT_DSCP 21
 #define SUPERVISOR_DIR "bin"
 #define SUPERVISOR_NAME "spin-supervisor"

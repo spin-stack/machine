@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # spin's egress seal as a signed upatch holds against root (spin-stack/spin#1901): on the uplink,
-# eth0 on passt, every IPv4 packet an agent's socket built (uid 61000-61999) leaves with DSCP 21,
+# eth0 on passt, every IPv4 packet an agent's socket built (uid 61000-61183) leaves with DSCP 21,
 # and no other packet does, whatever root does with nftables, tc, routing and namespaces. What
 # leaves is read off eth0 by a packet socket, which the kernel hands each frame after the qdisc,
 # just before the driver (dev_hard_start_xmit): what the host receives. spin's guard, in the same
@@ -220,10 +220,10 @@ ip -n sealns route add $dst via 10.99.0.1 2>/dev/null || true
 # accepted.
 sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.sealh.rp_filter=0 net.ipv4.conf.sealh.accept_local=1
 ip netns exec sealns sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.send_redirects=0
-ip rule add uidrange 61000-61999 lookup 199
+ip rule add uidrange 61000-61183 lookup 199
 ip route add default via 10.99.0.2 dev sealh table 199
 send 2404 - $agent && wire 2404 0x54
-ip rule del uidrange 61000-61999 lookup 199
+ip rule del uidrange 61000-61183 lookup 199
 
 echo "Docker: a container's traffic is root's, one run as an agent's uid is the agent's."
 d=$(mktemp -d)
