@@ -266,6 +266,7 @@ func TestWhatComesBeforeTheGreetingIsPassedOver(t *testing.T) {
 		{"an answer", []string{`{"return": {"n": 1}, "id": 7}`}, ""},
 		{"a refusal", []string{`{"error": {"class": "GenericError", "desc": "no"}, "id": 7}`}, ""},
 		{"both", []string{deletion("x"), `{"return": {}, "id": 0}`, deletion("y")}, "y"},
+		{"as many as are taken", slices.Repeat([]string{deletion("z")}, maxEarly), "z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMonitor()
@@ -305,6 +306,7 @@ func TestAMonitorThatDoesNotGreetIsRefused(t *testing.T) {
 		name string
 		says []string
 	}{
+		{"more than are taken", slices.Repeat([]string{deletion("z")}, maxEarly+1)},
 		{"an event over its bound", []string{`{"event": "X_DELETED", "data": {"device": "` + strings.Repeat("x", maxEvent) + `"}}`}},
 		{"neither an event nor an answer", []string{deletion("x"), `{"hello": "i am not qemu"}`}},
 		{"what is not JSON", []string{deletion("x"), `hello`}},
