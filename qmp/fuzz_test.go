@@ -122,6 +122,7 @@ func FuzzWhatQEMUSays(f *testing.F) {
 			`{"return": [{"filename": "o.qcow2", "format-specific": {"type": "qcow2", "data": {"corrupt": true}}, "backing-image": {"filename": "base"}}], "id": 2}`,
 		greeting + "\n\n" + `{"error": {"class": "GenericError", "desc": "no"}, "id": 1}`,
 		greeting + "\n\n" + `{"return": {}, "id": 1}` + "\n\n" + `{"return": {}, "id": 7}` + "\n" + `{"event": "STOP"}`,
+		`{"event": "STOP"}` + "\n" + `{"return": {}, "id": 7}` + "\n" + greeting + "\n\n" + `{"return": {}, "id": 1}`,
 		`{"return": {}}`,
 	} {
 		f.Add([]byte(seed))
