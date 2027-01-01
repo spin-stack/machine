@@ -93,43 +93,40 @@ type Version struct {
 	Package             string
 }
 
+// maxEarly bounds the lines New passes over before the greeting. QEMU was seen to write one, and has
+// only the time between two steps of one thread for more; a hostile one may write without end.
+const maxEarly = 1024
+
 // New reads QEMU's greeting from c and leaves negotiation mode, both within ctx: a connection
 // still silent when ctx ends is closed, which bounds the handshake without a clock here. ctx
 // bounds only the handshake; the client lives until Close or the connection's end. On an error, c
 // is closed.
+//
+// An event that came before the greeting (greeted) reaches Last and o as any other does.
 func New(ctx context.Context, c Conn, o Observer) (*Client, error) {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-	in := bufio.NewReader(c)
-	line, err := readLine(in)
-	if err != nil {
-		stop()
-		_ = c.Close()
-		return nil, fmt.Errorf("reading QEMU's greeting: %w", cause(ctx, err))
-	}
-	var greeting struct {
-		QMP *struct {
-			Version struct {
-				QEMU    Version `json:"qemu"`
-				Package string  `json:"package"`
-			} `json:"version"`
-		} `json:"QMP"`
-	}
-	if err := json.Unmarshal(line, &greeting); err != nil || greeting.QMP == nil {
-		stop()
-		_ = c.Close()
-		return nil, fmt.Errorf("the monitor's first line is not QEMU's greeting: %.80q", line)
-	}
 	q := &Client{
 		conn:    c,
 		obs:     o,
-		version: greeting.QMP.Version.QEMU,
 		turn:    make(chan struct{}, 1),
 		pending: map[uint64]chan answer{},
 		last:    map[string]json.RawMessage{},
 		done:    make(chan struct{}),
 	}
-	q.version.Package = words(greeting.QMP.Version.Package)
-	go q.read(in)
+	greeted := make(chan error, 1) // the reader's one word of the greeting
+	go func() {
+		in := bufio.NewReader(c)
+		err := q.greeted(in)
+		greeted <- err
+		if err == nil {
+			q.read(in)
+		}
+	}()
+	if err := <-greeted; err != nil {
+		stop()
+		_ = c.Close()
+		return nil, fmt.Errorf("reading QEMU's greeting: %w", cause(ctx, err))
+	}
 	if _, err := Do(ctx, q, capabilities, None{}); err != nil {
 		stop()
 		_ = q.Close()
@@ -140,6 +137,37 @@ func New(ctx context.Context, c Conn, o Observer) (*Client, error) {
 		return nil, fmt.Errorf("leaving QMP's negotiation mode: %w", ctx.Err())
 	}
 	return q, nil
+}
+
+// greeted reads up to QEMU's greeting, which is not always the first line. One thread of QEMU takes
+// a connection and then greets it, and in between another may write there, as to a client that had
+// been greeted: an event, which is this client's as well, or the answer to a command that the
+// client before left behind, which is nobody's (tcp_chr_connect in chardev/char-socket.c and
+// monitor_qmp_event in monitor/qmp.c, QEMU 11.2.0).
+func (c *Client) greeted(in *bufio.Reader) error {
+	for range maxEarly + 1 {
+		line, err := readLine(in)
+		if err != nil {
+			return err
+		}
+		var greeting struct {
+			QMP *struct {
+				Version struct {
+					QEMU    Version `json:"qemu"`
+					Package string  `json:"package"`
+				} `json:"version"`
+			} `json:"QMP"`
+		}
+		if json.Unmarshal(line, &greeting) == nil && greeting.QMP != nil {
+			c.version = greeting.QMP.Version.QEMU
+			c.version.Package = words(greeting.QMP.Version.Package)
+			return nil
+		}
+		if known, err := c.take(line); !known {
+			return errors.Join(fmt.Errorf("the monitor said %.80q in its place", line), err)
+		}
+	}
+	return fmt.Errorf("the monitor said more than %d lines in its place", maxEarly)
 }
 
 // cause is err in the caller's words when the caller's ctx is what ended it: a read cut by the
@@ -355,7 +383,7 @@ func (c *Client) unsent(ctx context.Context, name string, err error) error {
 	return fmt.Errorf("sending %s: %w", name, err)
 }
 
-// message is any line QEMU writes after its greeting: an answer, which carries the id of the
+// message is any line QEMU writes but its greeting: an answer, which carries the id of the
 // command it answers, or an event.
 type message struct {
 	Event  string          `json:"event"`
@@ -374,32 +402,41 @@ type message struct {
 func (c *Client) read(in *bufio.Reader) {
 	for {
 		line, err := readLine(in)
+		if err == nil {
+			_, err = c.take(line)
+		}
 		if err != nil {
 			c.end(err)
 			return
 		}
-		var m message
-		if err := json.Unmarshal(line, &m); err != nil {
-			c.end(fmt.Errorf("reading a line from QEMU: %w", err))
-			return
-		}
-		switch {
-		case m.Event != "" && len(line) > maxEvent:
-			c.end(fmt.Errorf("qmp: QEMU sent an event longer than %d bytes", maxEvent))
-			return
-		case m.Event != "" && m.Data == nil:
-			// QEMU leaves data out of an event that has no members: STOP, RESUME, POWERDOWN.
-			c.event(m.Event, json.RawMessage("{}"))
-		case m.Event != "":
-			c.event(m.Event, m.Data)
-		case m.ID != nil:
-			a := answer{ret: m.Return}
-			if m.Error != nil {
-				a = answer{err: &Error{Class: words(m.Error.Class), Desc: words(m.Error.Desc)}}
-			}
-			c.answer(*m.ID, a)
-		}
 	}
+}
+
+// take handles one line, and says whether it is an event or an answer: all that QEMU writes but its
+// greeting.
+func (c *Client) take(line []byte) (known bool, err error) {
+	var m message
+	if err := json.Unmarshal(line, &m); err != nil {
+		return false, fmt.Errorf("reading a line from QEMU: %w", err)
+	}
+	switch {
+	case m.Event != "" && len(line) > maxEvent:
+		return false, fmt.Errorf("qmp: QEMU sent an event longer than %d bytes", maxEvent)
+	case m.Event != "" && m.Data == nil:
+		// QEMU leaves data out of an event that has no members: STOP, RESUME, POWERDOWN.
+		c.event(m.Event, json.RawMessage("{}"))
+	case m.Event != "":
+		c.event(m.Event, m.Data)
+	case m.ID != nil:
+		a := answer{ret: m.Return}
+		if m.Error != nil {
+			a = answer{err: &Error{Class: words(m.Error.Class), Desc: words(m.Error.Desc)}}
+		}
+		c.answer(*m.ID, a)
+	default:
+		return false, nil
+	}
+	return true, nil
 }
 
 func (c *Client) answer(id uint64, a answer) {
