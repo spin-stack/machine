@@ -211,6 +211,7 @@ func TestTheHandshakeEndsWithItsCtx(t *testing.T) {
 		qemu func(*monitor)
 	}{
 		{"no greeting", func(*monitor) {}},
+		{"an event and no greeting", func(m *monitor) { _ = m.say(deletion("x")) }},
 		{"no answer to qmp_capabilities", func(m *monitor) {
 			_ = m.say(greeting)
 			_, _ = m.next()
@@ -250,6 +251,78 @@ func TestTheClientOutlivesNewsCtx(t *testing.T) {
 	_ = m.answer(s, "{}")
 	if r := await(t, got); r.err != nil {
 		t.Errorf("a call after New's ctx ended: %v", r.err)
+	}
+}
+
+// QEMU takes a connection before it knows of it, and until then writes there what it had for the client before: its
+// events, which are this client's too, and its answers, which are nobody's (QEMU 11.2.0).
+func TestWhatComesBeforeTheGreetingIsPassedOver(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		says []string
+		last string // the device of the last event
+	}{
+		{"an event", []string{deletion("x")}, "x"},
+		{"an answer", []string{`{"return": {"n": 1}, "id": 7}`}, ""},
+		{"a refusal", []string{`{"error": {"class": "GenericError", "desc": "no"}, "id": 7}`}, ""},
+		{"both", []string{deletion("x"), `{"return": {}, "id": 0}`, deletion("y")}, "y"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMonitor()
+			greeted := make(chan error, 1)
+			go func() {
+				for _, line := range tc.says {
+					_ = m.say(line)
+				}
+				greeted <- m.greet()
+			}()
+			var seen []string
+			c, err := New(bounded(t), m, Observer{Event: func(e Event) { seen = append(seen, e.Name) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }()
+			if err := <-greeted; err != nil {
+				t.Fatal(err)
+			}
+
+			if d, ok := Last(c, gone); ok != (tc.last != "") || d.Device != tc.last {
+				t.Errorf("Last = %+v, %v; want %q", d, ok, tc.last)
+			}
+			if events := strings.Count(strings.Join(tc.says, ""), gone.Name()); len(seen) != events {
+				t.Errorf("the Observer saw %d events, want %d", len(seen), events)
+			}
+			if c.Version().Major != 11 {
+				t.Errorf("Version = %+v, which is not the greeting's", c.Version())
+			}
+		})
+	}
+}
+
+// A monitor that says anything else, or more than QEMU has to say by then, is not waited for.
+func TestAMonitorThatDoesNotGreetIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		says []string
+	}{
+		{"an event over its bound", []string{`{"event": "X_DELETED", "data": {"device": "` + strings.Repeat("x", maxEvent) + `"}}`}},
+		{"neither an event nor an answer", []string{deletion("x"), `{"hello": "i am not qemu"}`}},
+		{"what is not JSON", []string{deletion("x"), `hello`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMonitor()
+			go func() {
+				for _, line := range tc.says {
+					_ = m.say(line)
+				}
+			}()
+			if _, err := New(bounded(t), m, Observer{}); err == nil || errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("New = %v, want a refusal before its ctx ends", err)
+			}
+			if !m.isClosed() {
+				t.Error("New refused a monitor and left the connection open")
+			}
+		})
 	}
 }
 
