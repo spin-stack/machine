@@ -153,7 +153,7 @@ func operate(ctx context.Context, out, dir, given string, tree bool) (Work, stri
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %s: %w\n%s", strings.Join(c, " "), err, b)
 		}
 	}
-	for f, source := range map[string][]byte{"seal.bpf.c": seal.Source, "refusals.h": seal.Refusals} {
+	for f, source := range map[string][]byte{"seal.bpf.c": seal.Source, "af-alg-block.bpf.c": seal.AFALGBlock, "refusals.h": seal.Refusals} {
 		if err := os.WriteFile(filepath.Join(stage, "spin-stack", f), source, 0o644); err != nil {
 			return Work{}, "", fmt.Errorf("staging the operator's disk: %w", err)
 		}
@@ -221,7 +221,8 @@ func (w Work) Upgrade(root *rawroot.Root) error {
 // image's drop-in and enabled; the af-alg-block and tcx-dscp upatches at /af-alg-block.upatch
 // and /tcx-dscp.upatch, for `shirudo upatch load`; and tcx-dscp's program unsigned at
 // /tcx-dscp.o, for tc to load itself; answers-first, which refuses an agent's AF_VSOCK socket in the
-// guard's place; and spin's egress seal at /seal.upatch, signed by the seal's
+// guard's place; af-alg-block-observe and the directive that unloads af-alg-block, where the release
+// ships the first; and spin's egress seal at /seal.upatch, signed by the seal's
 // key, at /seal-stranger.upatch, signed by a key nothing vouches for, and at /seal-import.upatch,
 // signed by the import key, whose scope leaves the seal out. tcx-dscp and the seal are
 // there only where the shirudo accepts tcx sections (spin-stack/shirudo#7 on): the
@@ -282,6 +283,16 @@ func (w Work) Install(root *rawroot.Root) error {
 	}
 	if err := errors.Join(put("af-alg-block.upatch", "/af-alg-block.upatch"), put("answers-first.upatch", "/answers-first.upatch")); err != nil {
 		return err
+	}
+	switch _, err := os.Stat(filepath.Join(w.dir, "af-alg-block-observe.upatch")); {
+	case err == nil:
+		for _, f := range []string{"af-alg-block-observe.upatch", "af-alg-block.unload.upatch"} {
+			if err := put(f, "/"+f); err != nil {
+				return err
+			}
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("reading what the operator made: %w", err)
 	}
 	switch _, err := os.Stat(filepath.Join(w.dir, upatchTree)); {
 	case err == nil:

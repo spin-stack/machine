@@ -18,8 +18,14 @@ import _ "embed"
 //go:embed bpf/seal.bpf.c
 var Source []byte
 
-// Refusals is bpf/refusals.h, which Source includes from its own directory: the maps
+// Refusals is bpf/refusals.h, which Source and AFALGBlock include from their own directory: the maps
 // that keep what a upatch refused, by reason and caller.
 //
 //go:embed bpf/refusals.h
 var Refusals []byte
+
+// AFALGBlock is bpf/af-alg-block.bpf.c, the source of the upatches af-alg-block, which refuses every
+// AF_ALG socket, and, compiled with -DOBSERVE, af-alg-block-observe, which only counts them.
+//
+//go:embed bpf/af-alg-block.bpf.c
+var AFALGBlock []byte
