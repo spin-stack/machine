@@ -47,8 +47,9 @@
  * exec that would make it the supervisor: a supervisor runs untraced or not at all. A process that
  * meets the rule without being spin's gains only those refusals.
  *
- * Each refusal is counted by hook, with the kernel uid of the last caller refused, in maps of its
- * own: spin reads them with `shirudo upatch get spin-seal --json` and quarantines the workspace.
+ * Each refusal is counted, the seal's by reason and the guard's by hook, and again for each kernel uid
+ * refused, with its first and last time (refusals.h): spin reads the maps with `shirudo upatch get
+ * spin-seal --json --show-full` and quarantines the workspace for the guard's.
  *
  * The agent range and DSCP 21 are spin's agentname and netaddr.AgentDSCP. spin's agentname test
  * reads the three defines below out of this file (package seal's Source) and fails when they are
@@ -60,6 +61,7 @@
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include "refusals.h"
 
 #define AGENT_UID_FIRST 61000
 #define AGENT_UID_LAST 61183
@@ -101,13 +103,20 @@ struct {
 	__type(value, __u64);
 } seal_refused SEC(".maps");
 
+struct seal_caller {
+	enum seal_refusal reason;
+	__u32 uid;
+};
+
+/* What found this full, or guard_refusals, is in the total above it and in no caller's count. */
+REFUSALS(seal_refusals, struct seal_caller);
+
 static __always_inline int refuse(enum seal_refusal why)
 {
-	__u32 key = why;
-	__u64 *n = bpf_map_lookup_elem(&seal_refused, &key);
+	struct seal_caller caller = { .reason = why, .uid = bpf_get_current_uid_gid() };
 
-	if (n)
-		__sync_fetch_and_add(n, 1);
+	count_one(&seal_refused, why);
+	note_refusal(&seal_refusals, &caller);
 	return -EPERM;
 }
 
@@ -132,23 +141,24 @@ struct {
 	__type(value, __u64);
 } guard_refused SEC(".maps");
 
-struct {
-	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, GUARD_HOOKS);
-	__type(key, __u32);
-	__type(value, __u32);
-} guard_last_uid SEC(".maps");
+struct guard_caller {
+	enum guard_hook hook;
+	__u32 uid;
+};
+
+REFUSALS(guard_refusals, struct guard_caller);
+
+static __always_inline void guard_count(enum guard_hook hook)
+{
+	struct guard_caller caller = { .hook = hook, .uid = bpf_get_current_uid_gid() };
+
+	count_one(&guard_refused, hook);
+	note_refusal(&guard_refusals, &caller);
+}
 
 static __always_inline int guard_refuse(enum guard_hook hook)
 {
-	__u32 key = hook;
-	__u64 *n = bpf_map_lookup_elem(&guard_refused, &key);
-	__u32 *uid = bpf_map_lookup_elem(&guard_last_uid, &key);
-
-	if (n)
-		__sync_fetch_and_add(n, 1);
-	if (uid)
-		*uid = bpf_get_current_uid_gid();
+	guard_count(hook);
 	return -EPERM;
 }
 
@@ -346,15 +356,63 @@ int BPF_PROG(spin_seal_setsockopt, struct socket *sock, int level, int optname, 
 	return 0;
 }
 
+/* The sockets the guard refuses an agent. AF_XDP is not one: the seal refuses it to everyone. */
+static __always_inline bool guarded_socket(int family)
+{
+	return (family == AF_VSOCK || family == AF_PACKET) && agent();
+}
+
+/*
+ * Whether the guard has counted the refusal a task is being given, for the fexit below, which takes it
+ * back. Only a task the guard refused a socket has one. shirudo does not pin an obs_i_ map, so `upatch
+ * get` leaves it out.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, __u32);
+} obs_i_counted SEC(".maps");
+
 SEC("lsm/socket_create")
 int BPF_PROG(spin_seal_socket_create, int family, int type, int protocol, int kern, int ret)
 {
+	__u32 *counted;
+
 	if (ret)
 		return ret;
 	if (family == AF_XDP && !kern)
 		return refuse(REFUSED_XDP_SOCKET);
-	if ((family == AF_VSOCK || family == AF_PACKET) && agent())
-		return guard_refuse(GUARD_SOCKET_CREATE);
+	if (!guarded_socket(family))
+		return 0;
+	/* With no memory for it the fexit counts the refusal again: twice, never not at all. */
+	counted = bpf_task_storage_get(&obs_i_counted, bpf_get_current_task_btf(), NULL,
+				       BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (counted)
+		*counted = 1;
+	return guard_refuse(GUARD_SOCKET_CREATE);
+}
+
+/*
+ * The kernel runs the newest lsm program first and stops at the first refusal, so a upatch loaded after
+ * the seal that refuses a guarded socket answers in the guard's place, and the program above is not
+ * asked (spin-stack/machine#1262). An fexit runs after them all, and counts the refusals the guard did
+ * not. It does not count the guard's own: the kernel skips a tracing program while it runs on that CPU,
+ * which two tasks that take turns there bring about, and an lsm program it never skips. A skip loses
+ * another upatch's refusal, or leaves the guard's mark, which hides that task's next one.
+ */
+SEC("fexit/bpf_lsm_socket_create")
+int BPF_PROG(spin_seal_socket_created, int family, int type, int protocol, int kern, int ret)
+{
+	__u32 *counted;
+
+	if (!ret || !guarded_socket(family))
+		return 0;
+	counted = bpf_task_storage_get(&obs_i_counted, bpf_get_current_task_btf(), NULL, 0);
+	if (counted && *counted)
+		*counted = 0;
+	else
+		guard_count(GUARD_SOCKET_CREATE);
 	return 0;
 }
 

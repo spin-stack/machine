@@ -252,7 +252,7 @@ FROM llvm AS compile
 WORKDIR /machine
 COPY --from=llvm-shipped /out/ _output/shirudo-operator/libexec/shirudo/llvm/
 COPY --from=headers / _output/shirudo-operator/share/shirudo/
-COPY seal/bpf/seal.bpf.c ./
+COPY seal/bpf/ ./
 RUN --network=none set -e; op=/machine/_output/shirudo-operator; s=$op/share/shirudo; \
     cp "$s/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" \
       "$s"/upatches/kernel-obs/*.h "$s"/upatches/kernel-obs/*.bpf.c .; \

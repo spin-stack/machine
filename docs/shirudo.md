@@ -104,6 +104,18 @@ stage builds each object until three builds are the same bytes and keeps that on
 seal and spin's guard, so that neither loads, upgrades or is unloaded without the other. "What a
 shirudo machine gives up" says what each refuses.
 
+**What a upatch refused** is in maps that `seal/bpf/refusals.h` lays out, which
+`shirudo upatch get <name> --json --show-full` prints with no decoder and without taking anything from
+them:
+
+- `refusals`, a hash of 1024 entries: the reason, a C enumerator, and the caller's kernel uid, to how
+  many times (`count`), and the first and the last (`first_ns`, `last_ns`) in nanoseconds since the boot,
+  with what the guest slept (`bpf_ktime_get_boot_ns`);
+- `refusals_lost`, one number: the attempts that found `refusals` full. They are refused all the same,
+  and a caller already in it is still counted in its entry.
+
+Every count starts at nothing when the upatch is loaded, so at each boot too.
+
 `kernel-obs` is a confidential object (spin-stack/machine#1265, spin-stack/spin#4129): a workspace
 whose policy names it loads it beside the seal to record what runs, connects and resolves. `shirudo`
 shows its maps only sealed to the installation's records key, and root in the guest is refused their
@@ -287,9 +299,23 @@ process of root's whose parent is init, run from `bin/spin-supervisor` at the ro
 file system, as spin's supervisor extension has it. The rule is judged at the attach, from the
 target, since nothing can write a upatch's map at run time to name the supervisor's file. Guest
 root cannot unload or detach any of it: shirudo unloads a upatch only by a directive signed for its
-payload. Each refusal is counted by hook in `guard_refused`, with the kernel uid of the last caller
-refused in `guard_last_uid`, both arrays keyed by the hook's place in `enum guard_hook`, which
-`shirudo upatch get spin-seal --json --show-full` prints with no decoder.
+payload.
+
+Each refusal is counted twice, in maps `shirudo upatch get spin-seal --json --show-full` prints with no
+decoder. `guard_refused` and `seal_refused` are arrays of totals, keyed by the place in `enum guard_hook`
+and in `enum seal_refusal`. `guard_refusals` and `seal_refusals` are hashes of 1024 entries, keyed by the
+hook or the reason and the caller's kernel uid, each with its count and its first and last time
+("The objects"). A refusal that finds its hash full is in the total alone: what did not fit is the total
+less the sum. The guard counts what it refuses in the lsm program that refuses it, which the kernel never
+skips. A upatch loaded after the seal is asked first, and where it refuses, the guard is never
+asked. At `socket_create` that refusal of an agent's AF_VSOCK or AF_PACKET socket is counted too (#1262), by an
+fexit program on `bpf_lsm_socket_create`, which runs after every lsm program; at the other hooks it is
+not counted. The guard marks the task it refuses a socket, in some 300 bytes the task keeps until it
+exits, and the fexit takes the mark away in place of a second count. With no memory for the mark the
+refusal is counted twice. The kernel skips the fexit while it runs on that CPU for another task: a skip
+loses a refusal of the other upatch's, or leaves a mark that hides the next one of that task's;
+`missed_runs` of that program says how many runs were skipped. The fexit takes one more of the places a
+hook's trampoline has for programs, about 35 on x86-64.
 
 The kernel asks no hook about a tracer from before the exec, so the guard refuses that exec: a traced
 process of init's does not become the supervisor, whether a tracer seized it, followed init's forks
@@ -336,7 +362,12 @@ cloned as Go does that has not exec'd (refused), to one that has exec'd the same
 cloned so by the check's own (both attached). Processes of init's then exec the stand-in under a
 tracer, one seized, one followed from PID 1 and one that called `PTRACE_TRACEME` (each refused and
 counted once), while a traced exec of the copy on the read-write file system, and one by the check's
-own child, go through. It then asserts every cell of the guard's maps as `upatch get` prints them.
+own child, go through. A upatch loaded after the seal refuses uid 61000 and 61184 an AF_VSOCK socket with
+another errno than the guard's: the guard counts the first and not the second, and each of three
+sockets one task is refused by the guard, by that upatch and by the guard again. Two agents on one CPU
+are refused sockets some thousands of times, one waking in the middle of the other's: the total grows by
+what they were refused, and the check fails if the kernel skipped no run of the fexit meanwhile. It
+then asserts every total of the guard's and every caller's count, as `upatch get` prints them.
 An agent can no longer hold a packet socket, so the uplink's drop of an agent's ARP is a second line
 no agent reaches.
 

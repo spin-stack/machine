@@ -13,7 +13,13 @@ package seal
 
 import _ "embed"
 
-// Source is bpf/seal.bpf.c, as `shirudo build` takes it.
+// Source is bpf/seal.bpf.c, as `shirudo build` takes it with Refusals beside it.
 //
 //go:embed bpf/seal.bpf.c
 var Source []byte
+
+// Refusals is bpf/refusals.h, which Source includes from its own directory: the maps
+// that keep what a upatch refused, by reason and caller.
+//
+//go:embed bpf/refusals.h
+var Refusals []byte
