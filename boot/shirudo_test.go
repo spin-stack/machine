@@ -103,6 +103,7 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 	}
 	must(t, r.Write("/shirudo-root.sh", []byte(shirudoRoot)))
 	must(t, r.Write("/seal-check.sh", []byte(sealCheck)))
+	must(t, r.Write("/refusals.sh", []byte(refusals)))
 	oneshotAtBoot(t, r, "shirudo-check", "Environment=SHIRUDO_SHA256="+sum)
 
 	// The test's own bound, not checkGuest's two minutes: Docker's runs and the seal's checks on a
@@ -155,6 +156,11 @@ var shirudoRoot string
 //
 //go:embed testdata/seal-check.sh
 var sealCheck string
+
+// refusals reads, for both checks, who a upatch refused what, and when.
+//
+//go:embed testdata/refusals.sh
+var refusals string
 
 var shirudoSealed = []*regexp.Regexp{
 	regexp.MustCompile(`(?m)^Status:\s+ok$`),

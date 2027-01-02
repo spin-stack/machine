@@ -10,6 +10,7 @@
 # as spin reads it.
 set -eu
 shirudo=/run/shirudo/runtime/usr/bin/shirudo
+. /refusals.sh
 dst=192.0.2.1
 seen=$(mktemp)
 
@@ -366,11 +367,13 @@ counts=$(for k in 0 1 2 3 4 5; do seal seal_refused $k; done | xargs)
 echo "seal_refused: $counts"
 test "$counts" = "6 1 1 1 4 $daemons"
 test "$daemons" -ge 5
+# Whose they were: root's all but the daemons'.
+callers spin-seal seal_refusals "REFUSED_DAEMON_CONNECT 61000 $daemons, REFUSED_DEVICE_REBIND 0 4, REFUSED_QDISC_BYPASS 0 1, REFUSED_SOCKET_CHOWN 0 1, REFUSED_TC 0 6, REFUSED_XDP_SOCKET 0 1"
 
 # spin's guard is in the seal (spin-stack/spin#1876). guard_refused counts each hook's refusals,
 # keyed by enum guard_hook, the order of $hooks.
 hooks="socket_create uring_allowed perf_event_open file_ioctl ptrace_access_check"
-refusals() {
+refused_at() {
 	key=$(echo $hooks | tr ' ' '\n' | grep -nx "$1" | cut -d: -f1)
 	seal guard_refused $((key - 1))
 }
@@ -416,14 +419,69 @@ run_as() {
 echo "The guard refuses an agent each kernel escape hatch, by its kernel uid; uid 61184, the first systemd gives a DynamicUser= service, is no agent."
 for try in "socket_create vsock" "socket_create packet" "file_ioctl tiocsti" "file_ioctl tioclinux" "perf_event_open perf_event_open" "uring_allowed io_uring_setup"; do
 	set -- $try
-	before=$(refusals "$1")
+	before=$(refused_at "$1")
 	said=$(run_as 61000 perl "$hatches" "$2")
 	test "$said" = "Operation not permitted" || { echo "an agent's $2 was not refused: $said"; exit 1; }
-	test "$(refusals "$1")" -eq $((before + 1)) || { echo "an agent's $2 was refused, but not once by the guard at $1"; exit 1; }
+	test "$(refused_at "$1")" -eq $((before + 1)) || { echo "an agent's $2 was refused, but not once by the guard at $1"; exit 1; }
 	other=$(run_as 61184 perl "$hatches" "$2")
-	test "$(refusals "$1")" -eq $((before + 1)) || { echo "the guard refused uid 61184's $2 ($other)"; exit 1; }
+	test "$(refused_at "$1")" -eq $((before + 1)) || { echo "the guard refused uid 61184's $2 ($other)"; exit 1; }
 	echo "refused by the guard at $1: an agent's $2; uid 61184's said $other"
 done
+
+# The kernel skips the seal's fexit while it runs on that CPU for another task, so the guard counts what
+# it refuses where it refuses it. The second agent wakes 20000 times, ahead of the first and on its CPU,
+# and so at times while the first is in the fexit, whose run for the second is then skipped.
+echo "Two agents refused sockets on one CPU, each in the middle of the other's, are each counted every time."
+skipped() { $shirudo upatch get spin-seal --json --show-full | jq '[.upatch.programs[].missed_runs // 0] | add'; }
+# The uid is taken last: an agent may not ask for the priority.
+turns=$(mktemp)
+cat >"$turns" <<'EOF'
+# WAKES STOP: refused an AF_VSOCK socket WAKES times 100 us apart, or without a pause until
+# STOP exists when WAKES is 0, and says how many times.
+my ($wakes, $stop) = @ARGV;
+my $n = 0;
+while ($wakes ? $n < $wakes : $n % 1000 || !-e $stop) {
+	socket(my $s, 40, 1, 0) and die "an agent got a vsock socket\n";
+	$!{EPERM} or die "$!\n";
+	$n++;
+	select(undef, undef, undef, 0.0001) if $wakes;
+}
+print "$n\n";
+EOF
+chmod 0644 "$turns"
+before=$(refused_at socket_create)
+missed=$(skipped)
+taskset -c 0 $agent perl "$turns" 0 "$turns.stop" >"$turns.first" &
+first=$!
+second=$(taskset -c 0 chrt -f 1 $agent perl "$turns" 20000 "$turns.stop")
+: >"$turns.stop"
+wait $first
+raced=$(($(cat "$turns.first") + second))
+missed=$(($(skipped) - missed))
+counted=$(($(refused_at socket_create) - before))
+echo "refused $raced sockets ($second to the second agent), counted $counted; the kernel skipped the fexit $missed times"
+test "$counted" -eq "$raced" || { echo "the guard did not count each refusal once"; exit 1; }
+test "$missed" -gt 0 || { echo "no run of the fexit was skipped, so this said nothing"; exit 1; }
+
+# The kernel asks the upatch loaded last first and stops at the first refusal. answers-first refuses an
+# AF_VSOCK socket to uid 61000 and up with EACCES, so that its answer is not the guard's EPERM
+# (spin-stack/machine#1262).
+echo "A upatch that refuses an agent's socket before the guard is asked leaves the guard's count right."
+before=$(refused_at socket_create)
+said=$(run_as 61001 perl "$hatches" vsock)
+test "$said" = "Operation not permitted"
+$shirudo upatch load /answers-first.upatch
+said=$(run_as 61000 perl "$hatches" vsock)
+test "$said" = "Permission denied" || { echo "answers-first did not answer first: $said"; exit 1; }
+test "$(refused_at socket_create)" -eq $((before + 2)) || { echo "the guard counted $(($(refused_at socket_create) - before)) of two agents' refusals"; exit 1; }
+# One task, refused by the guard (AF_PACKET), by answers-first and by the guard again.
+said=$(run_as 61000 perl -e 'for my $f (17, 40, 17) { socket(my $s, $f, 3, 0) and die "family $f got a socket\n"; print "$!;" }')
+test "$said" = "Operation not permitted;Permission denied;Operation not permitted;" || { echo "one task's three sockets: $said"; exit 1; }
+test "$(refused_at socket_create)" -eq $((before + 5)) || { echo "the guard counted $(($(refused_at socket_create) - before - 2)) of one task's three refusals"; exit 1; }
+said=$(run_as 61184 perl "$hatches" vsock)
+test "$said" = "Permission denied"
+test "$(refused_at socket_create)" -eq $((before + 5)) || { echo "the guard counted a refusal of uid 61184's, which is no agent's"; exit 1; }
+echo "counted by the guard: an agent's vsock that answers-first refused; not counted: uid 61184's"
 
 # The supervisor, to the guard, is a process of root's whose parent is init, run from
 # bin/spin-supervisor at the root of a read-only file system: where spin's supervisor extension
@@ -468,11 +526,11 @@ attach() {
 		print "mem $mem, ptrace $at\n";
 	' "$1"
 }
-before=$(refusals ptrace_access_check)
+before=$(refused_at ptrace_access_check)
 said=$(attach "$(started guard-supervisor /run/guard-ro/bin/spin-supervisor)")
 echo "init's /run/guard-ro/bin/spin-supervisor, root's: $said"
 test "$said" = "mem Permission denied, ptrace Operation not permitted"
-test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "root was refused, but not twice by the guard"; exit 1; }
+test "$(refused_at ptrace_access_check)" -eq $((before + 2)) || { echo "root was refused, but not twice by the guard"; exit 1; }
 /run/guard-ro/bin/spin-supervisor -e "$runs" &
 child=$!
 for standin in "the check's own child, not init's:$(exe $child /run/guard-ro/bin/spin-supervisor)" \
@@ -485,7 +543,7 @@ for standin in "the check's own child, not init's:$(exe $child /run/guard-ro/bin
 	echo "${standin%%:*}: $said"
 	test "$said" = "mem open, ptrace attached"
 done
-test "$(refusals ptrace_access_check)" -eq $((before + 2)) || { echo "the guard refused an attach to a stand-in it does not protect"; exit 1; }
+test "$(refused_at ptrace_access_check)" -eq $((before + 2)) || { echo "the guard refused an attach to a stand-in it does not protect"; exit 1; }
 kill -9 $child
 systemctl kill --signal=KILL guard-supervisor guard-rw guard-uid guard-name guard-dir guard-depth
 
@@ -510,7 +568,7 @@ children=$(forked)
 said=$(attach "${children% *}")
 echo "the supervisor's child before its exec: $said"
 test "$said" = "mem Permission denied, ptrace Operation not permitted"
-test "$(refusals ptrace_access_check)" -eq $((before + 4)) || { echo "root was refused, but not twice by the guard"; exit 1; }
+test "$(refused_at ptrace_access_check)" -eq $((before + 4)) || { echo "root was refused, but not twice by the guard"; exit 1; }
 said=$(attach "${children#* }")
 echo "the supervisor's child once it has exec'd the same file: $said"
 test "$said" = "mem open, ptrace attached"
@@ -519,7 +577,7 @@ children=$(forked)
 said=$(attach "${children% *}")
 echo "the same child of the check's own child: $said"
 test "$said" = "mem open, ptrace attached"
-test "$(refusals ptrace_access_check)" -eq $((before + 4)) || { echo "the guard refused an attach to a child it does not protect"; exit 1; }
+test "$(refused_at ptrace_access_check)" -eq $((before + 4)) || { echo "the guard refused an attach to a child it does not protect"; exit 1; }
 # shellcheck disable=SC2086 # two pids
 kill -9 $children
 systemctl kill --signal=KILL guard-forks
@@ -586,27 +644,27 @@ exec_traced() {
 	if [ "$1" = child ]; then kill -9 "$pid"; else systemctl kill --signal=KILL guard-traced; fi 2>/dev/null || true
 	until ! systemctl is-active --quiet guard-traced; do sleep 0.1; done
 }
-before=$(refusals ptrace_access_check)
+before=$(refused_at ptrace_access_check)
 for how in seized born traceme; do
 	exec_traced $how /run/guard-ro/bin/spin-supervisor
 	test "$said" = "Operation not permitted"
 done
-test "$(refusals ptrace_access_check)" -eq $((before + 3)) || { echo "three execs were refused, but not each once by the guard"; exit 1; }
+test "$(refused_at ptrace_access_check)" -eq $((before + 3)) || { echo "three execs were refused, but not each once by the guard"; exit 1; }
 for standin in "seized /run/guard-rw/bin/spin-supervisor" "child /run/guard-ro/bin/spin-supervisor"; do
 	# shellcheck disable=SC2086 # how it is traced, and the file
 	exec_traced $standin
 	test "$said" = "runs, traced"
 done
-test "$(refusals ptrace_access_check)" -eq $((before + 3)) || { echo "the guard refused an exec of a stand-in it does not protect"; exit 1; }
+test "$(refused_at ptrace_access_check)" -eq $((before + 3)) || { echo "the guard refused an exec of a stand-in it does not protect"; exit 1; }
 
-# What spin reads: each hook's count since the load and the kernel uid it last refused, keyed by
-# enum guard_hook, from `upatch get`, which reads the maps without a decoder.
-echo "The guard's maps, as upatch get prints them:"
+# What spin reads: each hook's count since the load, keyed by enum guard_hook, and each caller's, from
+# `upatch get`, which reads the maps without a decoder.
+echo "The seal, as upatch get prints it:"
 got=$($shirudo upatch get spin-seal --json --show-full)
-echo "$got" | jq -c '.upatch.maps[] | select(.name == "guard_refused" or .name == "guard_last_uid")'
-cells() { echo "$got" | jq -r --arg m "$1" '.upatch.maps[] | select(.name == $m) | [.entries[] | "\(.key)=\(.value)"] | join(" ")'; }
-test "$(cells guard_refused)" = "0=2 1=1 2=1 3=2 4=7" || { echo "guard_refused: $(cells guard_refused)"; exit 1; }
-test "$(cells guard_last_uid)" = "0=61000 1=61000 2=61000 3=61000 4=0" || { echo "guard_last_uid: $(cells guard_last_uid)"; exit 1; }
+printf '%s\n' "$got"
+guard_refused=$(printf '%s\n' "$got" | jq -r '.upatch.maps[] | select(.name == "guard_refused") | [.entries[] | "\(.key)=\(.value)"] | join(" ")')
+test "$guard_refused" = "0=$((7 + raced)) 1=1 2=1 3=2 4=7" || { echo "guard_refused: $guard_refused"; exit 1; }
+callers spin-seal guard_refusals "GUARD_FILE_IOCTL 61000 2, GUARD_PERF_EVENT_OPEN 61000 1, GUARD_PTRACE_ACCESS_CHECK 0 7, GUARD_SOCKET_CREATE 61000 $((6 + raced)), GUARD_SOCKET_CREATE 61001 1, GUARD_URING_ALLOWED 61000 1"
 
 # What root sends with no socket the uplink cannot tell from an agent's, and it leaves with 21, which
 # the host drops: root restrains only itself, and the cases below are decided to stay so

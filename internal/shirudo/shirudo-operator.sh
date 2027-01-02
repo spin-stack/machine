@@ -157,7 +157,9 @@ tree() {
 # signed with the operator's key: a tc program on the egress of every virtual device (class 2, a
 # veth's host end among them) that drops IPv4 with DSCP 21, the mark spin's egress seal sets,
 # signed as tcx-dscp.upatch and unsigned for tc to load itself as tcx-dscp.o, which shirudo
-# refuses; and shirudo's kernel-obs package.
+# refuses; answers-first, which refuses an AF_VSOCK socket to uid 61000 and up in another word than
+# the guard's, for the guard's count where a upatch loaded after it answers; and shirudo's kernel-obs
+# package.
 fixtures() {
 	share=/usr/local/share/shirudo
 	cat >"$TMPDIR/tcx-dscp.bpf.c" <<'EOF'
@@ -192,6 +194,20 @@ EOF
 		cat "$TMPDIR/tcx-dscp.err"
 		exit 1
 	fi
+	cat >"$TMPDIR/answers-first.bpf.c" <<'EOF'
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+
+SEC("lsm/socket_create")
+int BPF_PROG(answers_first, int family, int type, int protocol, int kern)
+{
+	return family == 40 && (__u32)bpf_get_current_uid_gid() >= 61000 ? -13 : 0;
+}
+
+char _license[] SEC("license") = "Dual BSD/GPL";
+EOF
+	shirudo-build "$TMPDIR/answers-first.bpf.c" -o "$work/answers-first.upatch" --name answers-first --keys-dir "$work/keys"
 	cp -R "$share/upatches/kernel-obs" "$work/kernel-obs"
 	mkdir -p "$work/packages"
 	cd "$work/packages"
