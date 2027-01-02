@@ -237,8 +237,9 @@ COPY --from=operator /out/shirudo-operator/share/shirudo /
 
 # The objects an installation signs (docs/shirudo.md, "The objects"), each named as the upatch it is
 # signed under: spin's seal, its egress seal and its guard, from the source package seal exports,
-# which spin reads its agent range, DSCP and guard from (spin-stack/spin#1913), and shirudo's
-# CVE-2026-31431 mitigation, which refuses every AF_ALG socket, as shirudo-operator.sh builds it.
+# which spin reads its agent range, DSCP and guard from (spin-stack/spin#1913); af-alg-block, which
+# refuses every AF_ALG socket, and af-alg-block-observe, the same source with -DOBSERVE, which
+# refuses none and counts them; and shirudo's kernel-obs.
 #
 # Compiled here and never on the host, which in release.yml holds the role that signs the kernel's
 # modules: with the clang that ships and no network, against the vmlinux.h of the release's kernel
@@ -254,17 +255,17 @@ COPY --from=llvm-shipped /out/ _output/shirudo-operator/libexec/shirudo/llvm/
 COPY --from=headers / _output/shirudo-operator/share/shirudo/
 COPY seal/bpf/ ./
 RUN --network=none set -e; op=/machine/_output/shirudo-operator; s=$op/share/shirudo; \
-    cp "$s/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c" \
-      "$s"/upatches/kernel-obs/*.h "$s"/upatches/kernel-obs/*.bpf.c .; \
-    for o in spin-seal:seal.bpf.c af-alg-block:cve-2026-31431-af-alg-block.bpf.c kernel-obs:kernel-obs.bpf.c; do \
+    cp "$s"/upatches/kernel-obs/*.h "$s"/upatches/kernel-obs/*.bpf.c .; \
+    for o in "spin-seal seal.bpf.c" "af-alg-block af-alg-block.bpf.c" "af-alg-block-observe af-alg-block.bpf.c -DOBSERVE" "kernel-obs kernel-obs.bpf.c"; do \
+      set -- $o; name=$1 source=$2; shift 2; \
       : > sums; same=0; \
       while [ "$same" -lt 3 ]; do \
-        [ "$(wc -l < sums)" -lt 9 ] || { echo "no three builds of ${o%%:*} are the same" >&2; exit 1; }; \
+        [ "$(wc -l < sums)" -lt 9 ] || { echo "no three builds of $name are the same" >&2; exit 1; }; \
         "$op/libexec/shirudo/llvm/bin/clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g \
           -Wall -Wextra -Wshadow -Wtype-limits -Wno-missing-declarations -Wno-unused-parameter \
           "-I$s" "-I$s/bpf/include" -ffile-prefix-map=/machine=. "-ffile-prefix-map=$op=/usr/local" \
-          -c "${o#*:}" -o "${o%%:*}.o"; \
-        sha256sum "${o%%:*}.o" >> sums; same=$(grep -cxF "$(tail -n 1 sums)" sums); \
+          "$@" -c "$source" -o "$name.o"; \
+        sha256sum "$name.o" >> sums; same=$(grep -cxF "$(tail -n 1 sums)" sums); \
       done; \
     done; \
     mkdir -p /out/decoders; \

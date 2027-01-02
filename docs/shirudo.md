@@ -6,8 +6,9 @@ from (versions.yaml, `shirudo`; kernel/README.md, "shirudo's hooks"):
 - **The guest half**, `usr/share/spin-stack/guest/shirudo` in the main tarball. It is the static
   binary a shirudo machine runs, from its initrd and from its dm-verity runtime image.
 - **The objects an installation signs**, `usr/share/spin-stack/shirudo/objects/` in the main
-  tarball: `spin-seal.o`, spin's seal (its egress seal and its guard) from `seal/bpf/seal.bpf.c`,
-  and `af-alg-block.o`, shirudo's CVE-2026-31431 mitigation, unsigned. `shirudo/objects.json` beside
+  tarball, unsigned: `spin-seal.o`, spin's seal (its egress seal and its guard) from
+  `seal/bpf/seal.bpf.c`; `af-alg-block.o` and `af-alg-block-observe.o`, both from
+  `seal/bpf/af-alg-block.bpf.c`; and `kernel-obs.o`, shirudo's. `shirudo/objects.json` beside
   them is the release's record of what an installation's control plane may sign: each object's
   upatch name, its path under `usr/share/spin-stack` and its sha256, written by `spin-machine-dev
   release` from the files it packs (spin-stack/spin#2043). See "The objects".
@@ -103,6 +104,15 @@ stage builds each object until three builds are the same bytes and keeps that on
 `spin-seal.o` is one object with both of spin's enforcements in a shirudo workspace, the egress
 seal and spin's guard, so that neither loads, upgrades or is unloaded without the other. "What a
 shirudo machine gives up" says what each refuses.
+
+`af-alg-block.o` refuses every AF_ALG socket (CVE-2026-31431) and counts what it refused.
+`af-alg-block-observe.o` is the same source built with `-DOBSERVE`: it counts the same attempts, refuses
+none, and is signed as a upatch that only observes, which `shirudo upatch info` shows. An installation
+loads it to see who a refusal would reach before it loads the one that refuses. They are two upatches and
+not one with a mode, because guest root may load whatever the installation signed: a signed mode would
+turn a refusal off, and a second upatch that only counts takes none away. With both loaded, in either
+order, the socket is refused. The kernel asks the upatch loaded last first and stops at a refusal, so the
+observer then counts only where it was loaded last.
 
 **What a upatch refused** is in maps that `seal/bpf/refusals.h` lays out, which
 `shirudo upatch get <name> --json --show-full` prints with no decoder and without taking anything from
@@ -367,7 +377,11 @@ another errno than the guard's: the guard counts the first and not the second, a
 sockets one task is refused by the guard, by that upatch and by the guard again. Two agents on one CPU
 are refused sockets some thousands of times, one waking in the middle of the other's: the total grows by
 what they were refused, and the check fails if the kernel skipped no run of the fexit meanwhile. It
-then asserts every total of the guard's and every caller's count, as `upatch get` prints them.
+then asserts every total of the guard's and every caller's count, as `upatch get` prints them. For the
+two af-alg-block upatches (`boot/testdata/shirudo-check.sh`), it asserts that root and uid 1000 are two
+entries whose times are those of their own attempts, that the observer alone lets the socket through and
+counts it, that both loaded refuse it in either order, and that of 1100 callers the ones past 1024 are
+refused and counted as lost.
 An agent can no longer hold a packet socket, so the uplink's drop of an agent's ARP is a second line
 no agent reaches.
 

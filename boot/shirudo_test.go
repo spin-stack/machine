@@ -36,9 +36,10 @@ import (
 // only this check loads (internal/shirudo). Then the machine boots with --lockdown shirudo and a TPM
 // from what it made. Its init runs to the end in the initrd and again in the root file system, in
 // the one unit the initrd's mark names (testdata/shirudo-root.sh), status says ok with the keyrings
-// sealed, and one of the upatches, shirudo's own CVE-2026-31431 mitigation, signed by an import key
+// sealed, and af-alg-block, signed by an import key
 // the config image scopes (spin-stack/spin#2012), loads and blocks the path it is for (an AF_ALG
-// socket) and leaves another (AF_UNIX) alone (testdata/shirudo-check.sh), while the seal that key
+// socket) and leaves another (AF_UNIX) alone, keeping each caller it refused, and
+// af-alg-block-observe only counts (testdata/shirudo-check.sh), while the seal that key
 // signed is refused for its scope (testdata/seal-check.sh). What
 // docs/shirudo.md says of such a machine holds: Docker runs containers, --privileged and a docker
 // build's RUN step too, with no load refused, while a unit's DevicePolicy= does not hold; and a
@@ -61,7 +62,7 @@ func TestTheShippedShirudoRunsOnTheRelease(t *testing.T) {
 	out := releaseTree(t)
 	// What an installation's control plane signs with, and signs (#886): without it the operator
 	// signs as root, as before the release shipped them, and this check would say nothing of it.
-	for _, f := range []string{filepath.Join(build.ShirudoSigning, "shirudo-build"), filepath.Join(build.ShirudoObjects, "spin-seal.o"), filepath.Join(build.ShirudoObjects, "af-alg-block.o")} {
+	for _, f := range []string{filepath.Join(build.ShirudoSigning, "shirudo-build"), filepath.Join(build.ShirudoObjects, "spin-seal.o"), filepath.Join(build.ShirudoObjects, "af-alg-block.o"), filepath.Join(build.ShirudoObjects, "af-alg-block-observe.o")} {
 		if _, err := os.Stat(filepath.Join(out, f)); err != nil {
 			t.Fatalf("the tree has no %s, which a shirudo machine's keys, images and upatches are made with as the control plane makes them: %v", f, err)
 		}

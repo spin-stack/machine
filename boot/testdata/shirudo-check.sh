@@ -64,6 +64,7 @@ fi
 # initrd mounted: shirudo answers for its state only to that binary. SHIRUDO_SHA256 is the
 # shipped file's (shirudo_test.go).
 shirudo=/run/shirudo/runtime/usr/bin/shirudo
+. /refusals.sh
 echo "$SHIRUDO_SHA256  $shirudo" | sha256sum -c -
 
 # At integrity, the level a shirudo machine runs at, the pre-flight passes the lockdown level. A
@@ -91,11 +92,14 @@ echo "$status" | grep -Eq '^[[:space:]]+LsmAttached[[:space:]]+OK[[:space:]]'
 # leaves alone. This kernel has no AF_ALG (CONFIG_CRYPTO_USER_API is off), so it answers
 # EAFNOSUPPORT; the LSM hook runs before the family is looked up, so the upatch answers EPERM.
 sock() {
-	perl -MSocket -e 'socket(my $s, $ARGV[0], SOCK_SEQPACKET, 0) or do { print "$!\n"; exit 0 }; print "created\n"' "$1"
+	family=$1
+	shift
+	"$@" perl -MSocket -e 'socket(my $s, $ARGV[0], SOCK_SEQPACKET, 0) or do { print "$!\n"; exit 0 }; print "created\n"' "$family"
 }
 before=$(sock 38)
 echo "AF_ALG before the upatch: $before"
-test "$before" = "Address family not supported by protocol"
+absent="Address family not supported by protocol"
+test "$before" = "$absent"
 
 # Signed by the import key, whose scope in the config image allows every name but the handoff's
 # (shirudo-operator.sh): this load is what the scope allows, the seal's refusal in seal-check.sh
@@ -108,6 +112,68 @@ echo "AF_ALG with the upatch: $blocked"
 echo "AF_UNIX with the upatch: $allowed"
 test "$blocked" = "Operation not permitted"
 test "$allowed" = created
+
+# answers ANSWER: what root's AF_ALG socket and uid 1000's each got.
+caller="setpriv --reuid 1000 --regid 1000 --clear-groups"
+answers() {
+	# shellcheck disable=SC2086 # the command prefix is words
+	got="$(sock 38), $(sock 38 $caller)"
+	echo "AF_ALG to root, and to uid 1000: $got"
+	test "$got" = "$1, $1"
+}
+# Who was refused what, and when: a row for each caller, its count, and the times of its own first and
+# last attempt. uid 1000's one attempt is between root's two.
+echo "af-alg-block keeps each caller it refused, with its own count and times."
+between=$(boottime)
+# shellcheck disable=SC2086 # the command prefix is words
+sock 38 $caller
+after=$(boottime)
+sock 38
+callers af-alg-block refusals "AF_ALG_SOCKET 0 2, AF_ALG_SOCKET 1000 1"
+# The clock is read cut to 10 ms, so what came after a reading is not before it.
+refusals af-alg-block refusals | awk -v between="$between" -v after="$after" '
+	{ print; first[$2] = $4; last[$2] = $5 }
+	END { exit !(first[0] < first[1000] && first[1000] >= between && first[1000] == last[1000] &&
+		last[1000] < after + 10000000 && last[0] >= after && last[1000] < last[0]) }' ||
+	{ echo "those are not the times of the attempts: uid 1000's began at $between and root's second at $after"; exit 1; }
+
+# The same source built to observe, loaded over the one that refuses, so that the kernel asks it first:
+# it answers nothing in its place. Alone, it lets the socket through to a kernel that has no AF_ALG.
+echo "af-alg-block-observe counts and refuses nothing, and takes no refusal away."
+$shirudo upatch info /af-alg-block-observe.upatch | grep 'Observes only:'
+$shirudo upatch info --json /af-alg-block-observe.upatch | jq -e '.observes_only == true' >/dev/null
+$shirudo upatch info --json /af-alg-block.upatch | jq -e '.observes_only == false' >/dev/null
+$shirudo upatch load /af-alg-block-observe.upatch
+answers "Operation not permitted"
+callers af-alg-block refusals "AF_ALG_SOCKET 0 3, AF_ALG_SOCKET 1000 2"
+callers af-alg-block-observe refusals "AF_ALG_SOCKET 0 1, AF_ALG_SOCKET 1000 1"
+echo "af-alg-block, as upatch get prints it:"
+$shirudo upatch get af-alg-block --json --show-full
+$shirudo upatch unload /af-alg-block.unload.upatch
+answers "$absent"
+callers af-alg-block-observe refusals "AF_ALG_SOCKET 0 2, AF_ALG_SOCKET 1000 2"
+echo "af-alg-block-observe, as upatch get prints it:"
+$shirudo upatch get af-alg-block-observe --json --show-full
+# Loaded again, it is the one asked first, and counts from nothing.
+$shirudo upatch load /af-alg-block.upatch
+answers "Operation not permitted"
+callers af-alg-block refusals "AF_ALG_SOCKET 0 1, AF_ALG_SOCKET 1000 1"
+
+# refusals holds 1024 callers. One that finds it full is refused, and counted in refusals_lost; one it
+# holds is still counted in its own row.
+lost() { $shirudo upatch get "$1" --json --show-full | jq -r '.upatch.maps[] | select(.name == "refusals_lost") | .entries[].value'; }
+test "$(lost af-alg-block)" = 0
+# 1100 callers by the real uid, which is the one counted: the effective one stays root's.
+perl -e 'for my $uid (100000 .. 101099) {
+	syscall(117, $uid, -1, -1) == 0 or die "setresuid: $!\n";
+	socket(my $s, 38, 5, 0) and die "uid $uid got an AF_ALG socket\n";
+	$!{EPERM} or die "uid $uid: $!\n";
+}'
+held=$(refusals af-alg-block refusals | wc -l)
+echo "after 1100 callers more, af-alg-block holds $held and lost $(lost af-alg-block)"
+test "$held $(lost af-alg-block)" = "1024 78"
+test "$(sock 38)" = "Operation not permitted"
+test "$(refusals af-alg-block refusals | grep '^AF_ALG_SOCKET 0 ' | cut -d' ' -f3) $(lost af-alg-block)" = "2 78"
 
 # Docker on a shirudo machine (docs/shirudo.md). runc enforces a container's device rules with a
 # cgroup device program it builds for each container, which shirudo admits unsigned in that form

@@ -4,8 +4,8 @@
 # guide makes it, with nothing but the release: run as root in a guest of it, with the release's
 # guest/shirudo, shirudo/ and its operator half on the disk whose serial is op. This run's key, the
 # signed config image, the dm-verity runtime image around the release's own guest/shirudo, two
-# upatches signed with the key (shirudo's CVE-2026-31431 mitigation, which refuses every AF_ALG
-# socket, and its kernel-obs package from `shirudo bpm build`), spin's seal (its egress seal and its
+# upatches signed with the key (af-alg-block, which refuses every AF_ALG socket, and shirudo's
+# kernel-obs package from `shirudo bpm build`), spin's seal (its egress seal and its
 # guard) signed by a key of its own, and the systemd initrd, checked. What it makes is left in /work
 # on that disk.
 #
@@ -106,6 +106,13 @@ EOF
 		"$(cat runtime.roothash)" >"$work/uki-bootstrap.conf"
 
 	signs "$import" shirudo-build "$af_alg" -o "$work/af-alg-block.upatch" --name af-alg-block
+	# A release from before af-alg-block-observe has nothing to sign here. The directive unloads the
+	# one that refuses, so that the check sees the other alone.
+	if [ -e "$af_alg_observe" ]; then
+		signs "$import" shirudo-build "$af_alg_observe" -o "$work/af-alg-block-observe.upatch" --name af-alg-block-observe
+		signs "$import" shirudo-build --unload af-alg-block -o "$work/af-alg-block.unload.upatch" \
+			--payload-sha256 "$(shirudo upatch info --json "$work/af-alg-block.upatch" | jq -r .payload_sha256)"
+	fi
 	# A shirudo from before spin-stack/shirudo#7 refuses the seal's tcx sections, and that refusal
 	# alone leaves the machine without it (Install): a later ladder makes an earlier release's
 	# machine with this script. Its standard error is a file here, so shirudo writes the refusal
@@ -284,7 +291,8 @@ if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 	sbin=$release/shirudo/libexec
 	signer control-plane -p InaccessiblePaths="/usr/local $release/shirudo-operator -/usr/bin/ldd" \
 		-E PATH="$sbin:$sbin/gen-image:$release/guest:/usr/sbin:/usr/bin:/sbin:/bin" \
-		-E seal="$release/shirudo/objects/spin-seal.o" -E af_alg="$release/shirudo/objects/af-alg-block.o"
+		-E seal="$release/shirudo/objects/spin-seal.o" -E af_alg="$release/shirudo/objects/af-alg-block.o" \
+		-E af_alg_observe="$release/shirudo/objects/af-alg-block-observe.o"
 	signer fixtures -E PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	# systemd-run --wait started the system bus, which the image starts on demand. dbus-broker's
 	# mount namespace, a read-only /usr over its copy of the overlay, keeps the overlay from
@@ -292,7 +300,8 @@ if [ -x "$release/shirudo/libexec/shirudo-build" ]; then
 	systemctl stop dbus.socket dbus-broker.service
 else
 	seal=$release/seal.bpf.c
-	af_alg=/usr/local/share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c
+	af_alg=$release/af-alg-block.bpf.c
+	af_alg_observe=
 	sign
 	fixtures
 fi

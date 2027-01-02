@@ -320,7 +320,8 @@ tasks:
       shipped binary; booted from those with --lockdown shirudo and a TPM, init completes in the initrd
       and in the root file system's unit the initrd's mark names, status is ok with the keyrings
       sealed, a upatch signed by a scoped import key blocks an AF_ALG socket and leaves AF_UNIX
-      alone while the seal that key signed is refused for its scope (spin-stack/spin#2012), Docker runs
+      alone while the seal that key signed is refused for its scope (spin-stack/spin#2012), keeps who it
+      refused, when and how many times (#1288), while the same source built to observe only counts, Docker runs
       containers and a build with no load refused while a unit's DevicePolicy= does not hold, and a
       signed tcx/egress upatch drops a veth's DSCP 21 while tc's unsigned load of it is refused,
       and spin's seal, signed by its own key, holds against root: its egress half on eth0, refusing

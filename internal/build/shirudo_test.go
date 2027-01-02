@@ -195,8 +195,9 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 		op("share/shirudo/vmlinux.h"):                           []byte("struct x;\n"),
 		filepath.Join(ShirudoUnits, "shirudo.service"):          []byte("[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n"),
 		filepath.Join(ShirudoUnits, "shirudo-handover.service"): []byte("[Service]\nExecStart=/run/shirudo/runtime/usr/bin/shirudo init\n"),
-		op(afAlgSource): []byte("af-alg-block\n"), filepath.Join(ShirudoObjects, "af-alg-block.o"): []byte("af-alg-block\n"),
-		filepath.Join(ShirudoObjects, "spin-seal.o"): mustReadFile(t, filepath.Join(repo, "seal/bpf/seal.bpf.c")),
+		op(obsSource): []byte("kernel-obs\n"), filepath.Join(ShirudoObjects, "kernel-obs.o"): []byte("kernel-obs\n"),
+		filepath.Join(ShirudoObjects, "spin-seal.o"):    mustReadFile(t, filepath.Join(repo, "seal/bpf/seal.bpf.c")),
+		filepath.Join(ShirudoObjects, "af-alg-block.o"): mustReadFile(t, filepath.Join(repo, "seal/bpf/af-alg-block.bpf.c")),
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, f)), 0o755); err != nil {
 			t.Fatal(err)
@@ -210,13 +211,13 @@ func shirudoTree(t *testing.T, out, bin string, v *versions.Versions) {
 // repo is the repository, from this package's directory: the seal's source is in it.
 var repo = filepath.Join("..", "..")
 
-// afAlgSource is the mitigation's source in the operator half.
-const afAlgSource = "share/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c"
+// obsSource is kernel-obs's source in the operator half.
+const obsSource = "share/shirudo/upatches/kernel-obs/kernel-obs.bpf.c"
 
-// objectsDocker is a docker that leaves each source as its object: the seal of the repository it
-// runs in, and the mitigation of the headers it is handed.
+// objectsDocker is a docker that leaves each source as its object: the seal and af-alg-block of the
+// repository it runs in, and kernel-obs of the headers it is handed.
 var objectsDocker = `for a; do case "$a" in headers=*) h=${a#headers=};; type=local,dest=*) d=${a#type=local,dest=};; esac; done
-case "$*" in *"--target objects "*) cat seal/bpf/seal.bpf.c >"$d/spin-seal.o"; cat "$h/` + strings.TrimPrefix(afAlgSource, "share/shirudo/") + `" >"$d/af-alg-block.o";; esac`
+case "$*" in *"--target objects "*) cat seal/bpf/seal.bpf.c >"$d/spin-seal.o"; cat seal/bpf/af-alg-block.bpf.c >"$d/af-alg-block.o"; cat "$h/` + strings.TrimPrefix(obsSource, "share/shirudo/") + `" >"$d/kernel-obs.o";; esac`
 
 // namedELF is an executable with progs as its program headers that names commit, as shirudo's do.
 func namedELF(t *testing.T, progs []elf.Prog64, commit string) string {
@@ -398,16 +399,16 @@ func TestShirudoObjectsAreTheBuildOfTheirSource(t *testing.T) {
 		}, objectsDocker, ShirudoObjects + "/spin-seal.o is not the build of"},
 		"a missing object": {func(out string) error {
 			return os.Remove(filepath.Join(out, ShirudoObjects, "af-alg-block.o"))
-		}, objectsDocker, "holds [spin-seal.o], and the shirudo part compiles [af-alg-block.o spin-seal.o]"},
+		}, objectsDocker, "holds [kernel-obs.o spin-seal.o], and the shirudo part compiles [af-alg-block.o kernel-obs.o spin-seal.o]"},
 		"an object nothing compiles": {func(out string) error {
 			return os.WriteFile(filepath.Join(out, ShirudoObjects, "other.o"), nil, 0o644)
-		}, objectsDocker, "holds [af-alg-block.o other.o spin-seal.o]"},
+		}, objectsDocker, "holds [af-alg-block.o kernel-obs.o other.o spin-seal.o]"},
 		"no objects": {func(out string) error {
 			return os.RemoveAll(filepath.Join(out, ShirudoObjects))
 		}, objectsDocker, "missing the shirudo objects"},
-		"a mitigation its source no longer makes": {func(out string) error {
-			return os.WriteFile(filepath.Join(out, ShirudoOperator, afAlgSource), []byte("new"), 0o644)
-		}, objectsDocker, ShirudoObjects + "/af-alg-block.o is not the build of"},
+		"an object shirudo's source no longer makes": {func(out string) error {
+			return os.WriteFile(filepath.Join(out, ShirudoOperator, obsSource), []byte("new"), 0o644)
+		}, objectsDocker, ShirudoObjects + "/kernel-obs.o is not the build of"},
 		"a source that does not compile": {func(string) error { return nil }, "exit 1", "compiling the shirudo objects"},
 	} {
 		out := objects(t)
